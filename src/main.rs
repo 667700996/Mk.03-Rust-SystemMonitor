@@ -3,76 +3,64 @@ mod monitor;
 mod ui;
 
 use app::App;
-use monitor::{Monitor, MonitorEvent};
 
-use anyhow::Result;
-use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event},
-    execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+use anyhow::{Result, bail};
+use crossbeam_channel::TryRecvError;
+use ratatui::{
+    DefaultTerminal,
+    crossterm::{
+        event::{self, DisableMouseCapture, EnableMouseCapture, Event},
+        execute,
+    },
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
-use std::{io, time::{Duration, Instant}};
-use crossbeam_channel::unbounded;
+use std::{io, panic, time::Duration};
+
+/// 입력이 없을 때 새 통계를 확인하는 주기. 키 입력은 기다리지 않고 바로 처리된다.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const HISTORY_POINTS: usize = 100;
 
 fn main() -> Result<()> {
-    // 1. Setup Terminal
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut terminal = ratatui::try_init()?;
+    // ratatui의 패닉 훅은 마우스 캡처를 해제하지 않으므로 직접 추가한다.
+    let hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        hook(info);
+    }));
 
-    // 2. Setup App & Monitor
-    // History length for charts (dense points similar to the core matrix)
-    let app = App::new(100);
-    let (tx, rx) = unbounded();
-    
-    // Start Monitor Thread
-    let monitor = Monitor::new(tx);
-    monitor.run();
+    let app = App::new(HISTORY_POINTS);
+    let result = run_app(&mut terminal, app);
 
-    // 3. Run Event Loop
-    let res = run_app(&mut terminal, app, rx);
-
-    // 4. Restore Terminal
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
-    terminal.show_cursor()?;
-
-    if let Err(err) = res {
-        println!("{:?}", err);
-    }
-
-    Ok(())
+    // 실행 중 오류가 났더라도 터미널은 항상 복구한다.
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+    result
 }
 
-fn run_app<B: ratatui::backend::Backend>(
-    terminal: &mut Terminal<B>,
-    mut app: App,
-    rx: crossbeam_channel::Receiver<MonitorEvent>,
-) -> io::Result<()> {
-    let tick_rate = Duration::from_millis(30); // ~30 FPS UI refresh rate
-    let mut last_tick = Instant::now();
-    let mut last_stats_tick = Instant::now();
+fn run_app(terminal: &mut DefaultTerminal, mut app: App) -> Result<()> {
+    execute!(io::stdout(), EnableMouseCapture)?;
+    let (stats_rx, interval_tx) = monitor::spawn(Duration::from_millis(app.tick_ms));
+    let mut needs_redraw = true;
 
     loop {
-        // 1. Draw UI
-        terminal.draw(|f| ui::draw(f, &mut app))?;
+        if needs_redraw {
+            terminal.draw(|f| ui::draw(f, &mut app))?;
+            needs_redraw = false;
+        }
 
-        // 2. Handle Input (with timeout for tick rate)
-        let timeout = tick_rate
-            .checked_sub(last_tick.elapsed())
-            .unwrap_or_else(|| Duration::from_secs(0));
-            
-        if crossterm::event::poll(timeout)? {
+        if event::poll(POLL_INTERVAL)? {
             match event::read()? {
-                Event::Key(key) => app.on_key_event(key),
-                Event::Mouse(mouse) => app.on_mouse_event(mouse),
+                Event::Key(key) => {
+                    let tick_ms = app.tick_ms;
+                    app.on_key_event(key);
+                    if app.tick_ms != tick_ms {
+                        // 수집 스레드가 죽었다면 아래 try_recv에서 오류로 처리된다.
+                        let _ = interval_tx.send(Duration::from_millis(app.tick_ms));
+                    }
+                    needs_redraw = true;
+                }
+                Event::Mouse(mouse) => needs_redraw |= app.on_mouse_event(mouse),
+                Event::Resize(..) => needs_redraw = true,
                 _ => {}
             }
         }
@@ -81,20 +69,13 @@ fn run_app<B: ratatui::backend::Backend>(
             return Ok(());
         }
 
-        // 3. Process All Pending Data Events
-        while let Ok(msg) = rx.try_recv() {
-            match msg {
-                MonitorEvent::Stats(stats) => {
-                    if last_stats_tick.elapsed() >= Duration::from_millis(app.tick_ms) {
-                        app.on_tick(stats);
-                        last_stats_tick = Instant::now();
-                    }
-                }
+        match stats_rx.try_recv() {
+            Ok(stats) => {
+                app.on_tick(stats);
+                needs_redraw = true;
             }
-        }
-        
-        if last_tick.elapsed() >= tick_rate {
-            last_tick = Instant::now();
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => bail!("시스템 정보 수집 스레드가 중단되었습니다"),
         }
     }
 }

@@ -22,6 +22,9 @@ const C_ACCENT_CRIT: Color = Color::Rgb(255, 50, 80); // Red
 const C_TEXT_DIM: Color = Color::Rgb(120, 130, 150);
 const C_TEXT_LITE: Color = Color::Rgb(220, 230, 240);
 
+/// 네트워크 차트 세로축의 최소 범위 (초당 바이트)
+const NET_MIN_SCALE: f64 = 100.0 * 1024.0;
+
 fn block_pro(title: &str, border_color: Color) -> Block {
     Block::default()
         .borders(Borders::ALL)
@@ -50,18 +53,23 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
-    let hostname = sysinfo::System::host_name().unwrap_or_else(|| "Unknown".to_string());
     let uptime = if let Some(s) = &app.last_stats { s.uptime } else { 0 };
     let h = uptime / 3600;
     let m = (uptime % 3600) / 60;
     
     let mut spans = vec![
         Span::styled(" OMNI-MONITOR ", Style::default().fg(C_ACCENT_MAIN).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("| HOST: {} | UPTIME: {:02}h {:02}m ", hostname.to_uppercase(), h, m), Style::default().fg(C_TEXT_DIM)),
+        Span::styled(format!("| HOST: {} | UPTIME: {:02}h {:02}m ", app.hostname.to_uppercase(), h, m), Style::default().fg(C_TEXT_DIM)),
         Span::styled(" | [/] Search [X] Kill [S] Sort [+/-] Tick", Style::default().fg(C_ACCENT_WARN)),
     ];
-    if app.kill_pending {
-        spans.push(Span::styled(" | CONFIRM KILL? [Y/N]", Style::default().fg(C_ACCENT_CRIT).add_modifier(Modifier::BOLD)));
+    // 확인 요청과 결과는 폭이 좁아도 잘리지 않도록 다른 안내 대신 맨 앞에 보여준다.
+    let alert = match (&app.kill_target, &app.status_message) {
+        (Some(p), _) => Some(format!(" KILL {} ({})? [Y/N]", p.name, p.pid)),
+        (None, Some(message)) => Some(format!(" {message}")),
+        (None, None) => None,
+    };
+    if let Some(alert) = alert {
+        spans = vec![Span::styled(alert, Style::default().fg(C_ACCENT_CRIT).add_modifier(Modifier::BOLD))];
     }
     let text = Line::from(spans);
     let tick_label = format!("TICK {}ms", app.tick_ms);
@@ -131,7 +139,7 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
 
     // Rows
     let filtered = app.filtered_processes();
-    let rows = filtered.iter().take(40).enumerate().map(|(i, p)| {
+    let rows = filtered.iter().enumerate().map(|(i, p)| {
         let style = if i % 2 == 0 { Style::default().bg(Color::Rgb(20, 22, 35)) } else { Style::default() };
         let cells = vec![
             ratatui::widgets::Cell::from(p.pid.to_string()).style(Style::default().fg(C_TEXT_DIM)),
@@ -150,7 +158,6 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     ]).header(header);
 
     let mut state = TableState::default();
-    state.select(Some(app.process_scroll_state));
     let selected = if filtered.is_empty() { None } else { Some(app.process_scroll_state) };
     state.select(selected);
     f.render_stateful_widget(
@@ -191,11 +198,9 @@ fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_cpu_section(f: &mut Frame, app: &App, area: Rect) {
     // Title with Load Avg
-    let load_str = if let Some(s) = &app.last_stats {
-        format!("LOAD: {:.2} {:.2} {:.2}", s.load_avg.0, s.load_avg.1, s.load_avg.2)
-    } else { "".to_string() };
-    
-    let title = format!("CPU ACTIVITY [{}]", load_str);
+    let title = if let Some(s) = &app.last_stats {
+        format!("CPU ACTIVITY {:.0}% [LOAD: {:.2} {:.2} {:.2}]", s.total_cpu_usage, s.load_avg.0, s.load_avg.1, s.load_avg.2)
+    } else { "CPU ACTIVITY".to_string() };
     let block = block_pro(&title, C_ACCENT_MAIN);
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -204,25 +209,28 @@ fn draw_cpu_section(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_mem_section(f: &mut Frame, app: &App, area: Rect) {
-    let block = block_pro("MEMORY", C_ACCENT_SEC);
+    let title = if let Some(s) = &app.last_stats {
+        format!("MEMORY {} / {}", format_bytes(s.ram_used), format_bytes(s.ram_total))
+    } else { "MEMORY".to_string() };
+    let block = block_pro(&title, C_ACCENT_SEC);
     let inner = block.inner(area);
     f.render_widget(block, area);
     draw_chart_dots(f, &app.ram_history, C_ACCENT_SEC, inner, 0.0, 100.0, app.max_history_len);
 }
 
 fn draw_net_section(f: &mut Frame, app: &App, area: Rect) {
-    let block = block_pro("NETWORK I/O", C_ACCENT_WARN);
+    let title = if let Some(s) = &app.last_stats {
+        format!("NETWORK I/O ▲ {}/s ▼ {}/s", format_bytes(s.tx_speed), format_bytes(s.rx_speed))
+    } else { "NETWORK I/O".to_string() };
+    let block = block_pro(&title, C_ACCENT_WARN);
     let inner = block.inner(area);
     f.render_widget(block, area);
 
     let rx: Vec<(f64, f64)> = app.net_rx_history.iter().cloned().collect();
     let tx: Vec<(f64, f64)> = app.net_tx_history.iter().cloned().collect();
-    let max = app
-        .last_stats
-        .as_ref()
-        .map(|s| s.net_max_bps as f64)
-        .unwrap_or(1.0)
-        .max(1.0);
+    // 링크 속도는 Wi-Fi 등에서 알 수 없으므로 최근 기록의 최댓값에 맞춘다.
+    // 하한을 두어 유휴 상태의 미세한 트래픽이 가득 찬 것처럼 보이지 않게 한다.
+    let max = rx.iter().chain(&tx).map(|(_, v)| *v).fold(NET_MIN_SCALE, f64::max);
 
     draw_dot_canvas_dual_centered(
         f,
@@ -277,7 +285,12 @@ fn draw_info_section(f: &mut Frame, app: &App, area: Rect) {
         .split(area);
 
     // Temp Chart
-    let temp_block = block_pro("TEMPERATURE", C_ACCENT_CRIT);
+    let max_temp = app.last_stats.as_ref().and_then(|s| s.temperatures.iter().map(|(_, t)| *t).reduce(f32::max));
+    let temp_title = match max_temp {
+        Some(t) => format!("TEMPERATURE {t:.0}°C"),
+        None => "TEMPERATURE N/A".to_string(),
+    };
+    let temp_block = block_pro(&temp_title, C_ACCENT_CRIT);
     let temp_inner = temp_block.inner(chunks[0]);
     f.render_widget(temp_block, chunks[0]);
     draw_chart_dots(f, &app.temp_history, C_ACCENT_CRIT, temp_inner, 0.0, 100.0, app.max_history_len);
@@ -340,6 +353,7 @@ fn draw_dot_canvas_single(
     f.render_widget(canvas, area);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_dot_canvas_dual_centered(
     f: &mut Frame,
     left: &[(f64, f64)],
@@ -403,8 +417,26 @@ fn draw_dot_canvas_dual_centered(
 
 fn draw_disk_usage_dots(f: &mut Frame, disks: &[(String, u64, u64)], area: Rect) {
     const DOT_STEP: f64 = 4.0;
-    let count = disks.len().min(3).max(1) as f64;
-    let step = 1.0 / count;
+    if disks.is_empty() { return; }
+    let shown = disks.len().min(3);
+    let step = 1.0 / shown as f64;
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .split(area);
+    let labels = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(vec![Constraint::Ratio(1, shown as u32); shown])
+        .split(rows[1]);
+    for ((name, used, total), label_area) in disks.iter().zip(labels.iter()) {
+        let pct = *used as f64 / (*total).max(1) as f64 * 100.0;
+        let label = Paragraph::new(format!("{pct:.0}% {name}"))
+            .alignment(Alignment::Center)
+            .style(Style::default().fg(C_TEXT_LITE));
+        f.render_widget(label, *label_area);
+    }
+
     let canvas = Canvas::default()
         .x_bounds([0.0, 1.0])
         .y_bounds([0.0, 100.0])
@@ -428,7 +460,7 @@ fn draw_disk_usage_dots(f: &mut Frame, disks: &[(String, u64, u64)], area: Rect)
                 }
             }
         });
-    f.render_widget(canvas, area);
+    f.render_widget(canvas, rows[0]);
 }
 
 fn scale_color(color: Color, ratio: f64) -> Color {
@@ -441,5 +473,70 @@ fn scale_color(color: Color, ratio: f64) -> Color {
             Color::Rgb(rf, gf, bf)
         }
         _ => color,
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::monitor::{ProcessInfo, SystemStats};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn render(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| draw(f, app)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn formats_bytes() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(16 * 1024 * 1024 * 1024), "16.0 GB");
+    }
+
+    #[test]
+    fn renders_values_and_kill_prompt() {
+        let mut app = App::new(100);
+        render(&mut app, 160, 50); // 첫 통계가 오기 전
+        let process = ProcessInfo { pid: 4242, name: "victim".into(), cpu: 1.0, mem: 0, start_time: 0 };
+        app.on_tick(SystemStats {
+            cpu_usage: vec![42.0; 4],
+            total_cpu_usage: 42.0,
+            ram_used: 8 << 30,
+            ram_total: 16 << 30,
+            rx_speed: 2 << 20,
+            temperatures: vec![("cpu".into(), 55.0)],
+            disks: vec![("Main".into(), 50, 100)],
+            processes: vec![process.clone()],
+            ..Default::default()
+        });
+        let screen = render(&mut app, 160, 50);
+        for expected in ["42%", "8.0 GB / 16.0 GB", "▼ 2.0 MB/s", "55°C", "50% Main", "victim"] {
+            assert!(screen.contains(expected), "{expected} 없음:\n{screen}");
+        }
+
+        app.kill_target = Some(process);
+        assert!(render(&mut app, 80, 24).contains("KILL victim (4242)? [Y/N]"));
+    }
+
+    #[test]
+    fn survives_tiny_terminal() {
+        let mut app = App::new(100);
+        app.on_tick(SystemStats { disks: vec![("d".into(), 1, 2)], ..Default::default() });
+        for (w, h) in [(1, 1), (5, 3), (20, 8)] {
+            render(&mut app, w, h);
+        }
     }
 }
