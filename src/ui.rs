@@ -446,13 +446,14 @@ fn draw_disk_usage_dots(f: &mut Frame, disks: &[(String, u64, u64)], area: Rect)
                 let pct = (ratio * 100.0).clamp(0.0, 100.0);
                 let base_color = if ratio > 0.8 { C_ACCENT_CRIT } else { C_ACCENT_MAIN };
                 let shade = scale_color(base_color, ratio);
-                let x = (i as f64 + 0.5) * step;
+                let width = (step * 0.4).max(0.02);
+                let x = (i as f64 + 0.5) * step - width / 2.0;
                 let mut y = 0.0;
                 while y <= pct {
                     ctx.draw(&Rectangle {
                         x,
                         y,
-                        width: (step * 0.4).max(0.02),
+                        width,
                         height: 1.0,
                         color: shade,
                     });
