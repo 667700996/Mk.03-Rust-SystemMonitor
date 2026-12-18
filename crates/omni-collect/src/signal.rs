@@ -46,7 +46,8 @@ pub fn terminate(key: ProcessKey, how: Termination) -> Outcome {
     if delivered { Outcome::Delivered } else { Outcome::Denied }
 }
 
-#[cfg(test)]
+// The test spawns `sleep`, so it needs a Unix userland.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::Command;
@@ -59,7 +60,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn only_signals_the_original_process() {
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         let start_time = start_time_of(child.id());
