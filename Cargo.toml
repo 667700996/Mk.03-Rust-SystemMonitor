@@ -1,10 +1,55 @@
-[package]
-name = "system_monitor_core"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+resolver = "3"
+members = ["crates/omni-core", "crates/omni-collect", "crates/omni-tui"]
+default-members = ["crates/omni-tui"]
 
-[dependencies]
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.87"
+license = "MIT"
+authors = ["Hwan"]
+repository = "https://github.com/667700996/Mk.03-Rust-SystemMonitor"
+description = "A real-time system observatory for the terminal: streaming statistics, anomaly detection, time travel and lossless session replay."
+
+[workspace.dependencies]
+omni-core = { path = "crates/omni-core", version = "1.0.0" }
+omni-collect = { path = "crates/omni-collect", version = "1.0.0" }
+
 anyhow = "1.0.100"
+clap = { version = "4.5", features = ["derive"] }
 crossbeam-channel = "0.5.15"
 ratatui = "0.29.0"
 sysinfo = "0.36.1"
+
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Numeric casts are pervasive (and deliberate) in a renderer that maps
+# floating point measurements onto integer terminal cells.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+similar_names = "allow"
+too_many_lines = "allow"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.bench]
+debug = true
