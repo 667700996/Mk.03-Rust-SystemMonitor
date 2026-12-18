@@ -2,7 +2,7 @@
 //!
 //! * [`Welford`] — exact running mean / variance over *all* observations,
 //!   numerically stable (no catastrophic cancellation from `Σx² − (Σx)²/n`),
-//!   and mergeable across shards with Chan, Golub & LeVeque's formula.
+//!   and mergeable across shards with the formula of Chan, Golub and `LeVeque`.
 //! * [`Ewma`] / [`EwmStats`] — exponentially weighted mean (and variance),
 //!   which forget the past at a configurable rate. This is what lets the
 //!   anomaly detector adapt to a machine whose "normal" load drifts.

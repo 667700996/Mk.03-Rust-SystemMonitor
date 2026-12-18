@@ -49,13 +49,51 @@ pub fn sqrt(x: f64) -> f64 {
         y = next;
     }
 
-    // Newton can stop one ulp high; choose the neighbour with the smaller
-    // residual so the result matches IEEE-754 correctly rounded sqrt.
-    let below = f64::from_bits(y.to_bits() - 1);
-    if abs(below * below - x_scaled) < abs(y * y - x_scaled) {
-        y = below;
+    // Newton lands within an ulp of the root, but "within an ulp" is not
+    // IEEE-754's correctly rounded result. Settle it exactly: √x lies below
+    // the midpoint m of two neighbouring floats iff x < m², and m² is an
+    // integer of at most 110 bits, so the comparison is exact in u128.
+    // (x can never equal m²: m has 54 significant bits, x only 53.)
+    for _ in 0..4 {
+        let lower = f64::from_bits(y.to_bits() - 1);
+        let upper = f64::from_bits(y.to_bits() + 1);
+        if midpoint_squared_cmp(lower, y, x_scaled).is_gt() {
+            y = lower;
+        } else if midpoint_squared_cmp(y, upper, x_scaled).is_lt() {
+            y = upper;
+        } else {
+            break;
+        }
     }
     y * unscale
+}
+
+/// Splits a positive finite float into `(m, e)` with `value = m · 2^e` exactly.
+fn decompose(v: f64) -> (u64, i32) {
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7FF) as i32;
+    let frac = bits & ((1 << 52) - 1);
+    if exp == 0 { (frac, -1074) } else { (frac | (1 << 52), exp - 1075) }
+}
+
+/// Exactly compares `((a + b) / 2)²` with `x` for positive finite floats.
+fn midpoint_squared_cmp(a: f64, b: f64, x: f64) -> core::cmp::Ordering {
+    let (ma, ea) = decompose(a);
+    let (mb, eb) = decompose(b);
+    let e = ea.min(eb);
+    // a + b = s · 2^e, so the midpoint is s · 2^(e-1) and its square s² · 2^(2e-2).
+    let s = (u128::from(ma) << (ea - e)) + (u128::from(mb) << (eb - e));
+    let sq = s * s;
+    let (mx, ex) = decompose(x);
+    let shift = (2 * e - 2) - ex;
+    let mx = u128::from(mx);
+    if shift >= 0 {
+        let shift = shift as u32;
+        if sq.leading_zeros() < shift { core::cmp::Ordering::Greater } else { (sq << shift).cmp(&mx) }
+    } else {
+        let shift = shift.unsigned_abs();
+        if mx.leading_zeros() < shift { core::cmp::Ordering::Less } else { sq.cmp(&(mx << shift)) }
+    }
 }
 
 /// Rounds toward negative infinity (for finite values in the `i64` range).
@@ -70,9 +108,7 @@ pub fn floor(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
-    if x.is_nan() {
-        lo
-    } else if x < lo {
+    if x.is_nan() || x < lo {
         lo
     } else if x > hi {
         hi

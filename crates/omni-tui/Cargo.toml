@@ -1,0 +1,4 @@
+[package]
+name = "omni-tui"
+version.workspace = true
+edition.workspace = true

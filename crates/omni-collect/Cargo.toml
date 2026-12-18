@@ -1,0 +1,27 @@
+[package]
+name = "omni-collect"
+description = "Telemetry acquisition for omni: live (sysinfo), synthetic and recorded sources behind one trait, a paced sampler thread and the checksummed .omni session codec."
+keywords = ["monitoring", "sysinfo", "telemetry", "recording"]
+categories = ["os", "encoding"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+omni-core.workspace = true
+crossbeam-channel.workspace = true
+sysinfo.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "codec"
+harness = false
+
+[lints]
+workspace = true
