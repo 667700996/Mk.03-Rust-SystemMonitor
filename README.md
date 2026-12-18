@@ -225,7 +225,8 @@ and keeps the OS name.</sub>
 ## Correctness
 
 ```text
-cargo test --workspace         # 110 unit + property tests, 11 doctests, 5 integration tests
+cargo test --workspace         # 110 unit + property tests, 11 doctests, 6 integration tests
+OMNI_MONKEY_CASES=1000 cargo test --release -p omni-tui --test state_machine
 cargo +nightly fuzz run decode_recording   # (in fuzz/) or fuzzy_match, varint
 cargo +nightly miri test -p omni-core --lib
 ```
@@ -242,6 +243,14 @@ cargo +nightly miri test -p omni-core --lib
   thread with a real recorder into a real file; replay the file through the real replay source and
   a second sampler; require identical snapshots, identical statistics, identical anomalies and an
   identical rendered frame.
+- **The reducer under random abuse** (`crates/omni-tui/tests/state_machine.rs`): proptest drives
+  the model with long random interleavings of keystrokes, clicks and scrolls (routed through the
+  real hit map of the last rendered frame), samples, ticks, source exhaustion and terminal resizes,
+  renders after every step, and checks the invariants: the cursor never dangles, the selected row
+  *is* the selected process, a synthetic machine can never be signalled, nothing but `q` quits. On
+  its first run it found a real bug: `bool::then_some` evaluates its argument eagerly, so
+  `rows.len() - 1` underflowed whenever the table was empty, which meant a search with no matches
+  crashed debug builds (release builds wrapped silently). It is now a named regression test.
 - **CLI tests** run the built binary: SVG export is deterministic byte for byte, `--inspect`
   detects a torn file and reports the last good frame, bad input fails with a message.
 - **Fuzzing**: the decoder must never panic, hang or over-allocate on arbitrary bytes (half of all

@@ -912,7 +912,7 @@ mod tests {
     use omni_collect::{ProcessKey, Source, SyntheticSource};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::KeyModifiers;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     fn demo_model(frames: usize) -> Model {
         let mut source = SyntheticSource::new(42);
@@ -969,6 +969,20 @@ mod tests {
     }
 
     #[test]
+    fn a_search_with_no_matches_renders_an_empty_table() {
+        // Regression: found by tests/state_machine.rs. `selected_index` used
+        // `bool::then_some`, whose argument is evaluated eagerly, so drawing an
+        // empty table computed `0 - 1` and panicked in debug builds.
+        let mut model = demo_model(10);
+        for c in "/qqqzzz".chars() {
+            model.update(Msg::Key(KeyCode::Char(c).into()));
+        }
+        assert!(model.procs.rows().is_empty());
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        assert!(screen.contains("INSPECT"), "the rest of the layout still renders");
+    }
+
+    #[test]
     fn overlays_and_time_travel_render() {
         let mut model = demo_model(60);
         model.update(Msg::Key(ratatui::crossterm::event::KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)));
@@ -998,5 +1012,4 @@ mod tests {
         assert_eq!(seq, 99, "the right edge is now");
     }
 
-    use ratatui::crossterm::event::KeyCode;
 }

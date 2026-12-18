@@ -589,6 +589,7 @@ dependencies = [
  "crossbeam-channel",
  "omni-collect",
  "omni-core",
+ "proptest",
  "ratatui",
 ]
 

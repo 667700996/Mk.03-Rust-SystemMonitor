@@ -274,7 +274,7 @@ impl Source for SyntheticSource {
             per_core.push(quantize_pct(v.clamp(0.0, 100.0) as f32));
         }
         if let Some((c, left)) = self.spike {
-            self.spike = (left > 1).then_some((c, left - 1));
+            self.spike = left.checked_sub(1).filter(|&l| l > 0).map(|l| (c, l));
         }
         let total = per_core.iter().map(|&v| f64::from(v)).sum::<f64>() / cores as f64;
 

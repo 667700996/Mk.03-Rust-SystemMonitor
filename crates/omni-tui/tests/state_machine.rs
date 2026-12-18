@@ -1,0 +1,139 @@
+//! The reducer as a state machine under random abuse.
+//!
+//! Proptest generates long interleavings of keystrokes, mouse events (routed
+//! through the real hit map of the real last frame), samples, ticks and
+//! source exhaustion, at random terminal sizes. After every step the view is
+//! rendered and a set of invariants is checked. On failure proptest shrinks
+//! the sequence to a minimal reproduction.
+//!
+//! `OMNI_MONKEY_CASES=1000 cargo test --release --test state_machine` for a
+//! deeper run; the default keeps `cargo test` quick.
+
+use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
+use omni_tui::app::{Config, Effect, Mode, Model, Msg};
+use omni_tui::ui::theme::{ColorDepth, Theme};
+use omni_tui::ui::{ViewState, view};
+use proptest::prelude::*;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+#[derive(Clone, Debug)]
+enum Action {
+    Key(KeyCode, KeyModifiers),
+    Click(u16, u16),
+    Scroll(u16, u16, bool),
+    Sample,
+    Tick,
+    Finish,
+    Resize(u16, u16),
+}
+
+fn key_code() -> impl Strategy<Value = KeyCode> {
+    prop_oneof![
+        4 => prop::sample::select(vec![
+            'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
+            '+', '-', 'T', 'a', 'r', 'u', 'q',
+        ])
+        .prop_map(KeyCode::Char),
+        2 => prop::sample::select(vec![
+            KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right, KeyCode::PageUp, KeyCode::PageDown,
+            KeyCode::Home, KeyCode::End, KeyCode::Enter, KeyCode::Esc, KeyCode::Backspace, KeyCode::Tab,
+        ]),
+    ]
+}
+
+fn action() -> impl Strategy<Value = Action> {
+    let modifiers = prop::sample::select(vec![KeyModifiers::NONE, KeyModifiers::NONE, KeyModifiers::SHIFT]);
+    prop_oneof![
+        10 => (key_code(), modifiers).prop_map(|(c, m)| Action::Key(c, m)),
+        3 => (0u16..220, 0u16..70).prop_map(|(x, y)| Action::Click(x, y)),
+        2 => (0u16..220, 0u16..70, any::<bool>()).prop_map(|(x, y, d)| Action::Scroll(x, y, d)),
+        6 => Just(Action::Sample),
+        1 => Just(Action::Tick),
+        1 => Just(Action::Finish),
+        1 => (40u16..220, 10u16..70).prop_map(|(w, h)| Action::Resize(w, h)),
+    ]
+}
+
+fn mouse(kind: MouseEventKind, x: u16, y: u16) -> MouseEvent {
+    MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }
+}
+
+fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Result<(), TestCaseError> {
+    // The cursor, if any, points into the retained history.
+    if let Some(seq) = m.cursor {
+        prop_assert!(m.history.snapshot(seq).is_some(), "dangling cursor {seq}");
+    }
+    // Selection is a real row, and the row is the selected process.
+    let rows = m.procs.rows();
+    match (m.procs.selected_index(), m.procs.selected()) {
+        (Some(i), Some(key)) => {
+            prop_assert!(i < rows.len(), "selected index {i} of {}", rows.len());
+            let shown: &Snapshot = m.shown().expect("rows imply a snapshot");
+            prop_assert_eq!(shown.processes[rows[i].index as usize].key(), key);
+        }
+        (None, None) => prop_assert!(rows.is_empty() || m.shown().is_none()),
+        other => prop_assert!(false, "index and key disagree: {other:?}"),
+    }
+    prop_assert!(m.theme < 4);
+    prop_assert!(m.history.len() <= m.history.capacity());
+    // Synthetic machines must never be signalled, and nothing but `q` quits.
+    match effect {
+        Some(Effect::Signal(..)) => prop_assert!(false, "signal emitted for a synthetic source"),
+        Some(Effect::Quit) => prop_assert!(quitting, "quit without q"),
+        _ => {}
+    }
+    if let Mode::Confirm(_) = m.mode {
+        prop_assert!(false, "confirm prompt opened for a synthetic source");
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: std::env::var("OMNI_MONKEY_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn random_sessions_preserve_every_invariant(
+        seed in any::<u64>(),
+        history in 4usize..40,
+        actions in prop::collection::vec(action(), 1..120),
+    ) {
+        let mut source = SyntheticSource::new(seed);
+        let config = Config { history, theme_count: 4, ..Config::default() };
+        let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
+        let themes = Theme::all();
+        let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();
+        let mut state = ViewState::default();
+
+        for action in actions {
+            let quitting = matches!(action, Action::Key(KeyCode::Char('q'), _));
+            let msg = match action {
+                Action::Key(code, mods) => Some(Msg::Key(KeyEvent::new(code, mods))),
+                Action::Click(x, y) => state.hit_test(mouse(MouseEventKind::Down(MouseButton::Left), x, y)),
+                Action::Scroll(x, y, down) => {
+                    let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+                    state.hit_test(mouse(kind, x, y))
+                }
+                Action::Sample => source.sample().map(|s| Msg::Sample { snapshot: Box::new(s), recording: None }),
+                Action::Tick => Some(Msg::Tick),
+                Action::Finish => Some(Msg::SourceFinished),
+                Action::Resize(w, h) => {
+                    terminal.backend_mut().resize(w, h);
+                    terminal.autoresize().unwrap();
+                    None
+                }
+            };
+            let effect = msg.and_then(|msg| model.update(msg));
+            check_invariants(&model, effect.as_ref(), quitting)?;
+            if matches!(effect, Some(Effect::Quit)) {
+                break;
+            }
+            let theme = &themes[model.theme % themes.len()];
+            terminal.draw(|f| view(f, &model, theme, ColorDepth::Ansi256, &mut state)).unwrap();
+        }
+    }
+}

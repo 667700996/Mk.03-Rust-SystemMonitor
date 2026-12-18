@@ -177,7 +177,8 @@ impl ProcessView {
     /// Position of the selection in [`rows`](Self::rows).
     #[must_use]
     pub fn selected_index(&self) -> Option<usize> {
-        (!self.rows.is_empty()).then_some(self.selected_index.min(self.rows.len() - 1))
+        // `then`, not `then_some`: the argument must not be evaluated for an empty table.
+        (!self.rows.is_empty()).then(|| self.selected_index.min(self.rows.len() - 1))
     }
 
     /// Selects the row at `index` (clamped).
