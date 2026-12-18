@@ -225,7 +225,7 @@ and keeps the OS name.</sub>
 ## Correctness
 
 ```text
-cargo test --workspace         # 110 unit + property tests, 11 doctests, 6 integration tests
+cargo test --workspace         # 111 unit + property tests, 11 doctests, 6 integration tests
 OMNI_MONKEY_CASES=1000 cargo test --release -p omni-tui --test state_machine
 cargo +nightly fuzz run decode_recording   # (in fuzz/) or fuzzy_match, varint
 cargo +nightly miri test -p omni-core --lib
