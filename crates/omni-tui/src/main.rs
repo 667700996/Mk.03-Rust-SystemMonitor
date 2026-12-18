@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use omni_collect::{LiveSource, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
+use omni_tui::app::procs::SortKey;
 use omni_tui::app::{Config, Model};
 use omni_tui::cli::{Cli, ColorMode};
 use omni_tui::ui::theme::{ColorDepth, Theme};
@@ -33,6 +34,13 @@ fn main() -> Result<()> {
         theme,
         theme_count: themes.len(),
         recording_to: cli.record.as_ref().map(|p| p.display().to_string()),
+        tree: cli.tree,
+        sort: match cli.sort.as_str() {
+            "mem" => SortKey::Memory,
+            "pid" => SortKey::Pid,
+            "name" => SortKey::Name,
+            _ => SortKey::Cpu,
+        },
     };
 
     let source: Box<dyn Source> = if let Some(path) = &cli.replay {
@@ -45,7 +53,8 @@ fn main() -> Result<()> {
 
     if let Some(path) = &cli.export_svg {
         config.recording_to = None;
-        return headless::export_svg(source, cli.frames, cli.size, &themes[theme], &config, path);
+        let shot = headless::Shot { frames: cli.frames, rewind: cli.rewind, size: cli.size };
+        return headless::export_svg(source, shot, &themes[theme], &config, path);
     }
 
     let recorder = match &cli.record {

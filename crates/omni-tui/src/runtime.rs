@@ -45,7 +45,13 @@ fn spawn_input_reader() -> Receiver<Event> {
 }
 
 /// Runs the UI until the user quits.
-pub fn run(terminal: &mut DefaultTerminal, sampler: &Sampler, mut model: Model, themes: &[Theme], depth: ColorDepth) -> Result<()> {
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    sampler: &Sampler,
+    mut model: Model,
+    themes: &[Theme],
+    depth: ColorDepth,
+) -> Result<()> {
     let input = spawn_input_reader();
     let ticker = tick(Duration::from_millis(500));
     let mut view = ViewState::default();
@@ -80,7 +86,9 @@ pub fn run(terminal: &mut DefaultTerminal, sampler: &Sampler, mut model: Model, 
                     None
                 }
                 Wake::Input(_) => None,
-                Wake::Sampler(SamplerEvent::Snapshot { snapshot, recording }) => Some(Msg::Sample { snapshot, recording }),
+                Wake::Sampler(SamplerEvent::Snapshot { snapshot, recording }) => {
+                    Some(Msg::Sample { snapshot, recording })
+                }
                 Wake::Sampler(SamplerEvent::Finished) => Some(Msg::SourceFinished),
                 Wake::Sampler(SamplerEvent::RecorderFailed(e)) => Some(Msg::RecorderFailed(e)),
                 Wake::Tick => {

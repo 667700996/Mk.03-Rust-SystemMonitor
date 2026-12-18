@@ -136,6 +136,9 @@ impl Gradient {
 }
 
 /// A complete visual identity.
+///
+/// Colours are written as CSS-style `0xRRGGBB` triplets, so the
+/// `unreadable_literal` lint is silenced for this module's palettes.
 #[derive(Clone, Debug)]
 pub struct Theme {
     /// Display name.
@@ -182,6 +185,7 @@ pub struct Theme {
     pub load: Gradient,
 }
 
+#[allow(clippy::unreadable_literal)]
 impl Theme {
     /// Every built-in theme, default first.
     #[must_use]
@@ -207,26 +211,26 @@ impl Theme {
         let h = Rgb::hex;
         Self {
             name: "nebula",
-            bg: h(0x0B_0D_17),
-            surface: h(0x0F_12_1F),
-            surface_alt: h(0x14_18_29),
-            border: h(0x2A_30_4A),
-            text: h(0xE4_E9_F5),
-            text_dim: h(0x93_9C_B8),
-            muted: h(0x4A_52_6E),
-            accent: h(0x5E_E7_FF),
-            ok: h(0x4A_DE_80),
-            warn: h(0xFB_BF_24),
-            crit: h(0xFF_4D_6D),
-            selection: h(0x26_2E_52),
-            cursor: h(0x3B_2F_6B),
-            cpu: Gradient::new(&[h(0x1E_3A_8A), h(0x06_B6_D4), h(0x5E_E7_FF), h(0xE0_FB_FF)]),
-            mem: Gradient::new(&[h(0x3B_0F_6B), h(0x8B_5C_F6), h(0xD8_B4_FE)]),
-            rx: Gradient::new(&[h(0x06_4E_3B), h(0x10_B9_81), h(0xA7_F3_D0)]),
-            tx: Gradient::new(&[h(0x7C_2D_12), h(0xF9_73_16), h(0xFE_D7_AA)]),
-            temp: Gradient::new(&[h(0x1D_4E_D8), h(0xFB_BF_24), h(0xEF_44_44)]),
-            heat: Gradient::new(&[h(0x11_14_24), h(0x1E_3A_8A), h(0x06_B6_D4), h(0xFA_CC_15), h(0xFF_4D_6D)]),
-            load: Gradient::new(&[h(0x22_C5_5E), h(0xFA_CC_15), h(0xFF_4D_6D)]),
+            bg: h(0x0B0D17),
+            surface: h(0x0F121F),
+            surface_alt: h(0x141829),
+            border: h(0x2A304A),
+            text: h(0xE4E9F5),
+            text_dim: h(0x939CB8),
+            muted: h(0x4A526E),
+            accent: h(0x5EE7FF),
+            ok: h(0x4ADE80),
+            warn: h(0xFBBF24),
+            crit: h(0xFF4D6D),
+            selection: h(0x262E52),
+            cursor: h(0x3B2F6B),
+            cpu: Gradient::new(&[h(0x1E3A8A), h(0x06B6D4), h(0x5EE7FF), h(0xE0FBFF)]),
+            mem: Gradient::new(&[h(0x3B0F6B), h(0x8B5CF6), h(0xD8B4FE)]),
+            rx: Gradient::new(&[h(0x064E3B), h(0x10B981), h(0xA7F3D0)]),
+            tx: Gradient::new(&[h(0x7C2D12), h(0xF97316), h(0xFED7AA)]),
+            temp: Gradient::new(&[h(0x1D4ED8), h(0xFBBF24), h(0xEF4444)]),
+            heat: Gradient::new(&[h(0x111424), h(0x1E3A8A), h(0x06B6D4), h(0xFACC15), h(0xFF4D6D)]),
+            load: Gradient::new(&[h(0x22C55E), h(0xFACC15), h(0xFF4D6D)]),
         }
     }
 
@@ -236,26 +240,26 @@ impl Theme {
         let h = Rgb::hex;
         Self {
             name: "aurora",
-            bg: h(0x0A_12_14),
-            surface: h(0x0D_17_1A),
-            surface_alt: h(0x12_1F_23),
-            border: h(0x24_3B_40),
-            text: h(0xE6_F4_F1),
-            text_dim: h(0x8F_AF_AA),
-            muted: h(0x40_5C_5A),
-            accent: h(0x7C_FF_C4),
-            ok: h(0x7C_FF_C4),
-            warn: h(0xF6_D3_65),
-            crit: h(0xFF_6B_8B),
-            selection: h(0x1D_3A_3A),
-            cursor: h(0x3A_2A_5C),
-            cpu: Gradient::new(&[h(0x0F_3D_3E), h(0x14_B8_A6), h(0x7C_FF_C4), h(0xF0_FF_F8)]),
-            mem: Gradient::new(&[h(0x2E_10_65), h(0xA7_8B_FA), h(0xF5_D0_FE)]),
-            rx: Gradient::new(&[h(0x0C_4A_6E), h(0x38_BD_F8), h(0xBA_E6_FD)]),
-            tx: Gradient::new(&[h(0x6B_21_A8), h(0xE8_79_F9), h(0xFA_E8_FF)]),
-            temp: Gradient::new(&[h(0x0E_74_90), h(0xF6_D3_65), h(0xFF_6B_8B)]),
-            heat: Gradient::new(&[h(0x0D_17_1A), h(0x13_4E_4A), h(0x14_B8_A6), h(0xA7_8B_FA), h(0xFF_6B_8B)]),
-            load: Gradient::new(&[h(0x34_D3_99), h(0xF6_D3_65), h(0xFF_6B_8B)]),
+            bg: h(0x0A1214),
+            surface: h(0x0D171A),
+            surface_alt: h(0x121F23),
+            border: h(0x243B40),
+            text: h(0xE6F4F1),
+            text_dim: h(0x8FAFAA),
+            muted: h(0x405C5A),
+            accent: h(0x7CFFC4),
+            ok: h(0x7CFFC4),
+            warn: h(0xF6D365),
+            crit: h(0xFF6B8B),
+            selection: h(0x1D3A3A),
+            cursor: h(0x3A2A5C),
+            cpu: Gradient::new(&[h(0x0F3D3E), h(0x14B8A6), h(0x7CFFC4), h(0xF0FFF8)]),
+            mem: Gradient::new(&[h(0x2E1065), h(0xA78BFA), h(0xF5D0FE)]),
+            rx: Gradient::new(&[h(0x0C4A6E), h(0x38BDF8), h(0xBAE6FD)]),
+            tx: Gradient::new(&[h(0x6B21A8), h(0xE879F9), h(0xFAE8FF)]),
+            temp: Gradient::new(&[h(0x0E7490), h(0xF6D365), h(0xFF6B8B)]),
+            heat: Gradient::new(&[h(0x0D171A), h(0x134E4A), h(0x14B8A6), h(0xA78BFA), h(0xFF6B8B)]),
+            load: Gradient::new(&[h(0x34D399), h(0xF6D365), h(0xFF6B8B)]),
         }
     }
 
@@ -265,26 +269,26 @@ impl Theme {
         let h = Rgb::hex;
         Self {
             name: "ember",
-            bg: h(0x12_0D_0B),
-            surface: h(0x17_11_0E),
-            surface_alt: h(0x1F_17_13),
-            border: h(0x3D_2D_25),
-            text: h(0xF7_EC_E4),
-            text_dim: h(0xB8_A0_90),
-            muted: h(0x5E_4A_3F),
-            accent: h(0xFF_A5_3D),
-            ok: h(0xA3_E6_35),
-            warn: h(0xFF_C8_57),
-            crit: h(0xFF_45_45),
-            selection: h(0x3D_26_1A),
-            cursor: h(0x4A_2A_20),
-            cpu: Gradient::new(&[h(0x5C_1A_0B), h(0xEA_58_0C), h(0xFF_A5_3D), h(0xFF_F1_C1)]),
-            mem: Gradient::new(&[h(0x4C_0D_2E), h(0xE1_1D_74), h(0xFB_CF_E8)]),
-            rx: Gradient::new(&[h(0x36_53_14), h(0xA3_E6_35), h(0xEC_FC_CB)]),
-            tx: Gradient::new(&[h(0x71_3F_12), h(0xFA_CC_15), h(0xFE_F9_C3)]),
-            temp: Gradient::new(&[h(0xA1_62_07), h(0xEA_58_0C), h(0xFF_45_45)]),
-            heat: Gradient::new(&[h(0x17_11_0E), h(0x5C_1A_0B), h(0xEA_58_0C), h(0xFF_C8_57), h(0xFF_FB_EB)]),
-            load: Gradient::new(&[h(0xA3_E6_35), h(0xFF_C8_57), h(0xFF_45_45)]),
+            bg: h(0x120D0B),
+            surface: h(0x17110E),
+            surface_alt: h(0x1F1713),
+            border: h(0x3D2D25),
+            text: h(0xF7ECE4),
+            text_dim: h(0xB8A090),
+            muted: h(0x5E4A3F),
+            accent: h(0xFFA53D),
+            ok: h(0xA3E635),
+            warn: h(0xFFC857),
+            crit: h(0xFF4545),
+            selection: h(0x3D261A),
+            cursor: h(0x4A2A20),
+            cpu: Gradient::new(&[h(0x5C1A0B), h(0xEA580C), h(0xFFA53D), h(0xFFF1C1)]),
+            mem: Gradient::new(&[h(0x4C0D2E), h(0xE11D74), h(0xFBCFE8)]),
+            rx: Gradient::new(&[h(0x365314), h(0xA3E635), h(0xECFCCB)]),
+            tx: Gradient::new(&[h(0x713F12), h(0xFACC15), h(0xFEF9C3)]),
+            temp: Gradient::new(&[h(0xA16207), h(0xEA580C), h(0xFF4545)]),
+            heat: Gradient::new(&[h(0x17110E), h(0x5C1A0B), h(0xEA580C), h(0xFFC857), h(0xFFFBEB)]),
+            load: Gradient::new(&[h(0xA3E635), h(0xFFC857), h(0xFF4545)]),
         }
     }
 
@@ -294,26 +298,26 @@ impl Theme {
         let h = Rgb::hex;
         Self {
             name: "paper",
-            bg: h(0xF6_F4_EF),
-            surface: h(0xFB_FA_F7),
-            surface_alt: h(0xF0_ED_E6),
-            border: h(0xCF_C9_BC),
-            text: h(0x1F_23_2B),
-            text_dim: h(0x5B_61_6E),
-            muted: h(0xA7_A3_99),
-            accent: h(0x25_63_EB),
-            ok: h(0x15_80_3D),
-            warn: h(0xB4_53_09),
-            crit: h(0xDC_26_26),
-            selection: h(0xDB_E7_FE),
-            cursor: h(0xEC_DF_FB),
-            cpu: Gradient::new(&[h(0x93_C5_FD), h(0x3B_82_F6), h(0x1E_3A_8A)]),
-            mem: Gradient::new(&[h(0xD8_B4_FE), h(0x93_33_EA), h(0x4C_1D_95)]),
-            rx: Gradient::new(&[h(0x86_EF_AC), h(0x16_A3_4A), h(0x14_53_2D)]),
-            tx: Gradient::new(&[h(0xFD_BA_74), h(0xEA_58_0C), h(0x7C_2D_12)]),
-            temp: Gradient::new(&[h(0x60_A5_FA), h(0xF5_9E_0B), h(0xDC_26_26)]),
-            heat: Gradient::new(&[h(0xF0_ED_E6), h(0xBF_DB_FE), h(0x3B_82_F6), h(0xF5_9E_0B), h(0xDC_26_26)]),
-            load: Gradient::new(&[h(0x16_A3_4A), h(0xF5_9E_0B), h(0xDC_26_26)]),
+            bg: h(0xF6F4EF),
+            surface: h(0xFBFAF7),
+            surface_alt: h(0xF0EDE6),
+            border: h(0xCFC9BC),
+            text: h(0x1F232B),
+            text_dim: h(0x5B616E),
+            muted: h(0xA7A399),
+            accent: h(0x2563EB),
+            ok: h(0x15803D),
+            warn: h(0xB45309),
+            crit: h(0xDC2626),
+            selection: h(0xDBE7FE),
+            cursor: h(0xECDFFB),
+            cpu: Gradient::new(&[h(0x93C5FD), h(0x3B82F6), h(0x1E3A8A)]),
+            mem: Gradient::new(&[h(0xD8B4FE), h(0x9333EA), h(0x4C1D95)]),
+            rx: Gradient::new(&[h(0x86EFAC), h(0x16A34A), h(0x14532D)]),
+            tx: Gradient::new(&[h(0xFDBA74), h(0xEA580C), h(0x7C2D12)]),
+            temp: Gradient::new(&[h(0x60A5FA), h(0xF59E0B), h(0xDC2626)]),
+            heat: Gradient::new(&[h(0xF0EDE6), h(0xBFDBFE), h(0x3B82F6), h(0xF59E0B), h(0xDC2626)]),
+            load: Gradient::new(&[h(0x16A34A), h(0xF59E0B), h(0xDC2626)]),
         }
     }
 }
@@ -370,9 +374,9 @@ pub fn to_ansi256(Rgb(r, g, b): Rgb) -> u8 {
     };
     let dist = |a: (i32, i32, i32), b: (i32, i32, i32)| {
         // "Redmean" weighting approximates perceptual distance cheaply.
-        let rm = (a.0 + b.0) / 2;
+        let rm = i32::midpoint(a.0, b.0);
         let (dr, dg, db) = (a.0 - b.0, a.1 - b.1, a.2 - b.2);
-        ((512 + rm) * dr * dr >> 8) + 4 * dg * dg + ((767 - rm) * db * db >> 8)
+        (((512 + rm) * dr * dr) >> 8) + 4 * dg * dg + (((767 - rm) * db * db) >> 8)
     };
     let target = (i32::from(r), i32::from(g), i32::from(b));
     let (ri, gi, bi) = (nearest_level(r), nearest_level(g), nearest_level(b));
@@ -388,12 +392,13 @@ pub fn to_ansi256(Rgb(r, g, b): Rgb) -> u8 {
 }
 
 #[cfg(test)]
+#[allow(clippy::unreadable_literal)]
 mod tests {
     use super::*;
 
     #[test]
     fn oklab_roundtrip_is_exact_for_srgb() {
-        for v in [0x00_00_00, 0xFF_FF_FF, 0x5E_E7_FF, 0xFF_4D_6D, 0x12_34_56, 0x80_80_80] {
+        for v in [0x000000, 0xFFFFFF, 0x5EE7FF, 0xFF4D6D, 0x123456, 0x808080] {
             let c = Rgb::hex(v);
             assert_eq!(Rgb::from(Oklab::from(c)), c, "{v:06x}");
         }
@@ -401,9 +406,9 @@ mod tests {
 
     #[test]
     fn gradient_hits_its_stops() {
-        let g = Gradient::new(&[Rgb::hex(0x00_00_FF), Rgb::hex(0xFF_80_00)]);
-        assert_eq!(g.at(0.0), Rgb::hex(0x00_00_FF));
-        assert_eq!(g.at(1.0), Rgb::hex(0xFF_80_00));
+        let g = Gradient::new(&[Rgb::hex(0x0000FF), Rgb::hex(0xFF8000)]);
+        assert_eq!(g.at(0.0), Rgb::hex(0x0000FF));
+        assert_eq!(g.at(1.0), Rgb::hex(0xFF8000));
         assert_eq!(g.at(f64::NAN), g.at(0.0));
         assert_eq!(g.at(7.0), g.at(1.0));
     }
@@ -411,7 +416,7 @@ mod tests {
     #[test]
     fn oklab_midpoint_is_not_muddy() {
         // Blue ↔ yellow through sRGB passes a desaturated grey; OKLab stays lighter and cleaner.
-        let (blue, yellow) = (Rgb::hex(0x00_00_FF), Rgb::hex(0xFF_FF_00));
+        let (blue, yellow) = (Rgb::hex(0x0000FF), Rgb::hex(0xFFFF00));
         let mid = blue.mix(yellow, 0.5);
         let srgb_mid = Rgb(127, 127, 127);
         assert!(Oklab::from(mid).l > Oklab::from(srgb_mid).l);

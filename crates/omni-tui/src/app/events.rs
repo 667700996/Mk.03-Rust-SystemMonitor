@@ -80,7 +80,14 @@ impl EventLog {
     }
 
     /// Records a free-form event.
-    pub fn push(&mut self, seq: u64, timestamp_ms: u64, severity: Severity, title: impl Into<String>, detail: impl Into<String>) {
+    pub fn push(
+        &mut self,
+        seq: u64,
+        timestamp_ms: u64,
+        severity: Severity,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+    ) {
         self.events.push(Event { seq, timestamp_ms, severity, title: title.into(), detail: detail.into() });
     }
 
@@ -108,7 +115,13 @@ impl EventLog {
             }
             let _ = write!(detail, "baseline {:.0}%", a.baseline);
             let severity = if a.value > 90.0 { Severity::Crit } else { Severity::Warn };
-            self.push(seq, ts, severity, format!("CPU surge {:.0}% (+{:.1}σ)", a.value, a.z), std::mem::take(&mut detail));
+            self.push(
+                seq,
+                ts,
+                severity,
+                format!("CPU surge {:.0}% (+{:.1}σ)", a.value, a.z),
+                std::mem::take(&mut detail),
+            );
             self.cpu_marks.push(seq);
         }
 
@@ -142,13 +155,23 @@ impl EventLog {
                 ts,
                 Severity::Info,
                 format!("Download burst {}", Rate(s.network.rx_rate)),
-                format!("{:.0}× baseline of {}", (s.network.rx_rate as f64 / baseline.max(1) as f64).min(9999.0), Rate(baseline)),
+                format!(
+                    "{:.0}× baseline of {}",
+                    (s.network.rx_rate as f64 / baseline.max(1) as f64).min(9999.0),
+                    Rate(baseline)
+                ),
             );
         }
 
         if let Some(t) = s.max_temperature() {
             if let Some(a) = self.temp.observe(f64::from(t)) {
-                self.push(seq, ts, Severity::Warn, format!("Thermal rise {t:.1}°C"), format!("+{:.1}°C over baseline", a.value - a.baseline));
+                self.push(
+                    seq,
+                    ts,
+                    Severity::Warn,
+                    format!("Thermal rise {t:.1}°C"),
+                    format!("+{:.1}°C over baseline", a.value - a.baseline),
+                );
             }
         }
 

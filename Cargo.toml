@@ -2,6 +2,7 @@
 resolver = "3"
 members = ["crates/omni-core", "crates/omni-collect", "crates/omni-tui"]
 default-members = ["crates/omni-tui"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "1.0.0"

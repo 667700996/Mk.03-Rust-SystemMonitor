@@ -108,7 +108,13 @@ fn title<'a>(name: &'a str, accent: Rgb, rest: Vec<Span<'a>>) -> Line<'a> {
 
 fn age_label(ms: u64) -> String {
     let s = ms / 1000;
-    if s < 60 { format!("{s}s") } else if s < 3600 { format!("{}m{:02}s", s / 60, s % 60) } else { format!("{}h{:02}m", s / 3600, (s % 3600) / 60) }
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m{:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h{:02}m", s / 3600, (s % 3600) / 60)
+    }
 }
 
 /// Renders the whole UI.
@@ -127,7 +133,8 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         return;
     }
 
-    let [header, body, footer] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    let [header, body, footer] =
+        Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(area);
     draw_header(buf, header, model, theme);
     draw_footer(buf, footer, model, theme);
 
@@ -137,7 +144,14 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
             SourceKind::Synthetic => "spinning up the demo workstation…",
             SourceKind::Replay => "opening the recording…",
         };
-        put(buf, body.x + body.width.saturating_sub(msg.len() as u16) / 2, body.y + body.height / 2, msg, body.width, style(theme.text_dim));
+        put(
+            buf,
+            body.x + body.width.saturating_sub(msg.len() as u16) / 2,
+            body.y + body.height / 2,
+            msg,
+            body.width,
+            style(theme.text_dim),
+        );
         depth.apply(buf);
         return;
     };
@@ -158,7 +172,8 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         draw_cpu(buf, cpu, model, &shown, theme, state);
         draw_cores(buf, cores, model, &shown, theme);
         let [mem, net, storage] =
-            Layout::horizontal([Constraint::Percentage(31), Constraint::Percentage(38), Constraint::Fill(1)]).areas(mid);
+            Layout::horizontal([Constraint::Percentage(31), Constraint::Percentage(38), Constraint::Fill(1)])
+                .areas(mid);
         draw_memory(buf, mem, model, &shown, theme, state);
         draw_network(buf, net, model, theme, state);
         draw_storage(buf, storage, model, &shown, theme);
@@ -206,7 +221,13 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     if let Some(rec) = model.recording {
         let blink = model.history.latest_seq().unwrap_or(0) % 2 == 0;
         let dot = if blink { "●" } else { "○" };
-        right = put_right(buf, right, area.y, &format!(" {dot} REC {} ", Bytes(rec.bytes)), style(theme.crit).add_modifier(Modifier::BOLD));
+        right = put_right(
+            buf,
+            right,
+            area.y,
+            &format!(" {dot} REC {} ", Bytes(rec.bytes)),
+            style(theme.crit).add_modifier(Modifier::BOLD),
+        );
     }
     let interval = if model.source == SourceKind::Replay { "rec".to_owned() } else { fmt_interval(model.interval) };
     right = put_right(buf, right, area.y, &format!(" ⟳ {interval} "), style(theme.text_dim));
@@ -223,7 +244,13 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     };
     let badge_w = Span::raw(&badge).width() as u16;
     let bx = right.saturating_sub(badge_w);
-    buf.set_stringn(bx, area.y, &badge, badge_w as usize, Style::new().fg(theme.bg.color()).bg(colour.color()).add_modifier(Modifier::BOLD));
+    buf.set_stringn(
+        bx,
+        area.y,
+        &badge,
+        badge_w as usize,
+        Style::new().fg(theme.bg.color()).bg(colour.color()).add_modifier(Modifier::BOLD),
+    );
     put(buf, x, area.y, &detail, bx.saturating_sub(x + 1), style(theme.text_dim));
 }
 
@@ -238,12 +265,24 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         put_bold(buf, area.x + 1, area.y, &flash.text, area.width.saturating_sub(2), colour);
     } else {
         let hints: &[(&str, &str)] = match model.mode {
-            Mode::Search => &[("type", "filter"), ("↑↓", "select"), ("enter", "keep"), ("esc", "clear"), ("^w", "word"), ("^u", "line")],
+            Mode::Search => &[
+                ("type", "filter"),
+                ("↑↓", "select"),
+                ("enter", "keep"),
+                ("esc", "clear"),
+                ("^w", "word"),
+                ("^u", "line"),
+            ],
             Mode::Confirm(_) => &[("y", "SIGTERM"), ("K", "SIGKILL"), ("esc", "cancel")],
             Mode::Help => &[("any key", "close")],
-            Mode::Normal if model.paused() => {
-                &[("←→", "step"), ("⇧←→", "×10"), ("home", "oldest"), ("end/space", "live"), ("click", "seek"), ("?", "help")]
-            }
+            Mode::Normal if model.paused() => &[
+                ("←→", "step"),
+                ("⇧←→", "×10"),
+                ("home", "oldest"),
+                ("end/space", "live"),
+                ("click", "seek"),
+                ("?", "help"),
+            ],
             Mode::Normal => &[
                 ("/", "search"),
                 ("s", "sort"),
@@ -273,14 +312,20 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
 }
 
 fn axis(model: &Model) -> TimeAxis {
-    TimeAxis { latest: model.history.latest_seq().unwrap_or(0), cursor: model.cursor.and_then(|c| model.history.clamp_seq(c)) }
+    TimeAxis {
+        latest: model.history.latest_seq().unwrap_or(0),
+        cursor: model.cursor.and_then(|c| model.history.clamp_seq(c)),
+    }
 }
 
 fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
     let h = &model.history;
     let rest = vec![
         Span::styled(format!("{:.1}%", shown.cpu.total), style(theme.text).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("  load {:.2} {:.2} {:.2}", shown.cpu.load[0], shown.cpu.load[1], shown.cpu.load[2]), style(theme.text_dim)),
+        Span::styled(
+            format!("  load {:.2} {:.2} {:.2}", shown.cpu.load[0], shown.cpu.load[1], shown.cpu.load[2]),
+            style(theme.text_dim),
+        ),
     ];
     let marks = model.events.cpu_marks().total_pushed();
     let right = (marks > 0).then(|| {
@@ -324,7 +369,11 @@ fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme
 fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
     let hottest = shown.cpu.per_core.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1));
     let rest = vec![Span::styled(
-        format!("{} logical{}", shown.cpu.per_core.len(), model.host.physical_cores.map_or_else(String::new, |p| format!(" / {p} physical"))),
+        format!(
+            "{} logical{}",
+            shown.cpu.per_core.len(),
+            model.host.physical_cores.map_or_else(String::new, |p| format!(" / {p} physical"))
+        ),
         style(theme.text_dim),
     )];
     let right = hottest.map(|(i, v)| Line::from(Span::styled(format!(" hottest #{i} {v:.0}% "), style(theme.muted))));
@@ -381,12 +430,16 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
 fn draw_memory(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
     let m = &shown.memory;
     let rest = vec![Span::styled(format!("{} / {}", Bytes(m.used), Bytes(m.total)), style(theme.text_dim))];
-    let right = Line::from(Span::styled(format!(" {:.0}% ", m.used_pct()), style(theme.text).add_modifier(Modifier::BOLD)));
+    let right =
+        Line::from(Span::styled(format!(" {:.0}% ", m.used_pct()), style(theme.text).add_modifier(Modifier::BOLD)));
     let inner = panel(buf, area, theme, title("MEMORY", theme.accent, rest), Some(right));
     if inner.height < 2 || inner.width < 16 {
         return;
     }
-    let bars = [("RAM ", m.used_pct(), format!(" {:>4.1}%", m.used_pct())), ("SWAP", m.swap_pct(), format!(" {:>4.1}%", m.swap_pct()))];
+    let bars = [
+        ("RAM ", m.used_pct(), format!(" {:>4.1}%", m.used_pct())),
+        ("SWAP", m.swap_pct(), format!(" {:>4.1}%", m.swap_pct())),
+    ];
     for (i, (label, pct, text)) in bars.iter().enumerate() {
         let y = inner.y + i as u16;
         if y >= inner.bottom() {
@@ -447,7 +500,13 @@ fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, stat
 }
 
 fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
-    let inner = panel(buf, area, theme, title("STORAGE", theme.accent, vec![Span::styled("& SENSORS", style(theme.text_dim))]), None);
+    let inner = panel(
+        buf,
+        area,
+        theme,
+        title("STORAGE", theme.accent, vec![Span::styled("& SENSORS", style(theme.text_dim))]),
+        None,
+    );
     if inner.height == 0 || inner.width < 20 {
         return;
     }
@@ -463,7 +522,14 @@ fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, t
         put(buf, inner.x, y, &d.mount, label_w, style(theme.text_dim));
         slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.load, theme.surface_alt);
         let text = format!("{:>3.0}% {:>9}", ratio * 100.0, Bytes(d.total).to_string());
-        put(buf, inner.x + label_w + 2 + gw, y, &text, text_w, style(if ratio > 0.9 { theme.crit } else { theme.text }));
+        put(
+            buf,
+            inner.x + label_w + 2 + gw,
+            y,
+            &text,
+            text_w,
+            style(if ratio > 0.9 { theme.crit } else { theme.text }),
+        );
         y += 1;
     }
     y += 1;
@@ -475,7 +541,14 @@ fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, t
         let ratio = (f64::from(t.celsius) - 25.0) / 75.0;
         slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.temp, theme.surface_alt);
         let colour = theme.temp.at(ratio.clamp(0.0, 1.0));
-        put(buf, inner.x + label_w + 2 + gw, y, &format!("{:>6.1}°C", t.celsius), text_w, style(colour).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            inner.x + label_w + 2 + gw,
+            y,
+            &format!("{:>6.1}°C", t.celsius),
+            text_w,
+            style(colour).add_modifier(Modifier::BOLD),
+        );
         y += 1;
     }
     if y < inner.bottom() {
@@ -553,7 +626,8 @@ fn draw_processes(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
     }
     y += 1;
 
-    let rows_area = Rect { x: inner.x, y, width: inner.width.saturating_sub(1), height: inner.bottom().saturating_sub(y) };
+    let rows_area =
+        Rect { x: inner.x, y, width: inner.width.saturating_sub(1), height: inner.bottom().saturating_sub(y) };
     let visible = usize::from(rows_area.height);
     let rows = pv.rows();
     let selected = pv.selected_index();
@@ -619,7 +693,13 @@ fn draw_processes(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
         put(buf, col_state, ry, &p.state.code().to_string(), 1, style(state_colour(p.state, theme)));
         let load = f64::from(p.cpu) / 100.0;
         let cpu_colour = theme.load.at(load.min(1.0));
-        put_right(buf, col_cpu + cpu_w, ry, &format!("{:.1}", p.cpu), style(if p.cpu > 0.05 { cpu_colour } else { theme.muted }));
+        put_right(
+            buf,
+            col_cpu + cpu_w,
+            ry,
+            &format!("{:.1}", p.cpu),
+            style(if p.cpu > 0.05 { cpu_colour } else { theme.muted }),
+        );
         slim_gauge(buf, Rect::new(col_bar, ry, bar_w - 1, 1), load.min(1.0), &theme.load, bg.mix(theme.border, 0.5));
         put_right(buf, col_mem + mem_w, ry, &Bytes(p.memory).to_string(), style(theme.text_dim));
         if wide {
@@ -650,7 +730,9 @@ fn draw_processes(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
 fn draw_inspector(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
     let key = model.procs.selected();
     let p = key.and_then(|k| shown.process(k.pid).filter(|p| p.key() == k));
-    let rest = p.map_or_else(Vec::new, |p| vec![Span::styled(p.name.to_string(), style(theme.text).add_modifier(Modifier::BOLD))]);
+    let rest = p.map_or_else(Vec::new, |p| {
+        vec![Span::styled(p.name.to_string(), style(theme.text).add_modifier(Modifier::BOLD))]
+    });
     let inner = panel(buf, area, theme, title("INSPECT", theme.accent, rest), None);
     let Some(p) = p else {
         put(buf, inner.x, inner.y, "no process selected", inner.width, style(theme.muted));
@@ -662,9 +744,10 @@ fn draw_inspector(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
         let x = put(buf, inner.x, y, k, w, style(theme.muted));
         put(buf, x + 1, y, v, w.saturating_sub(x + 1 - inner.x), style(theme.text));
     };
-    let parent = p.parent.map_or_else(|| "—".to_owned(), |pp| {
-        shown.process(pp).map_or_else(|| pp.to_string(), |q| format!("{pp} ({})", q.name))
-    });
+    let parent = p.parent.map_or_else(
+        || "—".to_owned(),
+        |pp| shown.process(pp).map_or_else(|| pp.to_string(), |q| format!("{pp} ({})", q.name)),
+    );
     line(buf, y, "pid   ", &format!("{}  ·  parent {parent}", p.pid));
     y += 1;
     let age = (shown.timestamp_ms / 1000).saturating_sub(p.start_time);
@@ -685,7 +768,13 @@ fn draw_inspector(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
         let peak = trace.iter().copied().fold(0.0f32, f32::max);
         let label = format!(" peak {peak:.1}%");
         let lw = label.len() as u16;
-        sparkline(buf, Rect::new(inner.x, y, w.saturating_sub(lw), 1), trace.iter().copied(), (peak * 1.1).max(1.0), &theme.cpu);
+        sparkline(
+            buf,
+            Rect::new(inner.x, y, w.saturating_sub(lw), 1),
+            trace.iter().copied(),
+            (peak * 1.1).max(1.0),
+            &theme.cpu,
+        );
         put(buf, inner.right().saturating_sub(lw), y, &label, lw, style(theme.muted));
     }
 }
@@ -740,7 +829,8 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
     let r = centered(area, 76, 22);
     Clear.render(r, buf);
-    let inner = panel(buf, r, theme, title("omni", theme.accent, vec![Span::styled("— keys", style(theme.text_dim))]), None);
+    let inner =
+        panel(buf, r, theme, title("omni", theme.accent, vec![Span::styled("— keys", style(theme.text_dim))]), None);
     let columns: [&[(&str, &str)]; 2] = [
         &[
             ("PROCESSES", ""),
@@ -801,7 +891,9 @@ fn draw_confirm(buf: &mut Buffer, area: Rect, theme: &Theme, name: &str, pid: u3
     let y2 = put_bold(buf, y, inner.y + 1, name, inner.width.saturating_sub(y - inner.x + 12), theme.text);
     put(buf, y2, inner.y + 1, &format!(" (pid {pid})?"), inner.right().saturating_sub(y2), style(theme.text_dim));
     let mut x = x;
-    for (k, v, c) in [("y", " SIGTERM   ", theme.warn), ("K", " SIGKILL   ", theme.crit), ("esc", " cancel", theme.text_dim)] {
+    for (k, v, c) in
+        [("y", " SIGTERM   ", theme.warn), ("K", " SIGKILL   ", theme.crit), ("esc", " cancel", theme.text_dim)]
+    {
         x = put_bold(buf, x, inner.y + 3, k, 4, c);
         x = put(buf, x, inner.y + 3, v, 12, style(theme.text_dim));
     }
@@ -818,7 +910,8 @@ mod tests {
 
     fn demo_model(frames: usize) -> Model {
         let mut source = SyntheticSource::new(42);
-        let mut model = Model::new(source.host().clone(), source.kind(), &Config { theme_count: 4, ..Config::default() });
+        let mut model =
+            Model::new(source.host().clone(), source.kind(), &Config { theme_count: 4, ..Config::default() });
         for _ in 0..frames {
             model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
         }
@@ -835,7 +928,19 @@ mod tests {
     fn full_layout_shows_every_panel() {
         let model = demo_model(120);
         let screen = render(&model, 180, 50, &mut ViewState::default());
-        for needle in ["omni", "CPU", "CORES", "MEMORY", "NETWORK", "STORAGE", "PROCESSES", "INSPECT", "EVENTS", "DEMO", "rust-analyzer"] {
+        for needle in [
+            "omni",
+            "CPU",
+            "CORES",
+            "MEMORY",
+            "NETWORK",
+            "STORAGE",
+            "PROCESSES",
+            "INSPECT",
+            "EVENTS",
+            "DEMO",
+            "rust-analyzer",
+        ] {
             assert!(screen.contains(needle), "missing {needle}:\n{screen}");
         }
     }
@@ -870,7 +975,12 @@ mod tests {
         let mut state = ViewState::default();
         render(&model, 160, 48, &mut state);
         let (table, offset) = state.hit.table.unwrap();
-        let click = |col, row| MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: col, row, modifiers: KeyModifiers::NONE };
+        let click = |col, row| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
         assert!(matches!(state.hit_test(click(table.x + 3, table.y + 2)), Some(Msg::SelectRow(i)) if i == offset + 2));
         let (chart, _) = state.hit.charts[0];
         let Some(Msg::Seek(seq)) = state.hit_test(click(chart.right() - 1, chart.y + 1)) else { panic!() };

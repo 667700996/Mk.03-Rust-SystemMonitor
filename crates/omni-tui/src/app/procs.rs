@@ -122,6 +122,12 @@ fn compare(key: SortKey, a: &ProcessSample, b: &ProcessSample) -> Ordering {
 }
 
 impl ProcessView {
+    /// A view starting in the given layout.
+    #[must_use]
+    pub fn new(tree: bool, sort: SortKey) -> Self {
+        Self { tree, sort, descending: sort.natural_descending(), ..Self::default() }
+    }
+
     /// The active query.
     #[must_use]
     pub fn query(&self) -> &str {
@@ -223,7 +229,10 @@ impl ProcessView {
             } else {
                 // A query ranks by match quality first, like fzf.
                 idx.sort_unstable_by(|a, b| {
-                    scores[*b as usize].unwrap_or(0.0).total_cmp(&scores[*a as usize].unwrap_or(0.0)).then_with(|| by_key(a, b))
+                    scores[*b as usize]
+                        .unwrap_or(0.0)
+                        .total_cmp(&scores[*a as usize].unwrap_or(0.0))
+                        .then_with(|| by_key(a, b))
                 });
             }
             self.rows.extend(idx.into_iter().map(|i| Row {
@@ -243,12 +252,12 @@ impl ProcessView {
                 return;
             }
         }
-        if !self.rows.is_empty() {
+        if self.rows.is_empty() {
+            self.selected = None;
+        } else {
             let idx = self.selected_index.min(self.rows.len() - 1);
             self.selected_index = idx;
             self.selected = Some(procs[self.rows[idx].index as usize].key());
-        } else {
-            self.selected = None;
         }
     }
 
@@ -266,7 +275,9 @@ impl ProcessView {
 
         // Keep a node if it matches or any descendant does (post-order).
         let mut keep: Vec<bool> = scores.iter().map(Option::is_some).collect();
-        if !self.query.is_empty() {
+        if self.query.is_empty() {
+            keep.fill(true);
+        } else {
             let mut order = Vec::with_capacity(procs.len());
             let mut stack: Vec<u32> = roots.clone();
             let mut seen = vec![false; procs.len()];
@@ -282,8 +293,6 @@ impl ProcessView {
                     keep[n as usize] = true;
                 }
             }
-        } else {
-            keep.fill(true);
         }
 
         for list in &mut children {
@@ -350,7 +359,15 @@ mod tests {
     use omni_collect::ProcState;
 
     fn p(pid: u32, parent: Option<u32>, name: &str, cpu: f32, memory: u64) -> ProcessSample {
-        ProcessSample { pid, parent, name: name.into(), cpu, memory, start_time: u64::from(pid), state: ProcState::Running }
+        ProcessSample {
+            pid,
+            parent,
+            name: name.into(),
+            cpu,
+            memory,
+            start_time: u64::from(pid),
+            state: ProcState::Running,
+        }
     }
 
     fn snapshot(processes: Vec<ProcessSample>) -> Snapshot {

@@ -255,7 +255,11 @@ impl History {
     }
 
     /// Up to [`PROCESS_HISTORY`] CPU samples of `key`, ending at sequence `upto`.
-    pub fn process_trace(&self, key: ProcessKey, upto: u64) -> impl DoubleEndedIterator<Item = f32> + ExactSizeIterator + Clone + '_ {
+    pub fn process_trace(
+        &self,
+        key: ProcessKey,
+        upto: u64,
+    ) -> impl DoubleEndedIterator<Item = f32> + ExactSizeIterator + Clone + '_ {
         let (ring, len) = self.traces.get(&key).map_or((&self.no_trace, 0), |t| {
             // Samples newer than `upto` are hidden when time travelling.
             let newer = t.last_seen.saturating_sub(upto) as usize;

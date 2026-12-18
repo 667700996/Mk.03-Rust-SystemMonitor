@@ -5,8 +5,8 @@ use crate::app::{Config, Model, Msg};
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState, svg};
 use anyhow::{Context, Result};
-use omni_collect::recording::{RecordingReader, Tail};
 use omni_collect::Source;
+use omni_collect::recording::{RecordingReader, Tail};
 use omni_core::fmt::{Bytes, Rate, Uptime};
 use omni_core::{P2Quantile, SlidingMax, Welford};
 use ratatui::Terminal;
@@ -14,11 +14,23 @@ use ratatui::backend::TestBackend;
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// Feeds `frames` samples from `source` into a fresh model and renders one
-/// frame of `size` as SVG.
-pub fn render_svg(mut source: Box<dyn Source>, frames: usize, size: (u16, u16), theme: &Theme, config: &Config) -> Result<String> {
+/// What to show in a headless render.
+#[derive(Clone, Copy, Debug)]
+pub struct Shot {
+    /// Samples to feed before rendering.
+    pub frames: usize,
+    /// Samples to travel back in time before rendering.
+    pub rewind: u64,
+    /// Terminal size.
+    pub size: (u16, u16),
+}
+
+/// Feeds samples from `source` into a fresh model and renders one frame as SVG.
+///
+/// The busiest process is selected, so the inspector has something to say.
+pub fn render_svg(mut source: Box<dyn Source>, shot: Shot, theme: &Theme, config: &Config) -> Result<String> {
     let mut model = Model::new(source.host().clone(), source.kind(), config);
-    for _ in 0..frames {
+    for _ in 0..shot.frames {
         let Some(snapshot) = source.sample() else { break };
         model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
     }
@@ -29,17 +41,21 @@ pub fn render_svg(mut source: Box<dyn Source>, frames: usize, size: (u16, u16), 
         let us = 350.0 + 120.0 * rng.next_f64() + if rng.below(50) == 0 { 400.0 } else { 0.0 };
         model.update(Msg::Rendered(std::time::Duration::from_secs_f64(us / 1e6)));
     }
-    let mut terminal = Terminal::new(TestBackend::new(size.0, size.1))?;
+    for _ in 0..shot.rewind {
+        model.update(Msg::Key(ratatui::crossterm::event::KeyCode::Left.into()));
+    }
+    let (w, h) = shot.size;
+    let mut terminal = Terminal::new(TestBackend::new(w, h))?;
     let mut state = ViewState::default();
     terminal.draw(|f| ui::view(f, &model, theme, ColorDepth::TrueColor, &mut state))?;
     Ok(svg::to_svg(terminal.backend().buffer(), theme, &format!("omni — {}", model.host.hostname)))
 }
 
 /// Writes [`render_svg`]'s output to `path`.
-pub fn export_svg(source: Box<dyn Source>, frames: usize, size: (u16, u16), theme: &Theme, config: &Config, path: &Path) -> Result<()> {
-    let svg = render_svg(source, frames, size, theme, config)?;
+pub fn export_svg(source: Box<dyn Source>, shot: Shot, theme: &Theme, config: &Config, path: &Path) -> Result<()> {
+    let svg = render_svg(source, shot, theme, config)?;
     std::fs::write(path, svg).with_context(|| format!("writing {}", path.display()))?;
-    eprintln!("wrote {} ({}×{}, {frames} samples)", path.display(), size.0, size.1);
+    eprintln!("wrote {} ({}×{}, {} samples)", path.display(), shot.size.0, shot.size.1, shot.frames);
     Ok(())
 }
 
@@ -53,7 +69,12 @@ struct Summary {
 
 impl Summary {
     fn new() -> Self {
-        Self { moments: Welford::new(), p50: P2Quantile::new(0.5), p95: P2Quantile::new(0.95), p99: P2Quantile::new(0.99) }
+        Self {
+            moments: Welford::new(),
+            p50: P2Quantile::new(0.5),
+            p95: P2Quantile::new(0.95),
+            p99: P2Quantile::new(0.99),
+        }
     }
 
     fn push(&mut self, v: f64) {
@@ -84,7 +105,8 @@ pub fn inspect(path: &Path) -> Result<String> {
     let mut reader = RecordingReader::new(bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
     let host = reader.host().clone();
 
-    let (mut cpu, mut mem, mut rx, mut tx, mut temp) = (Summary::new(), Summary::new(), Summary::new(), Summary::new(), Summary::new());
+    let (mut cpu, mut mem, mut rx, mut tx, mut temp) =
+        (Summary::new(), Summary::new(), Summary::new(), Summary::new(), Summary::new());
     let mut busiest_minute = SlidingMax::new(60);
     let mut events = EventLog::new();
     let (mut frames, mut first_ts, mut last_ts) = (0u64, None, 0u64);
@@ -140,14 +162,26 @@ pub fn inspect(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use omni_collect::recording::encode_all;
     use omni_collect::SyntheticSource;
+    use omni_collect::recording::encode_all;
 
     #[test]
     fn svg_export_is_deterministic() {
         let config = Config { theme_count: 4, ..Config::default() };
-        let a = render_svg(Box::new(SyntheticSource::new(9)), 40, (120, 36), &Theme::aurora(), &config).unwrap();
-        let b = render_svg(Box::new(SyntheticSource::new(9)), 40, (120, 36), &Theme::aurora(), &config).unwrap();
+        let a = render_svg(
+            Box::new(SyntheticSource::new(9)),
+            Shot { frames: 40, rewind: 0, size: (120, 36) },
+            &Theme::aurora(),
+            &config,
+        )
+        .unwrap();
+        let b = render_svg(
+            Box::new(SyntheticSource::new(9)),
+            Shot { frames: 40, rewind: 0, size: (120, 36) },
+            &Theme::aurora(),
+            &config,
+        )
+        .unwrap();
         assert_eq!(a, b);
         assert!(a.contains("omni-demo"));
     }

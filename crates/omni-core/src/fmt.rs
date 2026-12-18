@@ -48,11 +48,7 @@ fn padded(f: &mut fmt::Formatter<'_>, args: fmt::Arguments<'_>) -> fmt::Result {
 impl fmt::Display for Bytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (value, unit) = scale(self.0);
-        if unit == "B" {
-            padded(f, format_args!("{} B", self.0))
-        } else {
-            padded(f, format_args!("{value:.1} {unit}"))
-        }
+        if unit == "B" { padded(f, format_args!("{} B", self.0)) } else { padded(f, format_args!("{value:.1} {unit}")) }
     }
 }
 

@@ -16,8 +16,8 @@ use crate::model::{
     quantize_celsius, quantize_load, quantize_pct,
 };
 use crate::source::{Interner, Source, SourceKind};
-use omni_core::rng::{fbm, value_noise};
 use omni_core::Pcg32;
+use omni_core::rng::{fbm, value_noise};
 
 const GIB: u64 = 1 << 30;
 const MIB: u64 = 1 << 20;
@@ -220,7 +220,8 @@ impl SyntheticSource {
                 start_time: start,
                 state: ProcState::Running,
             });
-            let per_child = (cpu_total * 100.0 * f64::from(self.host.logical_cores)) / self.build_children.len().max(1) as f64;
+            let per_child =
+                (cpu_total * 100.0 * f64::from(self.host.logical_cores)) / self.build_children.len().max(1) as f64;
             for (k, &(child, start)) in self.build_children.iter().enumerate() {
                 let jitter = value_noise(self.seed + u64::from(child), t);
                 out.push(ProcessSample {
@@ -294,7 +295,8 @@ impl Source for SyntheticSource {
             if phase < 9 { (1.0 - (phase as f64 - 4.0).abs() / 5.0).max(0.0) } else { 0.0 }
         };
         let rx_rate = (24.0 * 1024.0 * (0.3 + fbm(self.seed + 17, t / 5.0, 3))
-            + 68.0 * MIB as f64 * download * (0.8 + 0.2 * value_noise(self.seed + 19, t * 3.0))) as u64;
+            + 68.0 * MIB as f64 * download * (0.8 + 0.2 * value_noise(self.seed + 19, t * 3.0)))
+            as u64;
         let tx_rate = (9.0 * 1024.0 * (0.2 + fbm(self.seed + 23, t / 4.0, 3))
             + 2.2 * MIB as f64 * intensity * value_noise(self.seed + 29, t)) as u64;
         self.rx_total += rx_rate;
@@ -312,7 +314,10 @@ impl Source for SyntheticSource {
         let disk_growth = (tick * 37 * MIB) % (8 * GIB);
         let sensors = [("CPU Package", 0), ("GPU Edge", 1), ("NVMe Composite", 2)]
             .into_iter()
-            .map(|(label, i)| SensorSample { label: self.interner.intern(label), celsius: quantize_celsius(self.temps[i] as f32) })
+            .map(|(label, i)| SensorSample {
+                label: self.interner.intern(label),
+                celsius: quantize_celsius(self.temps[i] as f32),
+            })
             .collect();
         let disks = vec![
             DiskSample {
@@ -338,11 +343,7 @@ impl Source for SyntheticSource {
         let snapshot = Snapshot {
             timestamp_ms: EPOCH_MS + tick * STEP_MS,
             uptime: 3 * 86_400 + 4 * 3_600 + 17 * 60 + tick,
-            cpu: CpuSample {
-                per_core,
-                total: quantize_pct(total as f32),
-                load: self.load.map(quantize_load),
-            },
+            cpu: CpuSample { per_core, total: quantize_pct(total as f32), load: self.load.map(quantize_load) },
             memory: MemorySample {
                 used: used as u64 & !0xFFFF,
                 total: self.host.total_memory,

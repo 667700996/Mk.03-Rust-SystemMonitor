@@ -114,11 +114,8 @@ impl P2Quantile {
             if (d >= 1.0 && room_above > 1.0) || (d <= -1.0 && room_below < -1.0) {
                 let d = if d > 0.0 { 1.0 } else { -1.0 };
                 let candidate = self.parabolic(i, d);
-                self.q[i] = if self.q[i - 1] < candidate && candidate < self.q[i + 1] {
-                    candidate
-                } else {
-                    self.linear(i, d)
-                };
+                self.q[i] =
+                    if self.q[i - 1] < candidate && candidate < self.q[i + 1] { candidate } else { self.linear(i, d) };
                 self.n[i] += d;
             }
         }

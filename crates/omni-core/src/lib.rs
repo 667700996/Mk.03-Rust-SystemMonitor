@@ -49,5 +49,5 @@ pub use fuzzy::FuzzyMatcher;
 pub use quantile::P2Quantile;
 pub use ring::Ring;
 pub use rng::Pcg32;
-pub use stats::{Ewma, EwmStats, Welford};
+pub use stats::{EwmStats, Ewma, Welford};
 pub use window::{SlidingMax, SlidingMin};

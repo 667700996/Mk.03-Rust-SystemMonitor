@@ -43,6 +43,14 @@ pub struct Cli {
     #[arg(short, long, default_value = "nebula", value_parser = ["nebula", "aurora", "ember", "paper"])]
     pub theme: String,
 
+    /// Start in process-tree view.
+    #[arg(long)]
+    pub tree: bool,
+
+    /// Initial sort column.
+    #[arg(long, value_parser = ["cpu", "mem", "pid", "name"], default_value = "cpu")]
+    pub sort: String,
+
     /// Colour depth.
     #[arg(long, value_enum, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
@@ -54,6 +62,10 @@ pub struct Cli {
     /// Samples to collect before --export-svg renders.
     #[arg(long, default_value_t = 150)]
     pub frames: usize,
+
+    /// For --export-svg: travel this many samples back in time before rendering.
+    #[arg(long, default_value_t = 0)]
+    pub rewind: u64,
 
     /// Terminal size for --export-svg, as COLSxROWS.
     #[arg(long, default_value = "164x50", value_parser = parse_size)]

@@ -147,7 +147,12 @@ fn wait_until(
 /// `select!` evaluates a send arm's message only when that arm is chosen, so
 /// a control message that wins the race leaves `event` untouched for the
 /// next attempt.
-fn send(events: &Sender<SamplerEvent>, event: SamplerEvent, control: &Receiver<Control>, interval: &mut Duration) -> bool {
+fn send(
+    events: &Sender<SamplerEvent>,
+    event: SamplerEvent,
+    control: &Receiver<Control>,
+    interval: &mut Duration,
+) -> bool {
     loop {
         select! {
             send(events, event) -> res => return res.is_ok(),

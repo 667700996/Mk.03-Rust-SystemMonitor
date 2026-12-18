@@ -140,11 +140,23 @@ pub struct Config {
     pub theme_count: usize,
     /// File being recorded to, if any.
     pub recording_to: Option<String>,
+    /// Start in tree view.
+    pub tree: bool,
+    /// Initial sort column.
+    pub sort: SortKey,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { interval: Duration::from_secs(1), history: 600, theme: 0, theme_count: 1, recording_to: None }
+        Self {
+            interval: Duration::from_secs(1),
+            history: 600,
+            theme: 0,
+            theme_count: 1,
+            recording_to: None,
+            tree: false,
+            sort: SortKey::Cpu,
+        }
     }
 }
 
@@ -190,12 +202,13 @@ impl Model {
         if let Some(path) = &config.recording_to {
             events.push(0, 0, Severity::Info, "Recording session", path.clone());
         }
+        let procs = ProcessView::new(config.tree, config.sort);
         Self {
             host,
             source,
             interval: config.interval,
             history: History::new(config.history),
-            procs: ProcessView::default(),
+            procs,
             events,
             mode: Mode::Normal,
             cursor: None,
@@ -335,12 +348,23 @@ impl Model {
                 };
                 let (severity, text) = match outcome {
                     Outcome::Delivered => (Severity::Info, format!("{sig} → {} ({})", target.name, target.key.pid)),
-                    Outcome::Gone => (Severity::Warn, format!("{} ({}) had already exited", target.name, target.key.pid)),
-                    Outcome::Denied => (Severity::Crit, format!("{sig} {} ({}): permission denied", target.name, target.key.pid)),
+                    Outcome::Gone => {
+                        (Severity::Warn, format!("{} ({}) had already exited", target.name, target.key.pid))
+                    }
+                    Outcome::Denied => {
+                        (Severity::Crit, format!("{sig} {} ({}): permission denied", target.name, target.key.pid))
+                    }
                 };
                 if outcome == Outcome::Delivered {
-                    let (seq, ts) = (self.history.latest_seq().unwrap_or(0), self.history.latest().map_or(0, |s| s.timestamp_ms));
-                    self.events.push(seq, ts, Severity::Info, format!("{sig} sent"), format!("{} (pid {})", target.name, target.key.pid));
+                    let (seq, ts) =
+                        (self.history.latest_seq().unwrap_or(0), self.history.latest().map_or(0, |s| s.timestamp_ms));
+                    self.events.push(
+                        seq,
+                        ts,
+                        Severity::Info,
+                        format!("{sig} sent"),
+                        format!("{} (pid {})", target.name, target.key.pid),
+                    );
                 }
                 self.flash(severity, text);
                 None

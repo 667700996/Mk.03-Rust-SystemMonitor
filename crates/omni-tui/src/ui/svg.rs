@@ -107,7 +107,12 @@ pub fn to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
     for (i, c) in ["#ff5f57", "#febc2e", "#28c840"].iter().enumerate() {
         let _ = write!(svg, r#"<circle cx="{}" cy="15" r="6" fill="{c}"/>"#, 20 + i * 20);
     }
-    let _ = write!(svg, r#"<text x="{:.1}" y="20" fill="{}" text-anchor="middle">"#, width / 2.0, hex(theme.text_dim.color(), theme.text_dim));
+    let _ = write!(
+        svg,
+        r#"<text x="{:.1}" y="20" fill="{}" text-anchor="middle">"#,
+        width / 2.0,
+        hex(theme.text_dim.color(), theme.text_dim)
+    );
     escape(title, &mut svg);
     svg.push_str("</text>");
 

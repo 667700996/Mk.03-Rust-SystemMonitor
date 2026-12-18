@@ -73,7 +73,8 @@ impl Source for ReplaySource {
             (Some(next), Some(last)) => next.timestamp_ms.saturating_sub(last),
             _ => 0,
         };
-        Duration::from_secs_f64(gap_ms as f64 / 1000.0 / self.speed).clamp(Duration::from_millis(10), Duration::from_secs(10))
+        Duration::from_secs_f64(gap_ms as f64 / 1000.0 / self.speed)
+            .clamp(Duration::from_millis(10), Duration::from_secs(10))
     }
 
     fn kind(&self) -> SourceKind {

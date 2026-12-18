@@ -6,9 +6,23 @@ use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, 
 use omni_core::{BrailleCanvas, FuzzyMatcher, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector, Welford};
 
 const NAMES: &[&str] = &[
-    "WindowServer", "kernel_task", "launchd", "mds_stores", "Google Chrome Helper (Renderer)",
-    "com.apple.WebKit.WebContent", "rust-analyzer", "cargo", "zsh", "Finder", "Spotlight",
-    "coreaudiod", "bluetoothd", "Slack Helper (GPU)", "node", "postgres", "Docker Desktop",
+    "WindowServer",
+    "kernel_task",
+    "launchd",
+    "mds_stores",
+    "Google Chrome Helper (Renderer)",
+    "com.apple.WebKit.WebContent",
+    "rust-analyzer",
+    "cargo",
+    "zsh",
+    "Finder",
+    "Spotlight",
+    "coreaudiod",
+    "bluetoothd",
+    "Slack Helper (GPU)",
+    "node",
+    "postgres",
+    "Docker Desktop",
 ];
 
 fn stream(c: &mut Criterion) {

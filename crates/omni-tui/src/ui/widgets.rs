@@ -185,9 +185,8 @@ pub fn heatmap(buf: &mut Buffer, area: Rect, series: &[Ring<f32>], cursor: Optio
             })
             .reduce(f32::max)
     };
-    let colour = |v: Option<f32>| -> Rgb {
-        v.map_or(theme.surface, |v| theme.heat.at((f64::from(v) / 100.0).powf(0.8)))
-    };
+    let colour =
+        |v: Option<f32>| -> Rgb { v.map_or(theme.surface, |v| theme.heat.at((f64::from(v) / 100.0).powf(0.8))) };
     // Vertically centre the bands.
     let used_rows = bands.div_ceil(2);
     let top = area.y + ((area.height as usize - used_rows.min(area.height as usize)) / 2) as u16;
@@ -259,7 +258,13 @@ pub fn slim_gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient,
 }
 
 /// Eight-level block sparkline of the newest values, right-aligned.
-pub fn sparkline(buf: &mut Buffer, area: Rect, values: impl DoubleEndedIterator<Item = f32>, hi: f32, gradient: &Gradient) {
+pub fn sparkline(
+    buf: &mut Buffer,
+    area: Rect,
+    values: impl DoubleEndedIterator<Item = f32>,
+    hi: f32,
+    gradient: &Gradient,
+) {
     const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     if area.width == 0 || area.height == 0 {
         return;
@@ -327,7 +332,16 @@ mod tests {
         ring.extend([100.0; 16]);
         let buf = render(|b, a| {
             let style = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[] };
-            area_chart(b, a, &ring, style, TimeAxis { latest: 15, cursor: None }, std::iter::empty(), &theme, &mut Scratch::default());
+            area_chart(
+                b,
+                a,
+                &ring,
+                style,
+                TimeAxis { latest: 15, cursor: None },
+                std::iter::empty(),
+                &theme,
+                &mut Scratch::default(),
+            );
         });
         // The crest sits on the top pixel row; everything below is solid body.
         assert_eq!(row(&buf, 0), "⣿".repeat(8));
@@ -341,7 +355,16 @@ mod tests {
         ring.extend([50.0; 4]);
         let buf = render(|b, a| {
             let style = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[] };
-            area_chart(b, a, &ring, style, TimeAxis { latest: 3, cursor: None }, std::iter::once(3), &theme, &mut Scratch::default());
+            area_chart(
+                b,
+                a,
+                &ring,
+                style,
+                TimeAxis { latest: 3, cursor: None },
+                std::iter::once(3),
+                &theme,
+                &mut Scratch::default(),
+            );
         });
         let bottom = row(&buf, 1);
         assert!(bottom.starts_with("      "), "{bottom:?}");
@@ -381,7 +404,8 @@ mod tests {
     #[test]
     fn sparkline_scales_to_max() {
         let theme = Theme::nebula();
-        let buf = render(|b, a| sparkline(b, Rect { height: 1, ..a }, [0.0, 50.0, 100.0].into_iter(), 100.0, &theme.cpu));
+        let buf =
+            render(|b, a| sparkline(b, Rect { height: 1, ..a }, [0.0, 50.0, 100.0].into_iter(), 100.0, &theme.cpu));
         assert_eq!(row(&buf, 0), "     ▁▅█");
     }
 }

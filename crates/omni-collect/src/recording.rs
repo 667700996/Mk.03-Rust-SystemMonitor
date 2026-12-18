@@ -204,10 +204,8 @@ impl Encoder {
                 put_uvarint(out, p.memory);
                 name
             };
-            self.next_procs.insert(
-                p.pid,
-                Prev { start_time: p.start_time, parent: p.parent, name, cpu, memory: p.memory },
-            );
+            self.next_procs
+                .insert(p.pid, Prev { start_time: p.start_time, parent: p.parent, name, cpu, memory: p.memory });
         }
         std::mem::swap(&mut self.ctx.procs, &mut self.next_procs);
     }
