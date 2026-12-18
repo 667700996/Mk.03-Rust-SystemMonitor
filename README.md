@@ -228,7 +228,6 @@ and keeps the OS name.</sub>
 cargo test --workspace         # 111 unit + property tests, 11 doctests, 6 integration tests
 OMNI_MONKEY_CASES=1000 cargo test --profile deep -p omni-tui --test state_machine   # optimised + overflow checks
 cargo +nightly fuzz run decode_recording   # (in fuzz/) or fuzzy_match, varint
-cargo +nightly miri test -p omni-core --lib
 ```
 
 - **Property tests** (proptest) pit each algorithm against a naive oracle or an invariant: ring vs.
@@ -257,8 +256,9 @@ cargo +nightly miri test -p omni-core --lib
   inputs get a valid signature so the fuzzer reaches frame decoding); the fuzzy matcher must agree
   with a naive oracle and return strictly increasing, correctly folded match positions.
 - **CI** runs fmt, clippy (pedantic, `-D warnings`), rustdoc (`-D warnings`), tests on Linux,
-  macOS and Windows, an MSRV check, a bare-metal `no_std` build, Miri over `omni-core`, and a
-  timed run of every fuzz target.
+  macOS and Windows, an MSRV check, a bare-metal `no_std` build, 2 000 random sessions of the
+  state-machine test under the `deep` profile, and a timed run of every fuzz target. (No Miri: every workspace
+  crate forbids `unsafe`, so there is no undefined behaviour for it to find.)
 
 ## Performance
 

@@ -68,21 +68,6 @@ jobs:
           targets: thumbv7em-none-eabihf
       - run: cargo build -p omni-core --target thumbv7em-none-eabihf --release --locked
 
-  miri:
-    name: miri (omni-core)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: miri
-      - run: cargo miri test -p omni-core --lib
-        env:
-          # proptest looks up its regression file relative to the cwd.
-          MIRIFLAGS: -Zmiri-disable-isolation
-          PROPTEST_CASES: "8"
-
   fuzz:
     name: fuzz (${{ matrix.target }}, 60 s)
     runs-on: ubuntu-latest
