@@ -25,6 +25,14 @@ pub trait Source: Send {
         requested
     }
 
+    /// How long to wait after construction before the first sample.
+    ///
+    /// Counter-based metrics (CPU usage is a difference of two readings)
+    /// need a baseline interval before their first value means anything.
+    fn warmup(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// A short label for the UI ("live", "demo", "replay").
     fn kind(&self) -> SourceKind;
 }

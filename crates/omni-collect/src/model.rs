@@ -247,7 +247,9 @@ pub fn quantize_celsius(v: f32) -> f32 {
 /// Rounds a load average to 0.01.
 #[must_use]
 pub fn quantize_load(v: f64) -> f32 {
-    if v.is_finite() { ((v.max(0.0) * 100.0).round() / 100.0) as f32 } else { 0.0 }
+    // Computed in f32 so that decoding (`n as f32 / 100.0`) is bit-identical.
+    let v = v as f32;
+    if v.is_finite() { (v.clamp(0.0, 1e6) * 100.0).round() / 100.0 } else { 0.0 }
 }
 
 #[cfg(test)]

@@ -204,6 +204,10 @@ impl Source for LiveSource {
         })
     }
 
+    fn warmup(&self) -> Duration {
+        sysinfo::MINIMUM_CPU_UPDATE_INTERVAL
+    }
+
     fn kind(&self) -> SourceKind {
         SourceKind::Live
     }
