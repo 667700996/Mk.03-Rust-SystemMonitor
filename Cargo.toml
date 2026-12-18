@@ -57,3 +57,14 @@ strip = true
 
 [profile.bench]
 debug = true
+
+# Optimised, but with every check a debug build has: for long randomised runs
+# (`cargo test --profile deep`), where speed matters and an overflow must
+# still be a failure rather than a silent wrap.
+[profile.deep]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+overflow-checks = true
+debug-assertions = true

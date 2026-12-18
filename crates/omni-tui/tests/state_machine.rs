@@ -6,7 +6,7 @@
 //! rendered and a set of invariants is checked. On failure proptest shrinks
 //! the sequence to a minimal reproduction.
 //!
-//! `OMNI_MONKEY_CASES=1000 cargo test --release --test state_machine` for a
+//! `OMNI_MONKEY_CASES=1000 cargo test --profile deep --test state_machine` for a
 //! deeper run; the default keeps `cargo test` quick.
 
 use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};

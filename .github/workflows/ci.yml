@@ -38,6 +38,17 @@ jobs:
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
 
+  monkey:
+    name: state machine, 2000 random sessions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --profile deep -p omni-tui --test state_machine --locked
+        env:
+          OMNI_MONKEY_CASES: "2000"
+
   msrv:
     name: MSRV (1.87)
     runs-on: ubuntu-latest
