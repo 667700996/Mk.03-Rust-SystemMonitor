@@ -1,0 +1,53 @@
+//! # omni-core
+//!
+//! The dependency-free, `#![no_std]` algorithmic heart of **omni**.
+//!
+//! Everything in this crate is a *streaming* algorithm: it observes one value
+//! at a time, runs in O(1) (amortised) time per observation and keeps a
+//! bounded amount of memory, no matter how long the observatory runs. None of
+//! it knows about terminals, operating systems or threads, which is what makes
+//! every piece independently testable, benchmarkable and property-checked.
+//!
+//! | Module        | What it provides                                                     |
+//! |---------------|----------------------------------------------------------------------|
+//! | [`ring`]      | A fixed-capacity circular buffer with exact-size, double-ended iteration |
+//! | [`window`]    | Sliding-window minimum / maximum in amortised O(1) (monotonic deque)  |
+//! | [`stats`]     | Welford's online moments (with Chan's parallel merge) and EWMA/EWMV    |
+//! | [`quantile`]  | The P² algorithm: percentiles in O(1) memory, without storing samples |
+//! | [`anomaly`]   | An adaptive z-score spike detector with warm-up and refractory period |
+//! | [`fuzzy`]     | An fzy-style optimal fuzzy matcher with match positions for highlighting |
+//! | [`braille`]   | A 2×4 sub-cell Braille rasteriser with Bresenham lines and area fills  |
+//! | [`codec`]     | LEB128 varints and zig-zag coding for the session recording format    |
+//! | [`rng`]       | PCG32 and fractal value noise for deterministic synthetic workloads    |
+//! | [`fmt`]       | Allocation-free human readable byte sizes, rates and durations        |
+//! | [`math`]      | The handful of float routines `core` does not provide                 |
+//!
+//! The crate forbids `unsafe` code and never panics on untrusted input: all
+//! decoders return [`codec::DecodeError`] instead.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+extern crate alloc;
+
+pub mod anomaly;
+pub mod braille;
+pub mod codec;
+pub mod fmt;
+pub mod fuzzy;
+pub mod math;
+pub mod quantile;
+pub mod ring;
+pub mod rng;
+pub mod stats;
+pub mod window;
+
+pub use anomaly::{Anomaly, SpikeDetector};
+pub use braille::BrailleCanvas;
+pub use fuzzy::FuzzyMatcher;
+pub use quantile::P2Quantile;
+pub use ring::Ring;
+pub use rng::Pcg32;
+pub use stats::{Ewma, EwmStats, Welford};
+pub use window::{SlidingMax, SlidingMin};

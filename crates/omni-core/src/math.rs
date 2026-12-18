@@ -1,0 +1,129 @@
+//! Floating point routines that `core` does not ship.
+//!
+//! `core` deliberately leaves out anything that would normally be lowered to
+//! a libm call. The statistics in this crate only need a square root and an
+//! absolute value, so instead of pulling in a dependency we implement them
+//! here — exactly, and with a test suite that compares against `std`.
+
+/// Absolute value, without relying on `std`.
+#[inline]
+#[must_use]
+pub fn abs(x: f64) -> f64 {
+    f64::from_bits(x.to_bits() & !(1 << 63))
+}
+
+/// Correctly rounded square root for all finite non-negative inputs.
+///
+/// The initial estimate halves the biased exponent straight in the IEEE-754
+/// bit pattern, which lands within a factor of two of the true root. One
+/// Newton–Raphson step then puts the estimate *above* the root (by the
+/// AM–GM inequality), after which the iteration is strictly decreasing, so
+/// we simply iterate until it stops decreasing. A final correction step
+/// picks whichever neighbouring float squares closest to `x`.
+///
+/// Negative inputs and NaN return NaN; `±0` and `+∞` are returned unchanged.
+#[must_use]
+pub fn sqrt(x: f64) -> f64 {
+    if x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 || x.is_infinite() {
+        return x;
+    }
+
+    // Subnormals have too little exponent for the bit trick; scale them up
+    // by 2^108 (an even power, so the root is scaled by exactly 2^54).
+    let (x_scaled, unscale) = if x < f64::MIN_POSITIVE {
+        (x * f64::from_bits(0x46B0_0000_0000_0000), f64::from_bits(0x3C90_0000_0000_0000))
+    } else {
+        (x, 1.0)
+    };
+
+    let guess = f64::from_bits((x_scaled.to_bits() >> 1) + (0x3FF0_0000_0000_0000 >> 1));
+    let mut y = 0.5 * (guess + x_scaled / guess);
+    loop {
+        let next = 0.5 * (y + x_scaled / y);
+        if next >= y {
+            break;
+        }
+        y = next;
+    }
+
+    // Newton can stop one ulp high; choose the neighbour with the smaller
+    // residual so the result matches IEEE-754 correctly rounded sqrt.
+    let below = f64::from_bits(y.to_bits() - 1);
+    if abs(below * below - x_scaled) < abs(y * y - x_scaled) {
+        y = below;
+    }
+    y * unscale
+}
+
+/// Rounds toward negative infinity (for finite values in the `i64` range).
+#[inline]
+#[must_use]
+pub fn floor(x: f64) -> f64 {
+    let t = x as i64 as f64;
+    if t > x { t - 1.0 } else { t }
+}
+
+/// Clamps `x` into `[lo, hi]`, mapping NaN to `lo`.
+#[inline]
+#[must_use]
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x.is_nan() {
+        lo
+    } else if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn sqrt_special_values() {
+        assert!(sqrt(-1.0).is_nan());
+        assert!(sqrt(f64::NAN).is_nan());
+        assert_eq!(sqrt(0.0).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(sqrt(-0.0).to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(sqrt(f64::INFINITY), f64::INFINITY);
+        assert_eq!(sqrt(4.0), 2.0);
+        assert_eq!(sqrt(2.0), std::f64::consts::SQRT_2);
+    }
+
+    #[test]
+    fn sqrt_matches_std_on_extremes() {
+        for x in [f64::MIN_POSITIVE, 5e-324, 1e-310, f64::MAX, 1e300, 1e-300, 0.25, 1.0] {
+            assert_eq!(sqrt(x), x.sqrt(), "sqrt({x:e})");
+        }
+    }
+
+    #[test]
+    fn floor_and_clamp() {
+        assert_eq!(floor(1.7), 1.0);
+        assert_eq!(floor(-1.2), -2.0);
+        assert_eq!(floor(-3.0), -3.0);
+        assert_eq!(clamp(f64::NAN, 0.0, 1.0), 0.0);
+        assert_eq!(clamp(7.0, 0.0, 1.0), 1.0);
+    }
+
+    proptest! {
+        #[test]
+        fn sqrt_is_correctly_rounded(bits in 0u64..0x7FF0_0000_0000_0000) {
+            let x = f64::from_bits(bits);
+            prop_assert_eq!(sqrt(x), x.sqrt());
+        }
+
+        #[test]
+        fn abs_matches_std(x in proptest::num::f64::ANY) {
+            prop_assert_eq!(abs(x).to_bits(), x.abs().to_bits());
+        }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "omni-core"
+description = "Allocation-conscious, `no_std` streaming algorithms that power the omni system observatory."
+keywords = ["no-std", "streaming", "statistics", "fuzzy", "braille"]
+categories = ["no-std", "algorithms", "mathematics"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "core"
+harness = false
+
+[lints]
+workspace = true
