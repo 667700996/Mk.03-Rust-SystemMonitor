@@ -86,12 +86,14 @@ fn style(fg: Rgb) -> Style {
 }
 
 fn panel(buf: &mut Buffer, area: Rect, theme: &Theme, title: Line<'_>, right: Option<Line<'_>>) -> Rect {
+    let left_w = title.width();
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(style(theme.border))
         .style(Style::new().bg(theme.surface.color()).fg(theme.text.color()))
         .title(title);
-    if let Some(r) = right {
+    // A right-hand title is a luxury: drop it rather than let it collide.
+    if let Some(r) = right.filter(|r| left_w + r.width() + 3 <= usize::from(area.width)) {
         block = block.title_top(r.right_aligned());
     }
     let inner = block.inner(area);
@@ -199,7 +201,8 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     let cores = format!(" ×{}", h.logical_cores);
     let host = format!(" {} ", h.hostname);
     x = put_bold(buf, x, area.y, &host, area.right().saturating_sub(x), theme.text);
-    let detail = format!("· {} · {}{cores}", h.os, h.cpu_brand);
+    // Most to least informative; the first that fits is shown, whole.
+    let details = [format!("· {} · {}{cores}", h.os, h.cpu_brand), format!("· {}", h.os), String::new()];
 
     // Right-hand status cluster, built from the right edge inwards.
     let mut right = area.right();
@@ -251,7 +254,10 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         badge_w as usize,
         Style::new().fg(theme.bg.color()).bg(colour.color()).add_modifier(Modifier::BOLD),
     );
-    put(buf, x, area.y, &detail, bx.saturating_sub(x + 1), style(theme.text_dim));
+    let room = usize::from(bx.saturating_sub(x + 1));
+    if let Some(detail) = details.iter().find(|d| Span::raw(d.as_str()).width() <= room) {
+        put(buf, x, area.y, detail, bx.saturating_sub(x + 1), style(theme.text_dim));
+    }
 }
 
 fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
@@ -955,6 +961,11 @@ mod tests {
         for (w, h) in [(1, 1), (60, 16), (61, 17), (119, 33), (120, 34)] {
             render(&model, w, h, &mut ViewState::default());
         }
+        // Narrow full layout: titles and the header degrade by whole words.
+        let narrow = render(&model, 120, 36, &mut ViewState::default());
+        let header = narrow.lines().next().unwrap();
+        assert!(header.contains("Linux 6.12 (synthetic)") && !header.contains("Synthetic Workstation"), "{header}");
+        assert!(!narrow.contains("test #"), "a clipped right title leaked:\n{narrow}");
     }
 
     #[test]

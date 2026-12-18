@@ -34,13 +34,8 @@ pub fn render_svg(mut source: Box<dyn Source>, shot: Shot, theme: &Theme, config
         let Some(snapshot) = source.sample() else { break };
         model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
     }
-    // Frame times are part of the header; give the estimators a
-    // representative (and deterministic) history.
-    let mut rng = omni_core::Pcg32::new(1, 1);
-    for _ in 0..500 {
-        let us = 350.0 + 120.0 * rng.next_f64() + if rng.below(50) == 0 { 400.0 } else { 0.0 };
-        model.update(Msg::Rendered(std::time::Duration::from_secs_f64(us / 1e6)));
-    }
+    // No frame times are fed in: a headless render has no terminal to time,
+    // and inventing numbers would make the picture lie. The header omits them.
     for _ in 0..shot.rewind {
         model.update(Msg::Key(ratatui::crossterm::event::KeyCode::Left.into()));
     }
@@ -155,6 +150,9 @@ pub fn inspect(path: &Path) -> Result<String> {
     for e in events.events().iter().take(12) {
         let at = e.timestamp_ms.saturating_sub(first_ts.unwrap_or(0)) / 1000;
         let _ = writeln!(out, "    +{:<8} {:<38} {}", Uptime(at).to_string(), e.title, e.detail);
+    }
+    if let Some(more) = events.events().len().checked_sub(12).filter(|&n| n > 0) {
+        let _ = writeln!(out, "    … and {more} more");
     }
     Ok(out)
 }
