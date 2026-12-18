@@ -1011,5 +1011,4 @@ mod tests {
         let Some(Msg::Seek(seq)) = state.hit_test(click(chart.right() - 1, chart.y + 1)) else { panic!() };
         assert_eq!(seq, 99, "the right edge is now");
     }
-
 }
