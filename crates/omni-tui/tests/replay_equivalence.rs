@@ -18,6 +18,7 @@ use std::time::Duration;
 
 const FRAMES: usize = 180;
 
+#[allow(clippy::vec_box)] // the sampler hands snapshots over boxed; keep them that way
 fn collect(sampler: &Sampler, n: usize) -> Vec<Box<omni_collect::Snapshot>> {
     let mut out = Vec::with_capacity(n);
     while out.len() < n {
@@ -30,6 +31,7 @@ fn collect(sampler: &Sampler, n: usize) -> Vec<Box<omni_collect::Snapshot>> {
     out
 }
 
+#[allow(clippy::vec_box)]
 fn model_from(
     host: omni_collect::HostInfo,
     kind: omni_collect::SourceKind,
