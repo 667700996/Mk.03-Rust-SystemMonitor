@@ -1,4 +1,34 @@
 [package]
 name = "omni-tui"
+description = "omni — a real-time system observatory for the terminal."
+keywords = ["tui", "monitor", "system", "top", "terminal"]
+categories = ["command-line-utilities", "visualization"]
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "omni"
+path = "src/main.rs"
+
+[dependencies]
+omni-core.workspace = true
+omni-collect.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+crossbeam-channel.workspace = true
+ratatui.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "frame"
+harness = false
+
+[lints]
+workspace = true
