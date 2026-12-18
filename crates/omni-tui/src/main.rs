@@ -1,1 +1,66 @@
-fn main(){}
+//! `omni` — a real-time system observatory for the terminal.
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use omni_collect::{LiveSource, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
+use omni_tui::app::{Config, Model};
+use omni_tui::cli::{Cli, ColorMode};
+use omni_tui::ui::theme::{ColorDepth, Theme};
+use omni_tui::{headless, runtime, terminal::TerminalGuard};
+use std::fs::File;
+use std::io::BufWriter;
+use std::time::Duration;
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    if let Some(path) = &cli.inspect {
+        print!("{}", headless::inspect(path)?);
+        return Ok(());
+    }
+
+    let themes = Theme::all();
+    let theme = themes.iter().position(|t| t.name == cli.theme).unwrap_or(0);
+    let depth = match cli.color {
+        ColorMode::Auto => ColorDepth::detect(),
+        ColorMode::Truecolor => ColorDepth::TrueColor,
+        ColorMode::Ansi256 => ColorDepth::Ansi256,
+    };
+    let interval = Duration::from_millis(cli.interval);
+    let mut config = Config {
+        interval,
+        history: cli.history as usize,
+        theme,
+        theme_count: themes.len(),
+        recording_to: cli.record.as_ref().map(|p| p.display().to_string()),
+    };
+
+    let source: Box<dyn Source> = if let Some(path) = &cli.replay {
+        Box::new(ReplaySource::open(path, cli.speed).with_context(|| format!("opening {}", path.display()))?)
+    } else if cli.demo || cli.export_svg.is_some() {
+        Box::new(SyntheticSource::new(cli.seed))
+    } else {
+        Box::new(LiveSource::new())
+    };
+
+    if let Some(path) = &cli.export_svg {
+        config.recording_to = None;
+        return headless::export_svg(source, cli.frames, cli.size, &themes[theme], &config, path);
+    }
+
+    let recorder = match &cli.record {
+        Some(path) => {
+            let file = File::create(path).with_context(|| format!("creating {}", path.display()))?;
+            Some(RecordingWriter::new(BufWriter::new(file), source.host())?)
+        }
+        None => None,
+    };
+
+    let model = Model::new(source.host().clone(), source.kind(), &config);
+    let sampler = Sampler::spawn(source, interval, recorder);
+    let mut guard = TerminalGuard::enter()?;
+    let result = runtime::run(guard.terminal(), &sampler, model, &themes, depth);
+    drop(guard);
+    drop(sampler);
+    result
+}

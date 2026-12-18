@@ -294,31 +294,39 @@ impl ProcessView {
         roots.sort_unstable_by(by_key);
 
         // Iterative DFS; the visited set makes cyclic parent links (possible
-        // when PIDs are reused mid-enumeration) harmless.
+        // when PIDs are reused mid-enumeration) harmless. Nodes only reachable
+        // through a cycle have no root, so they are promoted to roots afterwards.
         let mut visited = vec![false; procs.len()];
         let mut stack: Vec<(u32, u16, u64, bool)> = roots.iter().rev().map(|&r| (r, 0, 0, false)).collect();
-        while let Some((n, depth, guides, last)) = stack.pop() {
-            if std::mem::replace(&mut visited[n as usize], true) {
-                continue;
+        let mut leftovers = (0..procs.len() as u32).filter(|&n| keep[n as usize]);
+        loop {
+            while let Some((n, depth, guides, last)) = stack.pop() {
+                if std::mem::replace(&mut visited[n as usize], true) {
+                    continue;
+                }
+                self.rows.push(Row {
+                    index: n,
+                    depth,
+                    guides,
+                    last,
+                    score: scores[n as usize].unwrap_or(0.0),
+                    matched: scores[n as usize].is_some(),
+                });
+                let kids = &children[n as usize];
+                // Children inherit our guides, plus a continuing line at our
+                // depth if *we* have siblings still to come.
+                let child_guides = if depth > 0 && !last && (depth as usize) <= MAX_GUIDE_DEPTH {
+                    guides | (1 << (depth - 1))
+                } else {
+                    guides
+                };
+                for (k, &c) in kids.iter().enumerate().rev() {
+                    stack.push((c, depth.saturating_add(1), child_guides, k == kids.len() - 1));
+                }
             }
-            self.rows.push(Row {
-                index: n,
-                depth,
-                guides,
-                last,
-                score: scores[n as usize].unwrap_or(0.0),
-                matched: scores[n as usize].is_some(),
-            });
-            let kids = &children[n as usize];
-            // Children inherit our guides, plus a continuing line at our
-            // depth if *we* have siblings still to come.
-            let child_guides = if depth > 0 && !last && (depth as usize) <= MAX_GUIDE_DEPTH {
-                guides | (1 << (depth - 1))
-            } else {
-                guides
-            };
-            for (k, &c) in kids.iter().enumerate().rev() {
-                stack.push((c, depth.saturating_add(1), child_guides, k == kids.len() - 1));
+            match leftovers.find(|&n| !visited[n as usize]) {
+                Some(n) => stack.push((n, 0, 0, false)),
+                None => break,
             }
         }
     }
@@ -446,7 +454,7 @@ mod tests {
         let s = snapshot(vec![p(1, Some(2), "a", 0.0, 0), p(2, Some(1), "b", 0.0, 0)]);
         let mut v = ProcessView { tree: true, ..Default::default() };
         v.rebuild(&s);
-        // A pure cycle has no root; nothing is drawn, and nothing hangs.
-        assert!(v.rows().len() <= 2);
+        // A pure cycle has no root; it is still shown, and nothing hangs.
+        assert_eq!(v.rows().len(), 2);
     }
 }

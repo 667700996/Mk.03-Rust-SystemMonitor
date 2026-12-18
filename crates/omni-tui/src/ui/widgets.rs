@@ -1,0 +1,387 @@
+//! Hand-written widgets that draw straight into the frame buffer.
+//!
+//! * [`area_chart`] — a Braille area chart: a bright Bresenham crest over a
+//!   dimmer fill, coloured by height through an OKLab gradient, with a
+//!   time-travel cursor column, anomaly markers and a dotted grid that only
+//!   shows through empty space;
+//! * [`heatmap`] — the per-core matrix, using `▀` with independent fore- and
+//!   background colours to pack **two** cores into every terminal row;
+//! * [`gauge`] — a horizontal bar with ⅛-cell resolution whose gradient runs
+//!   *along* the bar;
+//! * [`sparkline`] — eight-level block sparkline.
+//!
+//! All scratch memory lives in [`Scratch`] and is reused across frames.
+
+use super::theme::{Gradient, Rgb, Theme};
+use omni_core::{BrailleCanvas, Ring};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+/// Reusable per-frame scratch space.
+#[derive(Debug)]
+pub struct Scratch {
+    crest: BrailleCanvas,
+    fill: BrailleCanvas,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Self { crest: BrailleCanvas::new(0, 0), fill: BrailleCanvas::new(0, 0) }
+    }
+}
+
+/// Where "now" and the cursor sit on a chart's time axis.
+#[derive(Clone, Copy, Debug)]
+pub struct TimeAxis {
+    /// Sequence number of the newest sample (drawn at the right edge).
+    pub latest: u64,
+    /// Time-travel cursor, if paused.
+    pub cursor: Option<u64>,
+}
+
+impl TimeAxis {
+    /// Pixel column of `seq` on a chart `width_px` wide, if visible.
+    #[must_use]
+    pub fn px_of(&self, seq: u64, width_px: usize) -> Option<usize> {
+        let age = usize::try_from(self.latest.checked_sub(seq)?).ok()?;
+        (age < width_px).then(|| width_px - 1 - age)
+    }
+
+    /// Sequence number shown at pixel column `px`.
+    #[must_use]
+    pub fn seq_at(&self, px: usize, width_px: usize) -> u64 {
+        self.latest.saturating_sub((width_px.saturating_sub(1 + px)) as u64)
+    }
+}
+
+/// How an [`area_chart`] is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct ChartStyle<'a> {
+    /// Value at the baseline.
+    pub lo: f64,
+    /// Value at the far edge.
+    pub hi: f64,
+    /// Colour by height.
+    pub gradient: &'a Gradient,
+    /// Grow downwards from the top edge (for the mirrored half of a chart).
+    pub inverted: bool,
+    /// Grid fractions to draw (e.g. 0.25, 0.5, 0.75).
+    pub grid: &'a [f64],
+}
+
+/// Draws the newest samples of `values` as a Braille area chart filling `area`.
+#[allow(clippy::too_many_arguments)]
+pub fn area_chart(
+    buf: &mut Buffer,
+    area: Rect,
+    values: &Ring<f32>,
+    style: ChartStyle<'_>,
+    axis: TimeAxis,
+    marks: impl Iterator<Item = u64>,
+    theme: &Theme,
+    scratch: &mut Scratch,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let (cols, rows) = (area.width as usize, area.height as usize);
+    let (crest, fill) = (&mut scratch.crest, &mut scratch.fill);
+    crest.reset(cols, rows);
+    fill.reset(cols, rows);
+    let (w, h) = (crest.width(), crest.height());
+    let span = (style.hi - style.lo).max(f64::EPSILON);
+
+    // Map each visible sample to a pixel row (0 = top) and rasterise.
+    let n = values.len().min(w);
+    let x0 = w - n;
+    let mut prev: Option<(isize, isize)> = None;
+    for (k, &v) in values.tail(n).enumerate() {
+        let x = x0 + k;
+        let t = ((f64::from(v) - style.lo) / span).clamp(0.0, 1.0);
+        let level = (t * (h - 1) as f64).round() as usize;
+        let y = if style.inverted { level } else { h - 1 - level };
+        if t > 0.0 {
+            if style.inverted { fill.vline(x, 0, y) } else { fill.vline(x, y, h - 1) }
+        }
+        let p = (x as isize, y as isize);
+        match prev {
+            Some(q) => crest.line(q.0, q.1, p.0, p.1),
+            None => crest.set(x, y),
+        }
+        prev = Some(p);
+    }
+
+    let cursor_col = axis.cursor.and_then(|c| axis.px_of(c, w)).map(|px| px / 2);
+    let grid_rows: Vec<usize> = style
+        .grid
+        .iter()
+        .map(|&g| {
+            let level = (g * (h - 1) as f64).round() as usize;
+            if style.inverted { level } else { h - 1 - level }
+        })
+        .collect();
+
+    for r in 0..rows {
+        // Colour by the cell's height above the baseline.
+        let height = (r as f64 + 0.5) / rows as f64;
+        let t = if style.inverted { height } else { 1.0 - height };
+        let bright = style.gradient.at(0.25 + 0.75 * t);
+        let dim = style.gradient.at(t * 0.8).dim(0.62);
+        for c in 0..cols {
+            let (cb, fb) = (crest.cell_bits(c, r), fill.cell_bits(c, r));
+            let cell = &mut buf[(area.x + c as u16, area.y + r as u16)];
+            if cursor_col == Some(c) {
+                cell.set_bg(theme.cursor.color());
+            }
+            if cb == 0 && fb == 0xFF {
+                // Solid body: a full block reads as a surface, not a dot grid.
+                cell.set_char('█');
+                cell.set_fg(dim.color());
+            } else if cb | fb != 0 {
+                cell.set_char(omni_core::braille::to_char(cb | fb));
+                cell.set_fg(if cb != 0 { bright.color() } else { dim.color() });
+            } else if let Some(&gy) = grid_rows.iter().find(|&&gy| gy / 4 == r) {
+                // One dot every other cell keeps the grid a whisper.
+                if c % 2 == 0 {
+                    let bit = [0x01u8, 0x02, 0x04, 0x40][gy % 4];
+                    cell.set_char(omni_core::braille::to_char(bit));
+                    cell.set_fg(theme.muted.color());
+                }
+            }
+        }
+    }
+
+    // Anomaly markers sit on the edge the chart grows towards.
+    let mark_row = if style.inverted { area.y + area.height - 1 } else { area.y };
+    for seq in marks {
+        if let Some(px) = axis.px_of(seq, w) {
+            let cell = &mut buf[(area.x + (px / 2) as u16, mark_row)];
+            cell.set_char(if style.inverted { '▴' } else { '▾' });
+            cell.set_fg(theme.warn.color());
+        }
+    }
+}
+
+/// Draws a heatmap of `series` (one per row, oldest → newest left → right),
+/// two series per terminal row using upper-half blocks. When there are more
+/// series than pixel rows, adjacent series are merged by their maximum, so a
+/// single pegged core is never averaged away.
+pub fn heatmap(buf: &mut Buffer, area: Rect, series: &[Ring<f32>], cursor: Option<usize>, theme: &Theme) {
+    if area.width == 0 || area.height == 0 || series.is_empty() {
+        return;
+    }
+    let pixel_rows = area.height as usize * 2;
+    let group = series.len().div_ceil(pixel_rows);
+    let bands = series.len().div_ceil(group);
+    let cols = area.width as usize;
+    let value = |band: usize, col: usize| -> Option<f32> {
+        let members = &series[band * group..((band + 1) * group).min(series.len())];
+        members
+            .iter()
+            .filter_map(|ring| {
+                let age = cols - 1 - col;
+                ring.len().checked_sub(1 + age).and_then(|i| ring.get(i)).copied()
+            })
+            .reduce(f32::max)
+    };
+    let colour = |v: Option<f32>| -> Rgb {
+        v.map_or(theme.surface, |v| theme.heat.at((f64::from(v) / 100.0).powf(0.8)))
+    };
+    // Vertically centre the bands.
+    let used_rows = bands.div_ceil(2);
+    let top = area.y + ((area.height as usize - used_rows.min(area.height as usize)) / 2) as u16;
+    for r in 0..used_rows.min(area.height as usize) {
+        for c in 0..cols {
+            let upper = colour(value(2 * r, c));
+            let lower = if 2 * r + 1 < bands { colour(value(2 * r + 1, c)) } else { theme.surface };
+            let cell = &mut buf[(area.x + c as u16, top + r as u16)];
+            cell.set_char('▀');
+            cell.set_fg(upper.color());
+            cell.set_bg(if cursor == Some(c) { lower.mix(theme.text, 0.35) } else { lower }.color());
+            if cursor == Some(c) {
+                cell.set_fg(upper.mix(theme.text, 0.35).color());
+            }
+        }
+    }
+}
+
+/// Horizontal ⅛-resolution bar for `ratio ∈ [0, 1]` with the gradient
+/// running along its length.
+pub fn gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient, track: Rgb) {
+    const EIGHTHS: [char; 8] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let filled = (ratio.clamp(0.0, 1.0) * width as f64 * 8.0).round() as usize;
+    for c in 0..width {
+        let colour = gradient.at((c as f64 + 0.5) / width as f64);
+        let cell = &mut buf[(area.x + c as u16, area.y)];
+        let eighths = filled.saturating_sub(c * 8).min(8);
+        cell.set_bg(track.color());
+        if eighths == 8 {
+            cell.set_char('█');
+        } else {
+            cell.set_char(EIGHTHS[eighths]);
+        }
+        cell.set_fg(colour.color());
+    }
+}
+
+/// A half-height bar with half-cell resolution: `▄` for whole cells, `▖`
+/// for the final half. Unlike full-height blocks, slim bars stacked in
+/// consecutive rows stay visually separate. The unfilled track is drawn in
+/// the same half-height glyph so filled and empty parts align.
+pub fn slim_gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient, track: Rgb) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let width = area.width as usize;
+    let halves = (ratio.clamp(0.0, 1.0) * width as f64 * 2.0).round() as usize;
+    for c in 0..width {
+        let cell = &mut buf[(area.x + c as u16, area.y)];
+        match halves.saturating_sub(c * 2).min(2) {
+            2 => {
+                cell.set_char('▄');
+                cell.set_fg(gradient.at((c as f64 + 0.5) / width as f64).color());
+            }
+            1 => {
+                cell.set_char('▖');
+                cell.set_fg(gradient.at((c as f64 + 0.25) / width as f64).color());
+            }
+            _ => {
+                cell.set_char('▄');
+                cell.set_fg(track.color());
+            }
+        }
+    }
+}
+
+/// Eight-level block sparkline of the newest values, right-aligned.
+pub fn sparkline(buf: &mut Buffer, area: Rect, values: impl DoubleEndedIterator<Item = f32>, hi: f32, gradient: &Gradient) {
+    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let hi = hi.max(f32::EPSILON);
+    for (i, v) in values.rev().take(area.width as usize).enumerate() {
+        let t = (v / hi).clamp(0.0, 1.0);
+        let cell = &mut buf[(area.x + area.width - 1 - i as u16, area.y)];
+        cell.set_char(LEVELS[((t * 7.0).round() as usize).min(7)]);
+        cell.set_fg(gradient.at(f64::from(t)).color());
+    }
+}
+
+/// Writes `text` at `(x, y)` clipped to `max` columns; returns the end column.
+pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, style: Style) -> u16 {
+    if max == 0 {
+        return x;
+    }
+    buf.set_stringn(x, y, text, max as usize, style).0
+}
+
+/// `put` with bold.
+pub fn put_bold(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, colour: Rgb) -> u16 {
+    put(buf, x, y, text, max, Style::new().fg(colour.color()).add_modifier(Modifier::BOLD))
+}
+
+/// Writes `text` right-aligned so that it ends at column `right` (exclusive).
+pub fn put_right(buf: &mut Buffer, right: u16, y: u16, text: &str, style: Style) -> u16 {
+    let w = ratatui::text::Span::raw(text).width() as u16;
+    let x = right.saturating_sub(w);
+    buf.set_stringn(x, y, text, w as usize, style);
+    x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(f: impl FnOnce(&mut Buffer, Rect)) -> Buffer {
+        let area = Rect::new(0, 0, 8, 2);
+        let mut buf = Buffer::empty(area);
+        f(&mut buf, area);
+        buf
+    }
+
+    fn row(buf: &Buffer, y: u16) -> String {
+        (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect()
+    }
+
+    #[test]
+    fn time_axis_maps_both_ways() {
+        let axis = TimeAxis { latest: 100, cursor: None };
+        assert_eq!(axis.px_of(100, 10), Some(9));
+        assert_eq!(axis.px_of(91, 10), Some(0));
+        assert_eq!(axis.px_of(90, 10), None);
+        assert_eq!(axis.px_of(101, 10), None);
+        assert_eq!(axis.seq_at(9, 10), 100);
+        assert_eq!(axis.seq_at(0, 10), 91);
+    }
+
+    #[test]
+    fn full_scale_chart_fills_every_cell() {
+        let theme = Theme::nebula();
+        let mut ring = Ring::with_capacity(16);
+        ring.extend([100.0; 16]);
+        let buf = render(|b, a| {
+            let style = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[] };
+            area_chart(b, a, &ring, style, TimeAxis { latest: 15, cursor: None }, std::iter::empty(), &theme, &mut Scratch::default());
+        });
+        // The crest sits on the top pixel row; everything below is solid body.
+        assert_eq!(row(&buf, 0), "⣿".repeat(8));
+        assert_eq!(row(&buf, 1), "█".repeat(8));
+    }
+
+    #[test]
+    fn short_history_is_right_aligned() {
+        let theme = Theme::nebula();
+        let mut ring = Ring::with_capacity(16);
+        ring.extend([50.0; 4]);
+        let buf = render(|b, a| {
+            let style = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[] };
+            area_chart(b, a, &ring, style, TimeAxis { latest: 3, cursor: None }, std::iter::once(3), &theme, &mut Scratch::default());
+        });
+        let bottom = row(&buf, 1);
+        assert!(bottom.starts_with("      "), "{bottom:?}");
+        assert_eq!(&buf[(7, 0)].symbol(), &"▾");
+    }
+
+    #[test]
+    fn gauge_has_eighth_resolution() {
+        let theme = Theme::nebula();
+        let buf = render(|b, a| gauge(b, Rect { height: 1, ..a }, 0.5 + 1.0 / 64.0, &theme.load, theme.surface));
+        assert_eq!(row(&buf, 0), "████▏   ");
+    }
+
+    #[test]
+    fn slim_gauge_has_half_cell_resolution() {
+        let theme = Theme::nebula();
+        let buf = render(|b, a| slim_gauge(b, Rect { height: 1, ..a }, 0.32, &theme.load, theme.surface));
+        assert_eq!(row(&buf, 0), "▄▄▖▄▄▄▄▄");
+        assert_eq!(buf[(7, 0)].fg, theme.surface.color(), "track");
+        assert_ne!(buf[(0, 0)].fg, theme.surface.color(), "fill");
+    }
+
+    #[test]
+    fn heatmap_packs_two_series_per_row() {
+        let theme = Theme::nebula();
+        let mut a = Ring::with_capacity(8);
+        let mut b = Ring::with_capacity(8);
+        a.extend([100.0; 8]);
+        b.extend([0.0; 8]);
+        let buf = render(|buf, area| heatmap(buf, Rect { height: 1, ..area }, &[a, b], None, &theme));
+        let cell = &buf[(7, 0)];
+        assert_eq!(cell.symbol(), "▀");
+        assert_eq!(cell.fg, theme.heat.at(1.0).color());
+        assert_eq!(cell.bg, theme.heat.at(0.0).color());
+    }
+
+    #[test]
+    fn sparkline_scales_to_max() {
+        let theme = Theme::nebula();
+        let buf = render(|b, a| sparkline(b, Rect { height: 1, ..a }, [0.0, 50.0, 100.0].into_iter(), 100.0, &theme.cpu));
+        assert_eq!(row(&buf, 0), "     ▁▅█");
+    }
+}

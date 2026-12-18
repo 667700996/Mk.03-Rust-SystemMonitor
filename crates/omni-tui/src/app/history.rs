@@ -126,6 +126,8 @@ pub struct History {
     /// (the rings restart when the core count changes).
     core_base: u64,
     traces: HashMap<ProcessKey, ProcessTrace>,
+    /// Stands in for the trace of a process we have no history for.
+    no_trace: Ring<f32>,
 }
 
 impl History {
@@ -145,6 +147,7 @@ impl History {
             cores: Vec::new(),
             core_base: 0,
             traces: HashMap::new(),
+            no_trace: Ring::with_capacity(1),
         }
     }
 
@@ -252,14 +255,13 @@ impl History {
     }
 
     /// Up to [`PROCESS_HISTORY`] CPU samples of `key`, ending at sequence `upto`.
-    pub fn process_trace(&self, key: ProcessKey, upto: u64) -> impl Iterator<Item = f32> + '_ {
-        let values = self.traces.get(&key).map(|t| {
+    pub fn process_trace(&self, key: ProcessKey, upto: u64) -> impl DoubleEndedIterator<Item = f32> + ExactSizeIterator + Clone + '_ {
+        let (ring, len) = self.traces.get(&key).map_or((&self.no_trace, 0), |t| {
             // Samples newer than `upto` are hidden when time travelling.
             let newer = t.last_seen.saturating_sub(upto) as usize;
-            let len = t.cpu.len().saturating_sub(newer);
-            t.cpu.iter().take(len)
+            (&t.cpu, t.cpu.len().saturating_sub(newer))
         });
-        values.into_iter().flatten().copied()
+        ring.iter().take(len).copied()
     }
 }
 
