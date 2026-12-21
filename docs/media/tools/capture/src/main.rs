@@ -1,0 +1,294 @@
+//! Regenerates the README's screenshots, demo frames and measurements from the real code.
+//!
+//! Every image comes from `omni_tui::ui::view` drawing a real `Model` fed by the deterministic
+//! `SyntheticSource`, exactly as `omni --demo --export-svg` does. This tool only adds what the CLI
+//! cannot express: key presses before the shot (search, help), the 256-colour fallback, and frame
+//! sequences for the animated demo.
+//!
+//! ```text
+//! cargo run --release -- shot   <out.svg> <scene> [theme] [COLSxROWS]
+//! cargo run --release -- frames <out-dir> [COLSxROWS]
+//! cargo run --release -- measure <recording.omni>
+//! cargo run --release -- series <out.json> [samples]
+//! ```
+
+use omni_collect::recording::{Encoder, RecordingReader};
+use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
+use omni_tui::app::{Config, Model, Msg};
+use omni_tui::ui::theme::{ColorDepth, Theme};
+use omni_tui::ui::{self, ViewState, svg};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::style::Color;
+use std::fmt::Write as _;
+use std::path::Path;
+
+const SEED: u64 = 42;
+
+struct Session {
+    source: SyntheticSource,
+    model: Model,
+    themes: Vec<Theme>,
+}
+
+impl Session {
+    fn new(theme: usize, tree: bool) -> Self {
+        let source = SyntheticSource::new(SEED);
+        let themes = Theme::all();
+        let config = Config { theme, theme_count: themes.len(), tree, ..Config::default() };
+        let model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
+        Self { source, model, themes }
+    }
+
+    fn sample(&mut self, n: usize) {
+        for _ in 0..n {
+            let snapshot = self.source.sample().expect("the synthetic source never ends");
+            self.model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        self.model.update(Msg::Key(KeyEvent::from(code)));
+    }
+
+    fn type_str(&mut self, s: &str) {
+        for c in s.chars() {
+            self.key(KeyCode::Char(c));
+        }
+    }
+
+    fn render(&self, (w, h): (u16, u16), depth: ColorDepth) -> String {
+        let theme = &self.themes[self.model.theme % self.themes.len()];
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("test backend");
+        let mut state = ViewState::default();
+        terminal.draw(|f| ui::view(f, &self.model, theme, depth, &mut state)).expect("draw");
+        let mut buf = terminal.backend().buffer().clone();
+        if depth == ColorDepth::Ansi256 {
+            // `to_svg` only understands RGB; show the indexed colours the terminal would display.
+            for cell in &mut buf.content {
+                cell.fg = indexed_to_rgb(cell.fg);
+                cell.bg = indexed_to_rgb(cell.bg);
+            }
+        }
+        svg::to_svg(&buf, theme, &format!("omni — {}", self.model.host.hostname))
+    }
+}
+
+/// The xterm-256 palette entries `to_ansi256` can produce (the 6×6×6 cube and the grey ramp).
+fn indexed_to_rgb(c: Color) -> Color {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    match c {
+        Color::Indexed(i @ 16..=231) => {
+            let i = i - 16;
+            Color::Rgb(LEVELS[usize::from(i / 36)], LEVELS[usize::from(i / 6 % 6)], LEVELS[usize::from(i % 6)])
+        }
+        Color::Indexed(i @ 232..=255) => {
+            let v = 8 + 10 * (i - 232);
+            Color::Rgb(v, v, v)
+        }
+        other => other,
+    }
+}
+
+fn parse_size(s: Option<&String>, default: (u16, u16)) -> (u16, u16) {
+    s.and_then(|s| s.split_once('x')).map_or(default, |(w, h)| (w.parse().unwrap(), h.parse().unwrap()))
+}
+
+fn theme_index(name: Option<&String>) -> usize {
+    let names = Theme::names();
+    name.map_or(0, |n| names.iter().position(|t| t == n).expect("unknown theme"))
+}
+
+fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
+    let mut s = Session::new(theme, false);
+    // 192 samples: the newest falls inside the third synthetic build storm, as in the CLI shots.
+    s.sample(192);
+    let depth = match scene {
+        // The busiest process, then a fuzzy query that matches several names.
+        "search" => {
+            s.key(KeyCode::Char('/'));
+            s.type_str("rust");
+            ColorDepth::TrueColor
+        }
+        "help" => {
+            s.key(KeyCode::Char('?'));
+            ColorDepth::TrueColor
+        }
+        "ansi256" => ColorDepth::Ansi256,
+        "main" => ColorDepth::TrueColor,
+        other => panic!("unknown scene {other}"),
+    };
+    std::fs::write(out, s.render(size, depth)).expect("write svg");
+    eprintln!("wrote {} ({scene}, {}×{})", out.display(), size.0, size.1);
+}
+
+/// The animated demo: live scrolling, pause, stepping back, search, themes, tree.
+fn frames(dir: &Path, size: (u16, u16)) {
+    std::fs::create_dir_all(dir).expect("create dir");
+    let mut s = Session::new(0, false);
+    s.sample(120);
+    let mut n = 0usize;
+    let mut snap = |s: &Session, hold: usize, list: &mut String| {
+        let file = format!("{n:03}.svg");
+        std::fs::write(dir.join(&file), s.render(size, ColorDepth::TrueColor)).expect("write frame");
+        let _ = writeln!(list, "{file} {hold}");
+        n += 1;
+    };
+    let mut list = String::new();
+    // 1. Live: the charts scroll as samples arrive.
+    for _ in 0..14 {
+        s.sample(1);
+        snap(&s, 1, &mut list);
+    }
+    // 2. Pause: the view freezes; samples keep arriving underneath.
+    s.key(KeyCode::Char(' '));
+    snap(&s, 4, &mut list);
+    // 3. Step back through the last compile storm, one sample at a time.
+    for i in 0..16 {
+        s.key(KeyCode::Left);
+        if i % 3 == 0 {
+            s.sample(1);
+        }
+        snap(&s, 1, &mut list);
+    }
+    // 4. Ten samples at a time.
+    for _ in 0..3 {
+        s.key(KeyCode::Char('H'));
+        snap(&s, 2, &mut list);
+    }
+    // 5. Fuzzy search while paused.
+    s.key(KeyCode::Char('/'));
+    snap(&s, 2, &mut list);
+    for c in "rust".chars() {
+        s.key(KeyCode::Char(c));
+        snap(&s, 2, &mut list);
+    }
+    s.key(KeyCode::Enter);
+    snap(&s, 5, &mut list);
+    // 6. Back to live, clear the filter.
+    s.key(KeyCode::End);
+    s.key(KeyCode::Esc);
+    snap(&s, 2, &mut list);
+    // 7. Every theme, live.
+    for _ in 0..4 {
+        s.key(KeyCode::Char('T'));
+        for _ in 0..4 {
+            s.sample(1);
+            snap(&s, 1, &mut list);
+        }
+    }
+    // 8. Process tree.
+    s.key(KeyCode::Char('t'));
+    for _ in 0..6 {
+        s.sample(1);
+        snap(&s, 1, &mut list);
+    }
+    std::fs::write(dir.join("frames.txt"), list).expect("write list");
+    eprintln!("wrote {n} frames to {}", dir.display());
+}
+
+/// Bytes each part of a frame costs, measured by encoding the stream with that part removed.
+fn measure(path: &Path) {
+    let bytes = std::fs::read(path).expect("read recording");
+    let total_file = bytes.len();
+    let mut reader = RecordingReader::new(bytes).expect("a valid recording");
+    let frames: Vec<Snapshot> = reader.by_ref().collect();
+    let tail = reader.tail();
+    let stream = |f: &dyn Fn(&Snapshot) -> Snapshot| -> Vec<usize> {
+        let mut enc = Encoder::new();
+        frames
+            .iter()
+            .map(|s| {
+                let mut out = Vec::new();
+                enc.encode(&f(s), &mut out);
+                out.len()
+            })
+            .collect()
+    };
+    let full = stream(&|s| s.clone());
+    let no_procs = stream(&|s| Snapshot { processes: Vec::new(), ..s.clone() });
+    let no_cores = stream(&|s| {
+        let mut s = s.clone();
+        s.cpu.per_core.clear();
+        s
+    });
+    let no_dev = stream(&|s| Snapshot { disks: Vec::new(), sensors: Vec::new(), ..s.clone() });
+    let context_free: Vec<usize> = frames
+        .iter()
+        .map(|s| {
+            let mut out = Vec::new();
+            Encoder::new().encode(s, &mut out);
+            out.len()
+        })
+        .collect();
+    let framing = |len: usize| omni_core::codec::uvarint_len(len as u64) + 4;
+    let steady = 1..frames.len();
+    let n = steady.len() as f64;
+    let mean = |v: &[usize]| v[steady.clone()].iter().sum::<usize>() as f64 / n;
+    let framed: Vec<usize> = full.iter().map(|&l| l + framing(l)).collect();
+    let cf_framed: Vec<usize> = context_free.iter().map(|&l| l + framing(l)).collect();
+    let procs = mean(&full) - mean(&no_procs);
+    let cores = mean(&full) - mean(&no_cores);
+    let dev = mean(&full) - mean(&no_dev);
+    let scalars = mean(&full) - procs - cores - dev;
+    let first = &frames[0];
+    println!("file              {total_file} bytes, {} frames, tail {tail:?}", frames.len());
+    println!("first frame       {} processes · {} cores", first.processes.len(), first.cpu.per_core.len());
+    println!("processes (max)   {}", frames.iter().map(|s| s.processes.len()).max().unwrap_or(0));
+    println!("processes (mean)  {:.1}", frames.iter().map(|s| s.processes.len()).sum::<usize>() as f64 / frames.len() as f64);
+    println!("processes (min)   {}", frames.iter().map(|s| s.processes.len()).min().unwrap_or(0));
+    println!("steady frames     {} (frame 0 excluded)", steady.len());
+    println!("frame, framed     {:.1} B", mean(&framed));
+    println!("  processes       {procs:.1} B");
+    println!("  per-core cpu    {cores:.1} B");
+    println!("  disks+sensors   {dev:.1} B");
+    println!("  scalars         {scalars:.1} B");
+    println!("  framing         {:.1} B", mean(&framed) - mean(&full));
+    println!("context-free      {:.1} B  ({:.2}x the delta frame)", mean(&cf_framed), mean(&cf_framed) / mean(&framed));
+    println!("first frame       {} B framed", framed[0]);
+    let collect: Vec<f64> = frames.iter().map(|s| f64::from(s.collect_us) / 1000.0).collect();
+    let mut sorted = collect.clone();
+    sorted.sort_by(f64::total_cmp);
+    println!(
+        "collect_us        mean {:.1} ms · p50 {:.1} ms · max {:.1} ms",
+        collect.iter().sum::<f64>() / collect.len() as f64,
+        sorted[sorted.len() / 2],
+        sorted[sorted.len() - 1]
+    );
+}
+
+/// CPU history of the demo machine and the samples the real detector flagged, for the artwork.
+fn series(out: &Path, samples: usize) {
+    let mut s = Session::new(0, false);
+    let mut total = Vec::new();
+    let mut cores: Vec<Vec<f32>> = Vec::new();
+    for _ in 0..samples {
+        s.sample(1);
+        let latest = s.model.history.latest().expect("just pushed");
+        total.push(latest.cpu.total);
+        cores.resize(latest.cpu.per_core.len(), Vec::new());
+        for (c, v) in cores.iter_mut().zip(&latest.cpu.per_core) {
+            c.push(*v);
+        }
+    }
+    let list = |v: &[f32]| v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(",");
+    let cores = cores.iter().map(|c| format!("[{}]", list(c))).collect::<Vec<_>>().join(",");
+    let marks = s.model.events.cpu_marks().iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    std::fs::write(
+        out,
+        format!("{{\"seed\":{SEED},\"total\":[{}],\"cores\":[{cores}],\"cpu_marks\":[{marks}]}}\n", list(&total)),
+    )
+    .expect("write json");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("shot") => shot(Path::new(&args[1]), &args[2], theme_index(args.get(3)), parse_size(args.get(4), (164, 50))),
+        Some("frames") => frames(Path::new(&args[1]), parse_size(args.get(2), (150, 45))),
+        Some("measure") => measure(Path::new(&args[1])),
+        Some("series") => series(Path::new(&args[1]), args.get(2).map_or(240, |s| s.parse().unwrap())),
+        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n]"),
+    }
+}

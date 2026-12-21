@@ -1,0 +1,287 @@
+"""Generates the README artwork in docs/media/.
+
+    OMNI_FONT_DIR=…/JetBrainsMono-2.304/fonts/ttf python3 gen_assets.py <series.json> <out-dir>
+
+`series.json` comes from `cargo run --release -- series series.json 240` in tools/capture: the CPU
+history of the deterministic demo machine (seed 42) and the samples its real anomaly detector
+flagged. The banner draws those numbers; nothing in it is made up.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
+
+# Every figure on the stat cards, with the measurement it comes from (see README_FACTS.md).
+STATS = [
+    ("6.1×", "smaller recordings than", "context-free encoding", "~790-process Mac, live"),
+    ("4.1 B", "per process per frame", "in a delta-coded .omni file", "same recording"),
+    ("< 1 ms", "to lay out and diff a full", "200×60 frame, every widget", "Criterion median, M4"),
+    ("1.5 MB", "stripped release binary:", "fat LTO, one codegen unit", "target/release/omni"),
+    ("128", "tests: unit, property,", "integration and doctests", "cargo test --workspace"),
+    ("3", "libFuzzer targets on", "decoder, varints and search", "fuzz/fuzz_targets"),
+    ("0", "lines of unsafe Rust:", "forbidden in every crate", "#![forbid(unsafe_code)]"),
+    ("0", "dependencies in the", "no_std algorithm crate", "crates/omni-core"),
+]
+
+CPU = {"dark": ["#1E3A8A", "#06B6D4", "#5EE7FF", "#E0FBFF"], "light": ["#93C5FD", "#3B82F6", "#1E3A8A"]}
+HEAT = {"dark": ["#111424", "#1E3A8A", "#06B6D4", "#FACC15", "#FF4D6D"],
+        "light": ["#F0EDE6", "#BFDBFE", "#3B82F6", "#F59E0B", "#DC2626"]}
+
+MOTION = (
+    "@keyframes sweep{0%{transform:translateX(0)}100%{transform:translateX(var(--sweep))}}"
+    "@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}"
+    "@keyframes breathe{0%,100%{opacity:.55}50%{opacity:1}}"
+    ".cursor{animation:sweep 14s ease-in-out infinite alternate}"
+    ".mark{animation:pulse 2.4s ease-in-out infinite}"
+    ".idot{animation:breathe 3s ease-in-out infinite}"
+    ".glow{animation:breathe 9s ease-in-out infinite}"
+    "@media (prefers-reduced-motion:reduce){.cursor,.mark,.idot,.glow{animation:none}}"
+)
+
+
+def hex_to_rgb(h: str) -> tuple[int, int, int]:
+    return int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+
+
+def lerp_hex(stops: list[str], t: float) -> str:
+    t = min(max(t, 0.0), 1.0) * (len(stops) - 1)
+    i = min(int(t), len(stops) - 2)
+    f = t - i
+    a, b = hex_to_rgb(stops[i]), hex_to_rgb(stops[i + 1])
+    return "#%02X%02X%02X" % tuple(round(x + (y - x) * f) for x, y in zip(a, b))
+
+
+def gradient_def(gid: str, stops: list[str], x1=0, y1=1, x2=0, y2=0, units="objectBoundingBox", extra="") -> str:
+    s = "".join(f'<stop offset="{i / (len(stops) - 1):.3f}" stop-color="{c}"/>' for i, c in enumerate(stops))
+    u = f' gradientUnits="{units}"' if units != "objectBoundingBox" else ""
+    return f'<linearGradient id="{gid}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"{u} {extra}>{s}</linearGradient>'
+
+
+def chart(p: dict, mode: str, data: dict, x0: float, y0: float, w: float, h: float, cols: int) -> str:
+    """A Braille-style area chart of the demo CPU history, the per-core heat strip under it,
+    the detector's anomaly marks, and a time-travel cursor that sweeps across both."""
+    total = data["total"][-cols:]
+    first_seq = len(data["total"]) - cols
+    pitch = w / cols
+    chart_h = h * 0.62
+    heat_y = y0 + chart_h + 24
+    cores = data["cores"]
+    heat_rows = len(cores)
+    cell_h = (h - chart_h - 24) / heat_rows
+    out = [gradient_def(f"cpu-{mode}", CPU[mode], 0, y0 + chart_h, 0, y0, "userSpaceOnUse")]
+    # Grid: dotted lines at 25 / 50 / 75 %, like the app's.
+    for frac in (0.25, 0.5, 0.75):
+        gy = y0 + chart_h * (1 - frac)
+        out.append(f'<line x1="{x0}" y1="{gy:.1f}" x2="{x0 + w}" y2="{gy:.1f}" stroke="{p["border"]}" '
+                   f'stroke-width="1" stroke-dasharray="1 5"/>')
+    body, crest = [], []
+    for i, v in enumerate(total):
+        x = x0 + i * pitch + pitch / 2
+        top = y0 + chart_h * (1 - v / 100)
+        bottom = y0 + chart_h
+        body.append(f"M{x:.1f} {bottom:.1f}V{top:.1f}")
+        crest.append((x, top))
+    out.append(f'<path d="{"".join(body)}" stroke="url(#cpu-{mode})" stroke-width="2.2" stroke-linecap="round" '
+               f'stroke-dasharray="0 4.2" opacity="0.62" fill="none"/>')
+    pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in crest)
+    out.append(f'<polyline points="{pts}" fill="none" stroke="url(#cpu-{mode})" stroke-width="2" '
+               f'stroke-linejoin="round"/>')
+    # Heat strip: one row per core, bucketed into a handful of colours so each bucket is one path.
+    buckets: dict[str, list[str]] = {}
+    hc = 2
+    for r, series in enumerate(cores):
+        vals = series[-cols:]
+        for i in range(0, cols, hc):
+            v = max(vals[i:i + hc])
+            colour = lerp_hex(HEAT[mode], round(v / 100 * 16) / 16)
+            buckets.setdefault(colour, []).append(
+                f"M{x0 + i * pitch:.1f} {heat_y + r * cell_h:.1f}h{hc * pitch - 0.8:.1f}v{cell_h - 0.8:.1f}h{-(hc * pitch - 0.8):.1f}z")
+    for colour, d in buckets.items():
+        out.append(f'<path d="{"".join(d)}" fill="{colour}"/>')
+    # Anomaly marks from the real detector, above the samples they flagged.
+    for seq in data["cpu_marks"]:
+        i = seq - first_seq
+        if 0 <= i < cols:
+            x, y = crest[i]
+            out.append(diamond(x, y - 14, 6, p["crit"], 'class="mark"'))
+    # The time-travel cursor.
+    cx = x0 + w * 0.18
+    cursor = (
+        f'<g class="cursor" style="--sweep:{w * 0.74:.0f}px">'
+        f'<rect x="{cx - 7:.1f}" y="{y0 - 6}" width="14" height="{h + 14:.1f}" fill="{p["accent2"]}" opacity="0.16" rx="3"/>'
+        f'<rect x="{cx - 1:.1f}" y="{y0 - 6}" width="2" height="{h + 14:.1f}" fill="{p["accent2"]}"/>'
+        f'<rect x="{cx - 26:.1f}" y="{y0 + h + 8:.1f}" width="52" height="20" rx="10" fill="{p["accent2"]}"/>'
+        + text("T−n", cx, y0 + h + 22, 12, p["bg"] if mode == "dark" else "#FFFFFF", "Bold", "middle")
+        + "</g>"
+    )
+    out.append(cursor)
+    return "".join(out)
+
+
+def backdrop(p: dict, mode: str, w: int, h: int) -> str:
+    dots = "#2A304A" if mode == "dark" else "#D9D3C7"
+    return (
+        f'<defs><pattern id="dots-{mode}" width="18" height="18" patternUnits="userSpaceOnUse">'
+        f'<circle cx="2" cy="2" r="1" fill="{dots}"/></pattern>'
+        f'<radialGradient id="g1-{mode}" cx="0.82" cy="0.1" r="0.6"><stop offset="0" stop-color="{p["glow1"]}" '
+        f'stop-opacity="{0.28 if mode == "dark" else 0.35}"/><stop offset="1" stop-color="{p["glow1"]}" stop-opacity="0"/></radialGradient>'
+        f'<radialGradient id="g2-{mode}" cx="0.12" cy="0.95" r="0.6"><stop offset="0" stop-color="{p["glow2"]}" '
+        f'stop-opacity="{0.24 if mode == "dark" else 0.32}"/><stop offset="1" stop-color="{p["glow2"]}" stop-opacity="0"/></radialGradient>'
+        f"</defs>"
+        f'<rect width="{w}" height="{h}" rx="22" fill="{p["bg"]}"/>'
+        f'<rect width="{w}" height="{h}" rx="22" fill="url(#dots-{mode})" opacity="0.7"/>'
+        f'<rect class="glow" width="{w}" height="{h}" rx="22" fill="url(#g1-{mode})"/>'
+        f'<rect class="glow" width="{w}" height="{h}" rx="22" fill="url(#g2-{mode})" style="animation-delay:-4s"/>'
+        f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="21.5" fill="none" stroke="{p["border"]}"/>'
+    )
+
+
+def chips(p: dict, labels: list[str], x: float, y: float, size: float = 13) -> str:
+    out = []
+    for label in labels:
+        wdt = advance(label, size, "Medium") + 26
+        out.append(f'<rect x="{x:.1f}" y="{y - 19:.1f}" width="{wdt:.1f}" height="28" rx="14" fill="{p["surface"]}" '
+                   f'stroke="{p["border"]}"/>')
+        out.append(text(label, x + 13, y, size, p["dim"], "Medium"))
+        x += wdt + 10
+    return "".join(out)
+
+
+def banner(mode: str, data: dict) -> str:
+    p = DARK if mode == "dark" else LIGHT
+    w, h = 1280, 400
+    wm_grad = [p["ice"], p["accent"], p["accent2"]] if mode == "dark" else [p["text"], p["accent"], p["accent2"]]
+    mark, mw = wordmark(80, 262, 1.18, f"url(#wm-{mode})", p["accent"], 17)
+    body = (
+        backdrop(p, mode, w, h)
+        + f"<defs>{gradient_def(f'wm-{mode}', wm_grad, 72, 0, 80 + mw, 0, 'userSpaceOnUse')}</defs>"
+        + diamond(88, 96, 7, p["accent"])
+        + text("MK.03", 104, 102, 16, p["accent"], "Bold", tracking=2.5)
+        + text("·  SYSTEM OBSERVATORY", 104 + advance("MK.03", 16, "Bold", 2.5) + 12, 102, 16, p["dim"], "SemiBold", tracking=2.5)
+        + mark
+        + text("A real-time system observatory for the terminal,", 80, 306, 19, p["text"], "Medium")
+        + text("with a memory.", 80, 332, 19, p["text"], "Medium")
+        + chips(p, ["no_std core", "P² · Welford · EWMA", "time travel", "lossless replay"], 80, 372)
+        + f'<rect x="652" y="48" width="568" height="316" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
+        + text("CPU", 676, 78, 13, p["accent"], "Bold", tracking=1)
+        + text("demo seed 42 · last 120 samples", 714, 78, 13, p["dim"])
+        + text("12 CORES", 676, 248, 10.5, p["dim"], "Bold", tracking=1)
+        + chart(p, mode, data, 676, 96, 520, 226, 120)
+    )
+    return svg(w, h, body, "omni — a real-time system observatory for the terminal, with a memory",
+               "The omni wordmark beside a Braille-style area chart of the demo machine's CPU history, "
+               "per-core heat rows below it, anomaly markers, and a time-travel cursor sweeping across.", MOTION)
+
+
+def stats(mode: str) -> str:
+    p = DARK if mode == "dark" else LIGHT
+    w, cols, tw, th, gap = 1280, 4, 302, 150, 18
+    accents = [p["accent"], p["accent2"], p["hot"], p["ok"], p["warn"], p["accent"], p["crit"], p["accent2"]]
+    out = []
+    for i, (value, l1, l2, src) in enumerate(STATS):
+        x = (i % cols) * (tw + gap) + 5
+        y = (i // cols) * (th + gap) + 5
+        out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="16" fill="{p["surface"]}" stroke="{p["border"]}"/>')
+        out.append(f'<rect x="{x + 22}" y="{y + 18}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
+        out.append(text(value, x + 22, y + 72, 40, p["text"], "ExtraBold"))
+        out.append(text(l1, x + 22, y + 98, 14.5, p["dim"]))
+        out.append(text(l2, x + 22, y + 118, 14.5, p["dim"]))
+        out.append(text(src, x + 22, y + 138, 11, p["muted"] if mode == "dark" else "#8A857A"))
+    h = 2 * th + gap + 10
+    desc = "; ".join(f"{v} {a} {b} ({s})" for v, a, b, s in STATS)
+    return svg(w, h, "".join(out), "omni in eight measured numbers", desc)
+
+
+def divider(mode: str) -> str:
+    p = DARK if mode == "dark" else LIGHT
+    w, h = 1280, 28
+    out = [gradient_def(f"dv-{mode}", [p["bg"] if mode == "dark" else "#FFFFFF", p["accent"], p["accent2"],
+                                      p["bg"] if mode == "dark" else "#FFFFFF"], 0, 0, 1, 0)]
+    out.append(f'<rect x="0" y="13" width="{w}" height="2" rx="1" fill="url(#dv-{mode})" opacity="0.9"/>')
+    for k in range(1, 9):
+        out.append(f'<circle cx="{w / 2 - 20 - k * 12}" cy="14" r="1.6" fill="{p["accent"]}" opacity="{1 - k / 9:.2f}"/>')
+        out.append(f'<circle cx="{w / 2 + 20 + k * 12}" cy="14" r="1.6" fill="{p["accent2"]}" opacity="{1 - k / 9:.2f}"/>')
+    out.append(diamond(w / 2, 14, 8, p["accent"]))
+    return svg(w, h, "".join(out), "section divider")
+
+
+# 24-unit icon glyphs (stroke paths). Two-tone where a second colour carries meaning.
+ICONS: dict[str, tuple[str, str]] = {
+    "ring": ('<circle cx="12" cy="12" r="8"/><path d="M12 4v3M20 12h-3M12 20v-3M4 12h3"/>', '<circle cx="12" cy="4" r="1.6"/>'),
+    "window": ('<path d="M3 18l4-6 3 3 4-8 3 5 4-3"/>', '<path d="M12 4h8v16h-8z"/>'),
+    "sigma": ('<path d="M17 5H7l5 7-5 7h10"/>', '<path d="M19 15v4M17 17h4"/>'),
+    "quantile": ('<path d="M3 19c3 0 4-12 9-12s6 12 9 12"/>', '<path d="M15.5 4v16"/>'),
+    "spike": ('<path d="M3 15h4l2-3 2 2 3-10 2 11h5"/>', '<path d="M14 2l1.5 1.5L14 5l-1.5-1.5z"/>'),
+    "search": ('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/>', '<path d="M8 10.5h5"/>'),
+    "braille": ('<circle cx="8" cy="5" r="1.2"/><circle cx="8" cy="10" r="1.2"/><circle cx="16" cy="10" r="1.2"/>'
+                '<circle cx="8" cy="15" r="1.2"/><circle cx="16" cy="20" r="1.2"/>',
+                '<circle cx="16" cy="5" r="1.2"/><circle cx="16" cy="15" r="1.2"/><circle cx="8" cy="20" r="1.2"/>'),
+    "palette": ('<path d="M4 18h16"/><path d="M4 14c4-8 12-8 16 0"/>', '<circle cx="12" cy="8" r="2"/>'),
+    "binary": ('<path d="M5 5v6M9 5h2v6H9zM15 13v6M5 13h2v6H5z"/>', '<path d="M17 5h2v6h-2zM11 13h2v6h-2z"/>'),
+    "file": ('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>', '<path d="M9 12h6M9 16h4"/>'),
+    "thread": ('<path d="M4 7h11M4 17h11"/><path d="M15 4l3 3-3 3M15 14l3 3-3 3"/>', '<circle cx="20.5" cy="12" r="1.5"/>'),
+    "loop": ('<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M17 3v3h-3"/>', '<circle cx="12" cy="12" r="2"/>'),
+    "clock": ('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', '<path d="M3 5l2-2M3 5l2 2"/>'),
+    "shield": ('<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', '<path d="M9 12l2 2 4-4"/>'),
+    "dice": ('<rect x="4" y="4" width="16" height="16" rx="3"/>', '<circle cx="9" cy="9" r="1.3"/><circle cx="15" cy="15" r="1.3"/><circle cx="15" cy="9" r="1.3"/><circle cx="9" cy="15" r="1.3"/>'),
+    "root": ('<path d="M3 13h3l3 7 5-16h7"/>', '<path d="M14 11l5 6M19 11l-5 6"/>'),
+    "terminal": ('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2-3 2"/>', '<path d="M12 15h5"/>'),
+    "tree": ('<path d="M6 4v16M6 9h6M6 15h6"/>', '<circle cx="15" cy="9" r="2"/><circle cx="15" cy="15" r="2"/>'),
+}
+
+
+def icon(name: str) -> str:
+    stroke, accent = ICONS[name]
+    d = DARK
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" role="img" aria-hidden="true">'
+        f'<rect x="1" y="1" width="54" height="54" rx="15" fill="{d["raised"]}" stroke="{d["border"]}" stroke-width="1.5"/>'
+        f'<g transform="translate(10 10) scale(1.5)" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
+        f'<g stroke="{d["accent"]}">{stroke}</g><g stroke="{d["accent2"]}" fill="none">{accent}</g></g></svg>\n'
+    )
+
+
+def social(data: dict) -> str:
+    p = DARK
+    w, h = 1280, 640
+    mark, mw = wordmark(96, 316, 1.3, "url(#wm-s)", p["accent"], 17)
+    body = (
+        backdrop(p, "dark", w, h).replace('rx="22"', 'rx="0"').replace('rx="21.5"', 'rx="0"')
+        + f"<defs>{gradient_def('wm-s', [p['ice'], p['accent'], p['accent2']], 86, 0, 96 + mw, 0, 'userSpaceOnUse')}</defs>"
+        + diamond(104, 112, 9, p["accent"])
+        + text("MK.03", 124, 120, 22, p["accent"], "Bold", tracking=3)
+        + text("·  RUST SYSTEM OBSERVATORY", 124 + advance("MK.03", 22, "Bold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
+        + mark
+        + text("A real-time system observatory", 96, 380, 26, p["text"], "Medium")
+        + text("for the terminal, with a memory.", 96, 416, 26, p["text"], "Medium")
+        + chips(p, ["P² quantiles", "EWMA anomaly detection", "fzy fuzzy search", "OKLab gradients",
+                    "lossless .omni replay"], 96, 496, 15)
+        + text("github.com/667700996/Mk.03-Rust-SystemMonitor", 96, 586, 18, p["dim"], "Medium")
+        + f'<rect x="720" y="150" width="480" height="290" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
+        + text("CPU", 744, 182, 14, p["accent"], "Bold", tracking=1)
+        + text("demo seed 42", 784, 182, 14, p["dim"])
+        + chart(p, "dark", data, 744, 200, 432, 196, 108)
+    )
+    return svg(w, h, body, "omni social preview")
+
+
+def main() -> None:
+    data = json.loads(Path(sys.argv[1]).read_text())
+    out = Path(sys.argv[2])
+    (out / "icons").mkdir(parents=True, exist_ok=True)
+    for mode in ("dark", "light"):
+        (out / f"banner-{mode}.svg").write_text(banner(mode, data))
+        (out / f"stats-{mode}.svg").write_text(stats(mode))
+        (out / f"divider-{mode}.svg").write_text(divider(mode))
+    for name in ICONS:
+        (out / "icons" / f"{name}.svg").write_text(icon(name))
+    (out / "social-preview.svg").write_text(social(data))
+    print("wrote", ", ".join(sorted(p.name for p in out.glob("*.svg"))), f"+ {len(ICONS)} icons")
+
+
+if __name__ == "__main__":
+    main()
