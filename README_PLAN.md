@@ -24,9 +24,10 @@ Rules that follow from this:
 ## 2. First screen
 
 1. `<picture>` banner, dark and light variants, 1280 × 400, animated with CSS inside the SVG and
-   complete as a still frame. Every glyph is a shape: the **omni** wordmark is drawn from
-   geometry (rings, arches, stems) and the small labels use a 5 × 7 dot-matrix alphabet defined in
-   the generator, so no font is needed or embedded. The illustration is the product itself: a Braille
+   complete as a still frame. Every glyph is a shape: the wordmark and every label are JetBrains
+   Mono (SIL OFL 1.1) outlines converted to SVG paths by the generator with fontTools, so no font is
+   needed or embedded. *(Revised during the build: an earlier draft of this plan used a hand-made
+   5 × 7 dot-matrix alphabet, which read poorly at small sizes.)* The illustration is the product itself: a Braille
    area chart with an anomaly marker, a per-core heat strip and a sweeping time-travel cursor.
 2. Tagline (one line) and subtitle (one line).
 3. Three rows of badges: *build and quality* (live CI badge, tests, fuzz targets, unsafe forbidden),
@@ -92,8 +93,8 @@ Every diagram of a given type starts with the same `%%{init}%%` line; node roles
 | 7 | Usage | | eight worked examples |
 | 8 | Gallery | | 2-column screenshot table, captions |
 | 9 | Architecture | flowchart (crates), flowchart (threads and channels), sequence (life of a sample), class (sources), class (model composition) | |
-| 10 | Deep dives | flowchart (one wake-up of the event loop), state (sampler), state (input modes ∥ time cursor, parallel regions), xychart (EWMA weights), flowchart (spike detector), timeline (anomalies), block-beta (Braille bits), xychart (OKLab vs sRGB lightness), flowchart (render pipeline), sequence (PID-safe signalling) | formulas for every algorithm |
-| 11 | Data model and `.omni` format | ER (snapshot), packet-beta (file header), block-beta (frame payload), flowchart (process record), flowchart (decoder tail), sankey (bytes), xychart (sizes) | full byte specification in `<details>` |
+| 10 | Deep dives (14) | flowchart (event loop), state (sampler), state (input modes ∥ time cursor), flowchart (ring), xychart (EWMA weights), flowchart (P²), flowchart (spike detector), timeline (anomalies), block-beta (fuzzy scoring), block-beta (Braille bits), xychart (OKLab vs sRGB lightness), flowchart (render pipeline), sequence (PID-safe signalling), xychart (demo CPU), flowchart (sqrt) | formulas for every algorithm |
+| 11 | Data model and `.omni` format | ER (snapshot), packet-beta (file header), block-beta (frame payload), flowchart (process record), flowchart (decoder tail), sankey (bytes) | full byte specification in `<details>`; byte-by-byte walk-through in `docs/omni-format.md`; an independent decoder (`docs/media/tools/omni_decode.py`) |
 | 12 | Reference | | CLI table, environment variables, `<kbd>` key map, mouse |
 | 13 | Performance | xychart (benchmarks) | benchmark table with environment |
 | 14 | Quality | quadrant (test kinds), pie (tests), flowchart (CI), gantt (a real CI run), requirement (decisions ↔ tests), flowchart (replay equivalence) | property and fuzz tables |
@@ -108,6 +109,9 @@ Every diagram of a given type starts with the same `%%{init}%%` line; node roles
 | 23 | Glossary | | |
 | 24 | The Mk series | | three cards |
 | 25 | License and credits | | |
+
+In total: 36 Mermaid blocks of 15 types (the size table replaced the planned size xychart, which
+would have repeated it).
 
 Diagram types deliberately left out, and why:
 

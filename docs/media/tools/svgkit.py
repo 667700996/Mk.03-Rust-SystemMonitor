@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from html import escape
 from functools import lru_cache
 from pathlib import Path
 
@@ -108,7 +109,7 @@ def svg(width: int, height: int, body: str, title: str, desc: str = "", style: s
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
         f'role="img" aria-labelledby="t d">'
-        f'<title id="t">{title}</title><desc id="d">{desc}</desc>'
+        f'<title id="t">{escape(title, quote=False)}</title><desc id="d">{escape(desc, quote=False)}</desc>'
         + (f"<style>{style}</style>" if style else "")
         + body
         + "</svg>\n"

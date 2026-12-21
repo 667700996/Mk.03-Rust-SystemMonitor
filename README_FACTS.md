@@ -87,7 +87,7 @@ crates on macOS, of which 3 are this workspace's, so **69 third-party crates** (
 | `--seed <n>` | 42 | u64 | |
 | `-r, --record <FILE>` | | | conflicts with `--replay` |
 | `--replay <FILE>` | | | |
-| `--speed <x>` | 1 | f64 | non-positive or non-finite → 1 (`main.rs`) |
+| `--speed <x>` | 1 | f64 | anything not `> 0` (zero, negative, NaN) → 1 (`replay.rs` `from_bytes`) |
 | `--history <n>` | 600 | 16..=100000 | |
 | `-t, --theme` | nebula | nebula, aurora, ember, paper | |
 | `--tree` | off | | |
@@ -296,7 +296,12 @@ fuzz decode_recording 107 s, fuzz fuzzy_match 128 s, fuzz varint 138 s.
    events under-reports the total, and the "first 12" listed are then the oldest *retained* events.
 5. `render_svg`'s doc comment says "The busiest process is selected"; the code relies on the
    default sort putting it first (true for `--sort cpu`, not for other sorts).
-6. Outside this repository: the Mk.01 README's CI badge points at the `299-792-458` account.
+6. A CRC-valid frame whose payload fails a length check (`Reader::len` returns `UnexpectedEof`)
+   is reported as `Tail::Truncated`, not `Corrupt`, because `RecordingReader::next_frame` maps every
+   `Decode(UnexpectedEof)` to `Truncated` (`recording.rs` `next_frame`).
+7. `ReplaySource::open` also reads the whole recording into memory (`replay.rs`), so replay memory
+   grows with file size.
+8. Outside this repository: the Mk.01 README's CI badge points at the `299-792-458` account.
 
 ## 14. Existing docs and self-screenshots
 

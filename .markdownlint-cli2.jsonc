@@ -1,0 +1,23 @@
+// markdownlint configuration for README.md and docs/.
+//   npx markdownlint-cli2 README.md "docs/**/*.md"
+{
+  "config": {
+    "default": true,
+    // Prose is wrapped by hand and tables are wide; line length is not a useful signal here.
+    "MD013": false,
+    // The hero is centred HTML (banner, badges, stat cards) above the first heading, which is an <h1>.
+    "MD041": false,
+    // Only the HTML GitHub keeps and that the README uses.
+    "MD033": {
+      "allowed_elements": [
+        "a", "br", "details", "div", "h1", "img", "kbd", "p", "picture", "source", "sub",
+        "summary", "sup", "table", "td", "th", "tr"
+      ]
+    },
+    // Section headings carry a ◆ marker; repeated sub-headings (Why, Math, …) live under different parents.
+    "MD024": { "siblings_only": true },
+    // Tables and lists inside <details> are separated by blank lines as GitHub requires.
+    "MD028": false
+  },
+  "ignores": ["README.backup.md", "README_*.md", "target/**", "docs/media/tools/capture/target/**"]
+}
