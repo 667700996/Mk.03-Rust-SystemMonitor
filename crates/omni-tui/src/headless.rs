@@ -127,7 +127,7 @@ pub fn inspect(path: &Path) -> Result<String> {
     let _ = writeln!(out, "{}", path.display());
     let _ = writeln!(out, "  host       {} · {} · {} ×{}", host.hostname, host.os, host.cpu_brand, host.logical_cores);
     let _ = writeln!(out, "  frames     {frames} over {} (peak {max_procs} processes)", Uptime(duration));
-    let per_frame = if frames > 0 { size / frames } else { 0 };
+    let per_frame = size.checked_div(frames).unwrap_or(0);
     let _ = writeln!(out, "  size       {} ({} per frame)", Bytes(size), Bytes(per_frame));
     let tail = match reader.tail() {
         Some(Tail::Clean) | None => "clean".to_owned(),

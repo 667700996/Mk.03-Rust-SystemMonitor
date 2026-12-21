@@ -99,8 +99,8 @@ impl P2Quantile {
         };
 
         // 2. Shift the positions of the markers above the cell.
-        for i in (k + 1)..5 {
-            self.n[i] += 1.0;
+        for n in &mut self.n[k + 1..] {
+            *n += 1.0;
         }
         for i in 0..5 {
             self.np[i] += self.dn[i];

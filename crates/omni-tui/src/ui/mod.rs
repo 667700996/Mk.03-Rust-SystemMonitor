@@ -222,7 +222,7 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         }
     }
     if let Some(rec) = model.recording {
-        let blink = model.history.latest_seq().unwrap_or(0) % 2 == 0;
+        let blink = model.history.latest_seq().unwrap_or(0).is_multiple_of(2);
         let dot = if blink { "●" } else { "○" };
         right = put_right(
             buf,
@@ -798,11 +798,7 @@ fn draw_events(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, th
     }
     let now = shown.timestamp_ms;
     let cursor = model.shown_seq().unwrap_or(u64::MAX);
-    let mut y = inner.y;
-    for e in model.events.events().iter().rev() {
-        if y >= inner.bottom() {
-            break;
-        }
+    for (y, e) in (inner.y..inner.bottom()).zip(model.events.events().iter().rev()) {
         let future = e.seq > cursor;
         let (glyph, colour) = match e.severity {
             Severity::Info => ("•", theme.accent),
@@ -823,7 +819,6 @@ fn draw_events(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, th
         if !e.detail.is_empty() {
             put(buf, x + 2, y, &e.detail, inner.right().saturating_sub(x + 2), style(dim(theme.text_dim)));
         }
-        y += 1;
     }
 }
 
@@ -977,7 +972,7 @@ mod tests {
         for c in "/qqqzzz".chars() {
             model.update(Msg::Key(KeyCode::Char(c).into()));
         }
-        assert!(model.procs.rows().is_empty());
+        assert_eq!(model.procs.rows().len(), 0);
         let screen = render(&model, 164, 50, &mut ViewState::default());
         assert!(screen.contains("INSPECT"), "the rest of the layout still renders");
     }

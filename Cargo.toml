@@ -11,7 +11,6 @@ rust-version = "1.87"
 license = "MIT"
 authors = ["Hwan"]
 repository = "https://github.com/667700996/Mk.03-Rust-SystemMonitor"
-description = "A real-time system observatory for the terminal: streaming statistics, anomaly detection, time travel and lossless session replay."
 
 [workspace.dependencies]
 omni-core = { path = "crates/omni-core", version = "1.0.0" }

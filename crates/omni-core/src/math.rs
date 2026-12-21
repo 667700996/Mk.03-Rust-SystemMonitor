@@ -40,9 +40,9 @@ pub fn sqrt(x: f64) -> f64 {
     };
 
     let guess = f64::from_bits((x_scaled.to_bits() >> 1) + (0x3FF0_0000_0000_0000 >> 1));
-    let mut y = 0.5 * (guess + x_scaled / guess);
+    let mut y = guess.midpoint(x_scaled / guess);
     loop {
-        let next = 0.5 * (y + x_scaled / y);
+        let next = y.midpoint(x_scaled / y);
         if next >= y {
             break;
         }

@@ -230,7 +230,7 @@ mod tests {
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         let s = source.sample().unwrap();
         assert!(s.memory.total > 0);
-        assert!(!s.cpu.per_core.is_empty());
+        assert_ne!(s.cpu.per_core.len(), 0);
         assert!(s.processes.windows(2).all(|w| w[0].pid < w[1].pid), "processes must be PID-sorted");
         let me = source.host().observer_pid.unwrap();
         assert!(s.process(me).is_some(), "the observer must see itself");

@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(out, [0, 4, 11, 12]);
         m.set_needle("xyz");
         m.positions("abc", &mut out);
-        assert!(out.is_empty());
+        assert_eq!(out.len(), 0);
     }
 
     proptest! {
