@@ -57,7 +57,7 @@ and lets you rewind to look again while it keeps watching.*
 </table>
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','fontSize':'15px','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#5EE7FF','cScale0':'#1E3A8A','cScale1':'#3B0F6B','cScale2':'#064E3B','cScale3':'#7C2D12','cScale4':'#4A0F1D','cScale5':'#0E3A4A','cScale6':'#262E52','cScale7':'#3B2F6B','cScaleLabel0':'#E0FBFF','cScaleLabel1':'#F5EEFF','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFF1E6','cScaleLabel4':'#FFE4EA','cScaleLabel5':'#E0FBFF','cScaleLabel6':'#E4E9F5','cScaleLabel7':'#E4E9F5'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontSize':'15px','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#5EE7FF','cScale0':'#1E3A8A','cScale1':'#3B0F6B','cScale2':'#064E3B','cScale3':'#7C2D12','cScale4':'#4A0F1D','cScale5':'#0E3A4A','cScale6':'#262E52','cScale7':'#3B2F6B','cScaleLabel0':'#E0FBFF','cScaleLabel1':'#F5EEFF','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFF1E6','cScaleLabel4':'#FFE4EA','cScaleLabel5':'#E0FBFF','cScaleLabel6':'#E4E9F5','cScaleLabel7':'#E4E9F5'}}}%%
 mindmap
   root((**omni**))
     Remembers
@@ -127,7 +127,7 @@ omni --demo --export-svg shot.svg        # render one frame to SVG
 | **Notices** | Per-metric anomaly detectors write to an event journal and drop `▾` markers on the CPU chart: an adaptive z-score with warm-up, noise floor and refractory period, in log space for network, with hysteresis for memory, and a runaway-core detector. |
 | **Explains** | Every event names a likely culprit. A CPU surge reports the process that contributed most; a pinned core reports the process consistent with it. |
 | **Travels in time** | `space` freezes the *view*, not the sampler. Step with `←` `→`, jump with `Home`, or click or scroll on any chart to seek. Every panel shows the moment under the cursor, the process table and inspector included. Events after the cursor are dimmed and marked `+`. |
-| **Records** | `-r file.omni` writes about 4 bytes per process per sample: 354 B a frame for the 33-process demo machine, 3.4 KiB for a real 783-process laptop (12 MiB an hour at 1 Hz). Every frame is checksummed, and a recording survives a crash. |
+| **Records** | `-r file.omni` writes about 4 bytes per process per sample: about 350 B a frame for the 33-process demo machine and 3.4 KiB for a real 783-process laptop (12 MiB an hour at 1 Hz). Every frame is checksummed, and a recording survives a crash. |
 | **Replays** | `--replay` feeds the file back through the same pipeline. An integration test proves the replayed statistics, anomalies and rendered frames are identical to the original's. |
 | **Finds** | `/` filters processes with an fzy-style optimal fuzzy matcher and highlights the matched characters; PIDs match by prefix. In tree view, the ancestors of matches stay visible. |
 | **Acts, safely** | `x` opens a prompt: `y` sends SIGTERM, `K` sends SIGKILL. Identity is `(pid, start time)`: if the PID is reused between selection and confirmation, the signal is refused rather than delivered to a stranger. Signals are refused in demo and replay mode, and while time-travelling. |
@@ -152,7 +152,7 @@ process table and inspector all show that moment.</sub></td>
 Three crates, three responsibilities, one direction of dependency.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#2A304A','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#2A304A','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
 flowchart TB
     subgraph TUI["🖥  omni-tui · the binary"]
         direction LR
@@ -213,7 +213,7 @@ flowchart TB
 ### The life of one sample
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','textColor':'#939CB8','actorBkg':'#141829','actorBorder':'#5EE7FF','actorTextColor':'#E4E9F5','actorLineColor':'#4A526E','signalColor':'#8B93B0','signalTextColor':'#E4E9F5','labelBoxBkgColor':'#262E52','labelBoxBorderColor':'#5EE7FF','labelTextColor':'#E4E9F5','loopTextColor':'#5EE7FF','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6','activationBkgColor':'#0E3A4A','activationBorderColor':'#5EE7FF','sequenceNumberColor':'#0B0D17'}}}%%
+%%{init: {'theme':'base','themeVariables':{'textColor':'#939CB8','actorBkg':'#141829','actorBorder':'#5EE7FF','actorTextColor':'#E4E9F5','actorLineColor':'#4A526E','signalColor':'#8B93B0','signalTextColor':'#E4E9F5','labelBoxBkgColor':'#262E52','labelBoxBorderColor':'#5EE7FF','labelTextColor':'#E4E9F5','loopTextColor':'#5EE7FF','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6','activationBkgColor':'#0E3A4A','activationBorderColor':'#5EE7FF','sequenceNumberColor':'#0B0D17'}}}%%
 sequenceDiagram
     autonumber
     box rgb(15,18,31) sampler thread
@@ -279,7 +279,7 @@ listens to the control channel, so `Shutdown` is honoured from any of them.
   is dropped, and observation carries on.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#0E3A4A','primaryTextColor':'#E0FBFF','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','textColor':'#939CB8','compositeBackground':'#0F121F','compositeTitleBackground':'#141829','compositeBorder':'#2A304A','stateLabelColor':'#E0FBFF','altBackground':'#0F121F','transitionLabelColor':'#E4E9F5'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#0E3A4A','primaryTextColor':'#E0FBFF','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','textColor':'#939CB8','compositeBackground':'#0F121F','compositeTitleBackground':'#141829','compositeBorder':'#2A304A','stateLabelColor':'#E0FBFF','altBackground':'#0F121F','transitionLabelColor':'#E4E9F5'}}}%%
 stateDiagram-v2
     direction LR
     [*] --> Running: spawn
@@ -302,7 +302,7 @@ stateDiagram-v2
 ### The data model
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#8B5CF6','lineColor':'#8B93B0','tertiaryColor':'#0F121F','attributeBackgroundColorOdd':'#141829','attributeBackgroundColorEven':'#0F121F','rowOdd':'#141829','rowEven':'#0F121F','textColor':'#939CB8'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#8B5CF6','lineColor':'#8B93B0','tertiaryColor':'#0F121F','attributeBackgroundColorOdd':'#141829','attributeBackgroundColorEven':'#0F121F','rowOdd':'#141829','rowEven':'#0F121F','textColor':'#939CB8'}}}%%
 erDiagram
     HostInfo ||--o{ Snapshot : "header of a session"
     Snapshot ||--|| CpuSample : cpu
@@ -372,7 +372,7 @@ erDiagram
 ### Sources are interchangeable
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0'}}}%%
 classDiagram
     direction LR
     class Source {
@@ -418,7 +418,7 @@ the end of the ring. Pausing freezes only the *view*: the sampler, the recorder 
 detectors keep running.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#262E52','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#262E52','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5'}}}%%
 stateDiagram-v2
     direction LR
     state "● LIVE" as Live
@@ -436,7 +436,7 @@ the process's `(pid, start_time)` when it opens, so neither a re-sort nor a new 
 the PID can redirect the signal; `y` and `K` return an `Effect::Signal` for the runtime to perform.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#064E3B','primaryTextColor':'#ECFDF5','primaryBorderColor':'#4ADE80','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#064E3B','primaryTextColor':'#ECFDF5','primaryBorderColor':'#4ADE80','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6'}}}%%
 stateDiagram-v2
     direction LR
     [*] --> Normal
@@ -461,7 +461,7 @@ weighted baseline *before* learning from it, so a spike can't mask itself. The s
 "40σ event".
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     x(["observe(x)"]) -- NaN --> none(["None"])
     x --> warm{"warmed up?"}
@@ -497,7 +497,7 @@ What the detectors found in the first six minutes of a synthetic hour
 (`cargo run -p omni-collect --example synth -- hour.omni 3600 1 && omni --inspect hour.omni`):
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','cScale0':'#064E3B','cScale1':'#4A0F1D','cScale2':'#064E3B','cScale3':'#4A0F1D','cScale4':'#064E3B','cScale5':'#4A0F1D','cScale6':'#7C2D12','cScale7':'#4A0F1D','cScaleLabel0':'#ECFDF5','cScaleLabel1':'#FFE4EA','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFE4EA','cScaleLabel4':'#ECFDF5','cScaleLabel5':'#FFE4EA','cScaleLabel6':'#FFF1E6','cScaleLabel7':'#FFE4EA','primaryTextColor':'#E4E9F5','lineColor':'#8B93B0','textColor':'#939CB8','titleColor':'#939CB8'}}}%%
+%%{init: {'theme':'base','themeVariables':{'cScale0':'#064E3B','cScale1':'#4A0F1D','cScale2':'#064E3B','cScale3':'#4A0F1D','cScale4':'#064E3B','cScale5':'#4A0F1D','cScale6':'#7C2D12','cScale7':'#4A0F1D','cScaleLabel0':'#ECFDF5','cScaleLabel1':'#FFE4EA','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFE4EA','cScaleLabel4':'#ECFDF5','cScaleLabel5':'#FFE4EA','cScaleLabel6':'#FFF1E6','cScaleLabel7':'#FFE4EA','primaryTextColor':'#E4E9F5','lineColor':'#8B93B0','textColor':'#939CB8','titleColor':'#939CB8'}}}%%
 timeline
     title Anomalies in a synthetic hour, minutes 0 to 6
     0m57s : • Download burst 11.8 MiB/s : 628× baseline of 19.2 KiB/s
@@ -518,7 +518,7 @@ A recording is a header and a stream of self-delimiting, checksummed frames. Eac
 encoded as a **delta against the previous one**.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryTextColor':'#E4E9F5','lineColor':'#4A526E','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8','edgeLabelBackground':'#141829','textColor':'#939CB8'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryTextColor':'#E4E9F5','lineColor':'#4A526E','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8','edgeLabelBackground':'#141829','textColor':'#939CB8'}}}%%
 flowchart TB
     subgraph R1["once per file"]
         direction LR
@@ -542,7 +542,7 @@ of a 0.01 %-resolution integer, and strings are interned in-band. Processes are 
 are, so they get the most care:
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     p(["next process,<br/>in PID order"]) --> gap["Δ pid<br/><sub>zig-zag varint</sub>"]
     gap --> known{"same pid, start_time,<br/>parent and name as in<br/>the previous frame?"}
@@ -563,8 +563,8 @@ machine and on a 783-process macOS laptop recorded live with `omni -r`. "Context
 frame on its own, with no previous frame to diff against and no string table.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#5EE7FF'}}}}%%
-xychart-beta
+%%{init: {'theme':'base','themeVariables':{'xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#5EE7FF'}},'xyChart':{'width':900,'height':300,'showDataLabel':true}}}%%
+xychart-beta horizontal
     title "Bytes per frame on a real 783-process Mac"
     x-axis ["context-free encoding", ".omni delta frame"]
     y-axis "bytes" 0 --> 22000
@@ -572,7 +572,7 @@ xychart-beta
 ```
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','pie1':'#5EE7FF','pie2':'#8B5CF6','pie3':'#FBBF24','pie4':'#4ADE80','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
+%%{init: {'theme':'base','themeVariables':{'pie1':'#5EE7FF','pie2':'#8B5CF6','pie3':'#FBBF24','pie4':'#4ADE80','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
 pie showData
     title Where the 3 415 bytes of a real Mac frame go
     "783 processes" : 3231
@@ -601,7 +601,7 @@ varint codec and the fuzzy matcher. And a damaged file is never all-or-nothing: 
 tail, every frame before it has already been yielded.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     open(["RecordingReader::new(bytes)"]) --> sig{"magic and<br/>version ok?"}
     sig -- no --> err(["Err<br/><sub>bad magic, unsupported version</sub>"])
@@ -624,6 +624,7 @@ constant memory, whatever the file's length, and reports exactly how it ends:
 
 ```text
 $ omni --inspect hour.omni
+hour.omni
   host       omni-demo · Linux 6.12 (synthetic) · Synthetic Workstation 12-Core @ 4.6 GHz ×12
   frames     3600 over 59m 59s (peak 46 processes)
   size       1.2 MiB (355 B per frame)
@@ -641,7 +642,16 @@ $ omni --inspect hour.omni
   101 anomalies (64 warnings or worse)
     +57s      Download burst 11.8 MiB/s              628× baseline of 19.2 KiB/s
     +1m 46s   CPU surge 92% (+4.0σ)                  top: rust-analyzer (158%) · baseline 18%
-    …
+    +2m 34s   Download burst 12.6 MiB/s              675× baseline of 19.1 KiB/s
+    +3m 01s   CPU surge 92% (+3.9σ)                  top: rust-analyzer (122%) · baseline 17%
+    +4m 11s   Download burst 13.2 MiB/s              747× baseline of 18.2 KiB/s
+    +4m 16s   CPU surge 92% (+3.9σ)                  top: rust-analyzer (120%) · baseline 17%
+    +5m 29s   Core 8 pinned at 100%                  likely rustc (pid 20321, 100%)
+    +5m 31s   CPU surge 97% (+4.0σ)                  top: rust-analyzer (90%) · baseline 18%
+    +5m 48s   Download burst 12.8 MiB/s              731× baseline of 17.9 KiB/s
+    +6m 39s   Core 10 pinned at 98%                  likely Web Content (pid 1230, 10%)
+    +6m 46s   CPU surge 93% (+3.8σ)                  top: rustc (85%) · baseline 20%
+    +7m 25s   Download burst 11.6 MiB/s              542× baseline of 22.0 KiB/s
     … and 89 more
 ```
 
@@ -653,7 +663,7 @@ No chart widgets from a library: every panel is drawn cell by cell into ratatui'
 finished buffer can go to three different places.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     model[("Model")] --> view["view(&model)"]
     subgraph W["hand-written widgets"]
@@ -686,7 +696,8 @@ flowchart LR
 - **The 256-colour fallback** is a single post-pass over the finished buffer that maps every RGB
   value to the nearest xterm-256 colour under a redmean-weighted distance. Widgets never know.
 - **SVG export** walks the same buffer, merges runs of identical style into `<text>` spans, and
-  turns block elements (`█ ▀ ▄ ▐ ▖ ▁…▇ ▏…▉`) into exact `<rect>`s so fills tile without seams.
+  turns block elements (full, half, quadrant and every eighth) into exact `<rect>`s, so fills
+  tile without hairline seams at any zoom.
 - **Layout degrades by whole words.** A panel's right-hand title is dropped rather than allowed
   to collide with the left one, and the header picks the most informative host description that fits.
 
@@ -715,12 +726,15 @@ All of these live in `omni-core` and are documented at the module level, with re
 
 ## 🏎 Performance
 
-Criterion medians on an Apple M4 laptop, rustc 1.87, release profile. To reproduce:
-`cargo bench -p omni-core --bench core -p omni-collect --bench codec -p omni-tui --bench frame`.
+Criterion medians on an Apple M4 MacBook Air, rustc 1.87, release profile. To reproduce:
+
+```sh
+cargo bench -p omni-core --bench core -p omni-collect --bench codec -p omni-tui --bench frame
+```
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#5EE7FF'}}}}%%
-xychart-beta
+%%{init: {'theme':'base','themeVariables':{'xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#5EE7FF'}},'xyChart':{'width':900,'height':460,'showDataLabel':true}}}%%
+xychart-beta horizontal
     title "Nanoseconds per observation (lower is better)"
     x-axis ["Ring push", "SlidingMax", "Welford", "Braille cell", "P² p99", "SpikeDetector", "fuzzy score"]
     y-axis "ns" 0 --> 125
@@ -757,13 +771,18 @@ leave the frame time out rather than invent one.)
 ## 🛡 Correctness
 
 ```sh
-cargo test --workspace                       # 111 unit + property tests, 11 doctests, 6 integration tests
-OMNI_MONKEY_CASES=1000 cargo test --profile deep -p omni-tui --test state_machine   # optimised + overflow checks
-cd fuzz && cargo +nightly fuzz run decode_recording                                 # or fuzzy_match, varint
+# 111 unit and property tests, 11 doctests, 6 integration tests
+cargo test --workspace
+
+# the random-session state machine, optimised but with overflow checks on
+OMNI_MONKEY_CASES=1000 cargo test --profile deep -p omni-tui --test state_machine
+
+# a fuzz target (also: fuzzy_match, varint)
+cd fuzz && cargo +nightly fuzz run decode_recording
 ```
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','quadrant1Fill':'#0E3A4A','quadrant2Fill':'#3B0F6B','quadrant3Fill':'#141829','quadrant4Fill':'#064E3B','quadrant1TextFill':'#5EE7FF','quadrant2TextFill':'#D8B4FE','quadrant3TextFill':'#939CB8','quadrant4TextFill':'#4ADE80','quadrantPointFill':'#FBBF24','quadrantPointTextFill':'#E4E9F5','quadrantXAxisTextFill':'#939CB8','quadrantYAxisTextFill':'#939CB8','quadrantTitleFill':'#939CB8','quadrantInternalBorderStrokeFill':'#2A304A','quadrantExternalBorderStrokeFill':'#4A526E'}}}%%
+%%{init: {'theme':'base','themeVariables':{'quadrant1Fill':'#0E3A4A','quadrant2Fill':'#3B0F6B','quadrant3Fill':'#141829','quadrant4Fill':'#064E3B','quadrant1TextFill':'#5EE7FF','quadrant2TextFill':'#D8B4FE','quadrant3TextFill':'#939CB8','quadrant4TextFill':'#4ADE80','quadrantPointFill':'#FBBF24','quadrantPointTextFill':'#E4E9F5','quadrantXAxisTextFill':'#939CB8','quadrantYAxisTextFill':'#939CB8','quadrantTitleFill':'#939CB8','quadrantInternalBorderStrokeFill':'#2A304A','quadrantExternalBorderStrokeFill':'#4A526E'}}}%%
 quadrantChart
     title Seven kinds of tests, by scope and by who picks the inputs
     x-axis One function --> Whole program
@@ -782,7 +801,7 @@ quadrantChart
 ```
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','pie1':'#8B5CF6','pie2':'#5EE7FF','pie3':'#4ADE80','pie4':'#FBBF24','pie5':'#FF4D6D','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
+%%{init: {'theme':'base','themeVariables':{'pie1':'#8B5CF6','pie2':'#5EE7FF','pie3':'#4ADE80','pie4':'#FBBF24','pie5':'#FF4D6D','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
 pie showData
     title 128 tests, by suite
     "omni-core unit + property" : 48
@@ -818,33 +837,25 @@ pie showData
   through the real sampler thread, replays the file through a second one, and compares everything:
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','flowchart':{'wrappingWidth':420},'themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
-    subgraph A["original"]
-        direction TB
-        syn["SyntheticSource(2026)"] --> s1["Sampler thread"]
-        s1 --> w["RecordingWriter"] --> f[("session.omni")]
-        s1 --> m1["Model A"]
-    end
-    subgraph B["replayed"]
-        direction TB
-        rs["ReplaySource(speed 1000)"] --> s2["Sampler thread"] --> m2["Model B"]
-    end
-    f --> rs
+    sa["Sampler thread<br/><sub>SyntheticSource, seed 2026</sub>"] --> w["RecordingWriter"] --> f[("session.omni")]
+    f --> sb["Sampler thread<br/><sub>ReplaySource at 1000×</sub>"] --> m2["Model B"]
+    sa --> m1["Model A"]
+    classDef orig stroke:#5EE7FF
+    classDef rep stroke:#8B5CF6
+    class sa,w,m1 orig
+    class sb,m2 rep
     m1 & m2 --> eq{{"assert_eq!"}}
-    eq --> e1["snapshots: bit-identical"]
-    eq --> e2["mean · p95 · peak of cpu, mem, rx"]
-    eq --> e3["every anomaly title"]
-    eq --> e4["the rendered 170×50 frame"]
-    eq --> e5["under 400 B a frame, clean tail"]
-    classDef ok fill:#064E3B,stroke:#4ADE80,color:#ECFDF5
-    class e1,e2,e3,e4,e5 ok
+    eq --> ok["✓ every snapshot, bit for bit<br/>✓ mean · p95 · peak of cpu, mem, rx<br/>✓ every anomaly title, in order<br/>✓ every cell of a 170×50 render<br/><sub>below the header, which says DEMO vs REPLAY</sub><br/>✓ under 400 B a frame, all read back"]
+    classDef ok fill:#064E3B,stroke:#4ADE80,color:#ECFDF5,text-align:left
+    class ok ok
 ```
 
 ### Continuous integration
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
 flowchart TB
     push(["push · pull request"]) --> lint & test & monkey & msrv & nostd & fuzz & bench
     lint["<b>lint</b><br/>rustfmt<br/>clippy pedantic<br/>rustdoc<br/><sub>all -D warnings</sub>"]
@@ -892,7 +903,7 @@ The mouse works too: click a process to select it, scroll the table, and click o
 ## 🗂 Project layout
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','pie1':'#4ADE80','pie2':'#8B5CF6','pie3':'#5EE7FF','pie4':'#F97316','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
+%%{init: {'theme':'base','themeVariables':{'pie1':'#4ADE80','pie2':'#8B5CF6','pie3':'#5EE7FF','pie4':'#F97316','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
 pie showData
     title Lines of Rust, tests and benches included
     "omni-tui" : 4801
@@ -904,10 +915,12 @@ pie showData
 ```text
 crates/
 ├── omni-core/          #![no_std] streaming algorithms (no dependencies)
-│   ├── src/            ring · window · stats · quantile · anomaly · fuzzy · braille · codec · rng · fmt · math
+│   ├── src/            ring · window · stats · quantile · anomaly · fuzzy
+│   │                   braille · codec · rng · fmt · math
 │   └── benches/
 ├── omni-collect/       sources, sampler thread, .omni codec, process signals
-│   ├── src/            model · source · live · synthetic · replay · recording · sampler · signal
+│   ├── src/            model · source · live · synthetic · replay
+│   │                   recording · sampler · signal
 │   ├── examples/synth.rs   write a synthetic session without a terminal
 │   └── benches/
 └── omni-tui/           the `omni` binary
