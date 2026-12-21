@@ -169,15 +169,16 @@ count, default 24, `tests/state_machine.rs`).
 | `rng.rs` | PCG-XSH-RR, Lemire, SplitMix64, value noise | multiplier 6364136223846793005; O'Neill reference value `0xa15c02b7`; quintic fade; fbm |
 | `ui/theme.rs` | OKLab (Ottosson 2020), redmean | 256-entry gradient LUT; ANSI distance ((512+r̄)ΔR²>>8) + 4ΔG² + ((767−r̄)ΔB²>>8) against the 6×6×6 cube and the 24-step grey ramp |
 
-Detector configuration (`app/events.rs`):
+Detector configuration (`app/events.rs`). A detector fires when z is strictly greater than the
+threshold; it learns from every value, including ones it flags and ones inside the refractory period:
 
 | Detector | Signal | Span | Threshold σ | Floor | Refractory |
 |---|---|---:|---:|---:|---:|
-| CPU surge | total % | 45 | 3.5 | 4.0 | 20 (critical above 90 %) |
-| Runaway core | each core % | 30 | 4.5 | 9.0 | 25 (only while total < 60 %) |
-| Download burst | ln(1 + rx B/s) | 45 | 4.0 | 0.9 | 15 |
-| Thermal rise | hottest °C | 60 | 4.0 | 1.5 | 30 |
-| Memory pressure | used % | | rises ≥ 90 % | | clears < 85 % |
+| CPU surge | total % | 45 | 3.5 | 4.0 | 20 (critical above 90 %, else warning; names the top-CPU process) |
+| Runaway core | each core % | 30 | 4.5 | 9.0 | 25 (only while total < 60 %; warning; names the top-CPU process as "likely") |
+| Download burst | ln(1 + rx B/s) | 45 | 4.0 | 0.9 | 15 (info; reported as a multiple of `exp_m1(baseline)`) |
+| Thermal rise | hottest °C | 60 | 4.0 | 1.5 | 30 (warning) |
+| Memory pressure | used % | | raises at ≥ 90 % (critical) | | clears at ≤ 85 % (info) |
 
 ## 9. Measurements
 
