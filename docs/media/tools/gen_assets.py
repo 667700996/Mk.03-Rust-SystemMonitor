@@ -23,7 +23,7 @@ STATS = [
     ("1.5 MB", "stripped release binary:", "fat LTO, one codegen unit", "target/release/omni"),
     ("128", "tests: unit, property,", "integration and doctests", "cargo test --workspace"),
     ("3", "libFuzzer targets on", "decoder, varints and search", "fuzz/fuzz_targets"),
-    ("0", "lines of unsafe Rust:", "forbidden in every crate", "#![forbid(unsafe_code)]"),
+    ("0", "lines of unsafe Rust:", "forbidden in the omni crates", "#![forbid(unsafe_code)]"),
     ("0", "dependencies in the", "no_std algorithm crate", "crates/omni-core"),
 ]
 
@@ -178,22 +178,25 @@ def banner(mode: str, data: dict) -> str:
 
 
 def stats(mode: str) -> str:
+    """Eight stat cards in two columns, drawn at GitHub's column width so no text is scaled down."""
     p = DARK if mode == "dark" else LIGHT
-    w, cols, tw, th, gap = 1280, 4, 302, 150, 18
+    w, cols, tw, th, gap = 880, 2, 431, 104, 8
+    surface = p["surface"] if mode == "dark" else "#F7F8FB"
+    border = p["border"] if mode == "dark" else "#CDD1DE"
     accents = [p["accent"], p["accent2"], p["hot"], p["ok"], p["warn"], p["accent"], p["crit"], p["accent2"]]
     out = []
     for i, (value, l1, l2, src) in enumerate(STATS):
         x = (i % cols) * (tw + gap) + 5
         y = (i // cols) * (th + gap) + 5
-        out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="16" fill="{p["surface"]}" stroke="{p["border"]}"/>')
-        out.append(f'<rect x="{x + 22}" y="{y + 18}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
-        out.append(text(value, x + 22, y + 72, 40, p["text"], "ExtraBold"))
-        out.append(text(l1, x + 22, y + 98, 14.5, p["dim"]))
-        out.append(text(l2, x + 22, y + 118, 14.5, p["dim"]))
-        out.append(text(src, x + 22, y + 138, 11, p["muted"] if mode == "dark" else "#8A857A"))
-    h = 2 * th + gap + 10
+        out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
+        out.append(f'<rect x="{x + 22}" y="{y + 16}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
+        out.append(text(value, x + 22, y + 66, 34, p["text"], "ExtraBold"))
+        out.append(text(l1, x + 158, y + 32, 15, p["dim"]))
+        out.append(text(l2, x + 158, y + 54, 15, p["dim"]))
+        out.append(text(src, x + 158, y + 82, 14, p["dim"]))
+    h = (len(STATS) // cols) * (th + gap) - gap + 10
     desc = "; ".join(f"{v} {a} {b} ({s})" for v, a, b, s in STATS)
-    return svg(w, h, "".join(out), "omni in eight measured numbers", desc)
+    return svg(w, h, "".join(out), "omni in eight numbers", desc)
 
 
 def divider(mode: str) -> str:

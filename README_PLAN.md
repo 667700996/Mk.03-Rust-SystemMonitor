@@ -110,8 +110,11 @@ Every diagram of a given type starts with the same `%%{init}%%` line; node roles
 | 24 | The Mk series | | three cards |
 | 25 | License and credits | | |
 
-In total: 36 Mermaid blocks of 15 types (the size table replaced the planned size xychart, which
-would have repeated it).
+In total, after the review rounds: 34 Mermaid blocks of 13 types (flowchart 12, xychart 5, block 4,
+sequence 2, class 2, state 1, timeline 2, and one each of mindmap, ER, packet, sankey, Gantt and pie).
+The planned size xychart became a table. The quadrant chart and the requirement diagram were
+dropped: their tables said the same thing faster. The P² and sqrt flows were dropped because they
+repeated the formula prose (README_REVIEW.md, rounds 2–7).
 
 Diagram types deliberately left out, and why:
 

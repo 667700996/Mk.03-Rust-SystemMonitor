@@ -276,14 +276,35 @@ fuzz decode_recording 107 s, fuzz fuzzy_match 128 s, fuzz varint 138 s.
 
 ## 12. History (`git log --date=short`)
 
-* 65 commits; 64 by `667700996`, 1 by `Hwan` (the initial commit, LICENSE only).
+* 65 commits when first counted; 68 by the end of this work, because the owner commits work in
+  progress ("-" messages) on 2026-12-21. The README therefore gives no total and no count for that day.
+  The initial commit (LICENSE only) is by `Hwan`; the rest are by `667700996`.
 * 2025-12-19: 33 commits, a single-crate prototype `system_monitor_core` (tokio, parking_lot, chrono).
 * 2026-01-05: 5 commits; 2026-12-16: 2 commits.
 * 2026-12-18: 20 commits, the three-crate rewrite: core `03169ca`, collect `9f79241`, tui `17f4f38`,
   tests and fuzzers `82c78fc`, prototype removed `7a839f6`, first README and CI `7515e09`,
   state-machine test `ca268a8`, `deep` profile `cace3ad`, Miri dropped `282db5d`, real-machine
   recording measured `d8bb3be`.
-* 2026-12-21: 5 commits, including the lint fix `7879622` and the Mermaid README `5add7fa`.
+* 2026-12-21: the lint fix `7879622`, which fixed most lints from a newer Clippy but not
+  `needless_range_loop` at `recording.rs:256` (CI run 50771616667 at `5add7fa`, a later commit, still
+  fails lint), the Mermaid README `5add7fa`, and the owner's work-in-progress commits.
+
+## 12a. Measurements added during the review rounds
+
+| Claim | Value | How measured |
+|---|---|---|
+| Clean release build | 17.3 s wall (34.6 s user) | `rm -rf $T; time CARGO_TARGET_DIR=$T cargo build --release --locked --offline` on an Apple M4 (10 cores), load average 4.1 |
+| First build from a fresh clone | 20.8 s wall (40.8 s user), 69 crates downloaded | `git clone` of origin (`574c800`), then `CARGO_HOME=<empty> CARGO_TARGET_DIR=<empty> cargo build --release --locked`, Apple M4, load average 3.8; binary 1 554 048 B |
+| Later CI runs on main | 50777635556 (`70df724`), 50780132680 (`186a5f5`), 50784294290 (`574c800`): every job succeeded except `fmt · clippy · doc` | `gh run list --branch main`, `gh run view <id> --json jobs` |
+| Control channel | `unbounded()` at `sampler.rs:81`; events `bounded(2)` at `sampler.rs:80` | source |
+| Synthetic hour | 0.02 s warm (0.36 s first run) | `time target/release/examples/synth h.omni 3600 1`, three runs |
+| Demo processes per frame | 36.08 mean over frames 1–3599 | `docs/media/tools/omni_decode.py hour.omni` |
+| Demo bytes per process | 6.4 B | 231.9 B processes section ÷ 36.08 |
+| Tests | 128 passed, 0 failed | `cargo test --workspace --all-targets --locked` + `--doc` (re-run at the end) |
+| Install | `omni 1.0.0`, 1 554 048 B | `cargo install --path crates/omni-tui --root $R --locked` and `cargo install --locked --git https://github.com/667700996/Mk.03-Rust-SystemMonitor omni-tui --root $R` (commit 186a5f50) |
+| Screenshots | byte-identical | the seven `--export-svg` commands under "Regenerating the images", compared with `cmp` |
+| Interactive tour | exit 0; alternate screen and mouse capture restored | the Quick start keys sent through a pseudo-terminal (160 × 50) |
+| Contrast of page text | #707893: 4.38:1 on #ffffff, 4.32:1 on #0d1117 | WCAG relative luminance; the maximum of min(white, dark) over the grey family |
 
 ## 13. Problems found in the code (reported, not fixed)
 
