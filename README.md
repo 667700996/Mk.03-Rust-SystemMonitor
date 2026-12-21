@@ -456,14 +456,16 @@ stateDiagram-v2
 ## 🚨 Anomaly detection
 
 Each metric has its own detector. A `SpikeDetector` scores a value against an exponentially
-weighted baseline *before* learning from it, so a spike can't mask itself.
+weighted baseline *before* learning from it, so a spike can't mask itself. The score is
+`z = (x − μ) / max(σ, floor)`: the σ floor stops a perfectly idle machine from calling a 0.3 % blip a
+"40σ event".
 
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     x(["observe(x)"]) -- NaN --> none(["None"])
     x --> warm{"warmed up?"}
-    warm -- yes --> thr{"(x − μ) / max(σ, floor)<br/>> threshold?"}
+    warm -- yes --> thr{"z > threshold?"}
     thr -- yes --> cand["candidate"] --> learn
     thr -- no --> learn
     warm -- no --> learn
@@ -495,7 +497,7 @@ What the detectors found in the first six minutes of a synthetic hour
 (`cargo run -p omni-collect --example synth -- hour.omni 3600 1 && omni --inspect hour.omni`):
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','cScale0':'#064E3B','cScale1':'#4A0F1D','cScale2':'#064E3B','cScale3':'#4A0F1D','cScale4':'#064E3B','cScale5':'#4A0F1D','cScale6':'#7C2D12','cScale7':'#4A0F1D','cScaleLabel0':'#ECFDF5','cScaleLabel1':'#FFE4EA','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFE4EA','cScaleLabel4':'#ECFDF5','cScaleLabel5':'#FFE4EA','cScaleLabel6':'#FFF1E6','cScaleLabel7':'#FFE4EA','primaryTextColor':'#E4E9F5','lineColor':'#8B93B0'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','cScale0':'#064E3B','cScale1':'#4A0F1D','cScale2':'#064E3B','cScale3':'#4A0F1D','cScale4':'#064E3B','cScale5':'#4A0F1D','cScale6':'#7C2D12','cScale7':'#4A0F1D','cScaleLabel0':'#ECFDF5','cScaleLabel1':'#FFE4EA','cScaleLabel2':'#ECFDF5','cScaleLabel3':'#FFE4EA','cScaleLabel4':'#ECFDF5','cScaleLabel5':'#FFE4EA','cScaleLabel6':'#FFF1E6','cScaleLabel7':'#FFE4EA','primaryTextColor':'#E4E9F5','lineColor':'#8B93B0','textColor':'#939CB8','titleColor':'#939CB8'}}}%%
 timeline
     title Anomalies in a synthetic hour, minutes 0 to 6
     0m57s : • Download burst 11.8 MiB/s : 628× baseline of 19.2 KiB/s
@@ -516,26 +518,19 @@ A recording is a header and a stream of self-delimiting, checksummed frames. Eac
 encoded as a **delta against the previous one**.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryTextColor':'#E4E9F5','lineColor':'#4A526E','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8'}}}%%
-flowchart LR
-    subgraph FILE["a .omni file"]
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryTextColor':'#E4E9F5','lineColor':'#4A526E','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#939CB8','edgeLabelBackground':'#141829','textColor':'#939CB8'}}}%%
+flowchart TB
+    subgraph R1["once per file"]
         direction LR
-        magic["<b>magic</b><br/>OMNI 0x89 REC<br/><sub>8 bytes</sub>"]:::sig
-        ver["<b>ver</b><br/>1<br/><sub>1 byte</sub>"]:::sig
-        subgraph H["header frame"]
-            direction LR
-            hl["len<br/><sub>varint</sub>"]:::len --> hp["HostInfo<br/><sub>payload</sub>"]:::pay --> hc["CRC-32<br/><sub>4 bytes LE</sub>"]:::crc
-        end
-        subgraph F1["frame 1 · full"]
-            direction LR
-            f1l["len"]:::len --> f1p["Snapshot<br/><sub>vs empty context</sub>"]:::pay --> f1c["CRC-32"]:::crc
-        end
-        subgraph F2["frame 2 … n · deltas"]
-            direction LR
-            f2l["len"]:::len --> f2p["Δ Snapshot<br/><sub>vs frame n−1</sub>"]:::pay --> f2c["CRC-32"]:::crc
-        end
-        magic --> ver --> H --> F1 --> F2
+        magic["<b>magic</b><br/>OMNI 0x89 REC<br/><sub>8 bytes</sub>"]:::sig --> ver["<b>version</b><br/>1<br/><sub>1 byte</sub>"]:::sig
+        ver --> hl["len<br/><sub>varint</sub>"]:::len --> hp["HostInfo<br/><sub>header payload</sub>"]:::pay --> hc["CRC-32<br/><sub>4 bytes LE</sub>"]:::crc
     end
+    subgraph R2["once per sample"]
+        direction LR
+        f1l["len<br/><sub>varint</sub>"]:::len --> f1p["Snapshot<br/><sub>frame 1: against an empty context<br/>frame n: Δ against frame n−1</sub>"]:::pay --> f1c["CRC-32<br/><sub>4 bytes LE</sub>"]:::crc
+    end
+    R1 --> R2
+    R2 -- "next frame" --> R2
     classDef sig fill:#3B0F6B,stroke:#D8B4FE,color:#F5EEFF
     classDef len fill:#262E52,stroke:#8B93B0,color:#E4E9F5
     classDef pay fill:#0E3A4A,stroke:#5EE7FF,color:#E0FBFF
@@ -556,7 +551,7 @@ flowchart LR
     n --> name{"name already<br/>interned?"}
     name -- yes --> id["string id<br/><sub>varint</sub>"]
     name -- no --> lit["new id + UTF-8 bytes<br/><sub>spelled out once per recording</sub>"]
-    k --> sz(["≈ 4 bytes"])
+    k --> sz(["≈ 4 bytes for the<br/>whole record"])
     classDef small fill:#064E3B,stroke:#4ADE80,color:#ECFDF5
     classDef mid fill:#7C2D12,stroke:#F97316,color:#FFF1E6
     class sz,k small
@@ -568,24 +563,22 @@ machine and on a 783-process macOS laptop recorded live with `omni -r`. "Context
 frame on its own, with no previous frame to diff against and no string table.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#FF4D6D, #4ADE80'}}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','xyChart':{'backgroundColor':'#0F121F','titleColor':'#E4E9F5','xAxisLabelColor':'#939CB8','yAxisLabelColor':'#939CB8','xAxisTitleColor':'#939CB8','yAxisTitleColor':'#939CB8','xAxisLineColor':'#4A526E','yAxisLineColor':'#4A526E','xAxisTickColor':'#4A526E','yAxisTickColor':'#4A526E','plotColorPalette':'#5EE7FF'}}}}%%
 xychart-beta
-    title "Bytes per frame, real 783-process Mac"
-    x-axis ["context-free", ".omni delta frame"]
+    title "Bytes per frame on a real 783-process Mac"
+    x-axis ["context-free encoding", ".omni delta frame"]
     y-axis "bytes" 0 --> 22000
-    bar [20838, 0]
-    bar [0, 3415]
+    bar [20838, 3415]
 ```
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','fontSize':'13px'},'sankey':{'showValues':true,'linkColor':'gradient','nodeAlignment':'justify','width':900,'height':380}}}%%
-sankey-beta
-Context-free frame,Removed by deltas and interning,17423
-Context-free frame,Written .omni frame,3415
-Written .omni frame,Processes (783),3231
-Written .omni frame,Disks and sensors,128
-Written .omni frame,Scalars and timestamps,38
-Written .omni frame,Per-core CPU (10),18
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','pie1':'#5EE7FF','pie2':'#8B5CF6','pie3':'#FBBF24','pie4':'#4ADE80','pieStrokeColor':'#0B0D17','pieStrokeWidth':'2px','pieOuterStrokeWidth':'0px','pieTitleTextColor':'#939CB8','pieSectionTextColor':'#0B0D17','pieLegendTextColor':'#939CB8','pieOpacity':'0.95'}}}%%
+pie showData
+    title Where the 3 415 bytes of a real Mac frame go
+    "783 processes" : 3231
+    "disks and sensors" : 128
+    "scalars and timestamps" : 38
+    "10 cores of CPU" : 18
 ```
 
 | Steady-state frame | Demo machine (33 processes, 12 cores) | Real Mac (783 processes, 10 cores) |
@@ -604,23 +597,20 @@ file written by the real sampler thread.
 
 **Defensive.** The `0x89` byte (borrowed from PNG) catches 7-bit-stripping transports. Every length
 is bounds-checked and every addition is `checked_`. Three libFuzzer targets hammer the decoder, the
-varint codec and the fuzzy matcher. And a damaged file is never all-or-nothing:
+varint codec and the fuzzy matcher. And a damaged file is never all-or-nothing: whatever the
+tail, every frame before it has already been yielded.
 
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
     open(["RecordingReader::new(bytes)"]) --> sig{"magic and<br/>version ok?"}
-    sig -- no --> err(["Err: bad magic or<br/>unsupported version"])
-    sig -- yes --> next["next_frame()"]
-    next --> eof{"at the end<br/>of the bytes?"}
-    eof -- yes --> clean(["Tail::Clean"])
-    eof -- no --> take{"len, payload and<br/>CRC-32 complete?"}
-    take -- "cut short" --> trunc(["Tail::Truncated<br/><sub>the recorder died mid-write;<br/>every earlier frame is kept</sub>"])
-    take -- yes --> crc{"CRC<br/>matches?"}
-    crc -- no --> corrupt(["Tail::Corrupt(Checksum)<br/><sub>every earlier frame is kept</sub>"])
-    crc -- yes --> dec{"payload<br/>decodes?"}
-    dec -- no --> corrupt2(["Tail::Corrupt(Decode)"])
-    dec -- yes --> snap["yield Snapshot"] --> next
+    sig -- no --> err(["Err<br/><sub>bad magic, unsupported version</sub>"])
+    sig -- yes --> read{"read the<br/>next frame"}
+    read -- "valid: yield it" --> snap["Snapshot"] --> read
+    read -- "no bytes left" --> clean(["Tail::Clean"])
+    read -- "cut short" --> trunc(["Tail::Truncated<br/><sub>the recorder died mid-write</sub>"])
+    read -- "CRC mismatch" --> corrupt(["Tail::Corrupt(Checksum)"])
+    read -- "undecodable" --> corrupt2(["Tail::Corrupt(Decode)"])
     classDef ok fill:#064E3B,stroke:#4ADE80,color:#ECFDF5
     classDef warn fill:#7C2D12,stroke:#FBBF24,color:#FFF1E6
     classDef bad fill:#4A0F1D,stroke:#FF4D6D,color:#FFE4EA
@@ -855,17 +845,17 @@ flowchart LR
 
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','clusterBkg':'#0F121F','clusterBorder':'#2A304A','titleColor':'#5EE7FF','edgeLabelBackground':'#141829'}}}%%
-flowchart LR
+flowchart TB
     push(["push · pull request"]) --> lint & test & monkey & msrv & nostd & fuzz & bench
-    lint["<b>lint</b><br/>rustfmt --check<br/>clippy pedantic -D warnings<br/>rustdoc -D warnings"]
-    subgraph test["test matrix"]
+    lint["<b>lint</b><br/>rustfmt<br/>clippy pedantic<br/>rustdoc<br/><sub>all -D warnings</sub>"]
+    subgraph test["test"]
         direction TB
         lin["ubuntu"] ~~~ mac["macOS"] ~~~ win["windows"]
     end
-    monkey["<b>monkey</b><br/>2 000 random sessions<br/>--profile deep"]
-    msrv["<b>msrv</b><br/>cargo check on 1.87"]
-    nostd["<b>no_std</b><br/>omni-core for<br/>thumbv7em-none-eabihf"]
-    subgraph fuzz["fuzz · 60 s each, nightly"]
+    monkey["<b>monkey</b><br/>2 000 random<br/>sessions<br/><sub>--profile deep</sub>"]
+    msrv["<b>msrv</b><br/>cargo check<br/>on 1.87"]
+    nostd["<b>no_std</b><br/>omni-core on<br/>bare metal<br/><sub>thumbv7em-none-eabihf</sub>"]
+    subgraph fuzz["fuzz · 60 s each"]
         direction TB
         fz1["decode_recording"] ~~~ fz2["fuzzy_match"] ~~~ fz3["varint"]
     end
