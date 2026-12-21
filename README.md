@@ -62,7 +62,7 @@ mindmap
   root((**omni**))
     Remembers
       Rings of 600 samples
-      O(1) mean σ p95 peak EWMA
+      Constant-time mean σ p95 peak EWMA
       Per-process CPU traces
     Notices
       Adaptive z-score detectors
@@ -160,7 +160,7 @@ flowchart TB
         runtime["runtime<br/><sub>select! event loop</sub>"]
         app["app<br/><sub>Model · Msg · Effect</sub>"]
         ui["ui<br/><sub>view · widgets · themes · svg</sub>"]
-        headless["headless<br/><sub>--export-svg · --inspect</sub>"]
+        headless["headless<br/><sub>SVG export · inspect</sub>"]
         cli --> runtime --> app
         runtime --> ui
         headless --> app & ui
@@ -213,7 +213,7 @@ flowchart TB
 ### The life of one sample
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','actorBkg':'#141829','actorBorder':'#5EE7FF','actorTextColor':'#E4E9F5','actorLineColor':'#4A526E','signalColor':'#8B93B0','signalTextColor':'#E4E9F5','labelBoxBkgColor':'#262E52','labelBoxBorderColor':'#5EE7FF','labelTextColor':'#E4E9F5','loopTextColor':'#5EE7FF','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6','activationBkgColor':'#0E3A4A','activationBorderColor':'#5EE7FF','sequenceNumberColor':'#0B0D17'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','textColor':'#939CB8','actorBkg':'#141829','actorBorder':'#5EE7FF','actorTextColor':'#E4E9F5','actorLineColor':'#4A526E','signalColor':'#8B93B0','signalTextColor':'#E4E9F5','labelBoxBkgColor':'#262E52','labelBoxBorderColor':'#5EE7FF','labelTextColor':'#E4E9F5','loopTextColor':'#5EE7FF','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6','activationBkgColor':'#0E3A4A','activationBorderColor':'#5EE7FF','sequenceNumberColor':'#0B0D17'}}}%%
 sequenceDiagram
     autonumber
     box rgb(15,18,31) sampler thread
@@ -266,39 +266,43 @@ readable backtrace on a sane terminal instead of garbage on a raw one.
 ### The sampler thread
 
 The sampler never queues without bound, never drifts, and can always be stopped. Every place it
-can block is a `select!` that also listens to the control channel.
+can block (the warm-up, a full channel, the wait for the next deadline) is a `select!` that also
+listens to the control channel, so `Shutdown` is honoured from any of them.
+
+- **Warm-up.** Live CPU usage is the difference of two readings, so the first sample waits for
+  `sysinfo`'s minimum update interval.
+- **Deadline pacing.** The next sample is due at `started + next_delay(interval)`, measured from
+  when the previous one *started*, so collection cost never accumulates into drift. `SetInterval`
+  moves the current deadline immediately rather than after a possibly 10-second wait.
+- **Backpressure, not bloat.** The channel holds two events. If the UI stalls, the sampler blocks.
+- **A failed recorder is not fatal.** An I/O error becomes a `RecorderFailed` event, the recorder
+  is dropped, and observation carries on.
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#0E3A4A','primaryTextColor':'#E0FBFF','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#0E3A4A','primaryTextColor':'#E0FBFF','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','textColor':'#939CB8','compositeBackground':'#0F121F','compositeTitleBackground':'#141829','compositeBorder':'#2A304A','stateLabelColor':'#E0FBFF','altBackground':'#0F121F','transitionLabelColor':'#E4E9F5'}}}%%
 stateDiagram-v2
     direction LR
-    [*] --> WarmUp: spawn
-    WarmUp --> Sampling: warmup() elapsed
-    note right of WarmUp
-        live CPU usage is a difference
-        of two readings, so the first
-        sample waits sysinfo's minimum
-        update interval
-    end note
-    Sampling --> Recording: snapshot, with -r
-    Sampling --> Sending: snapshot
-    Recording --> Sending: frame flushed
-    Recording --> Sending: io error, so RecorderFailed and the recorder is dropped
-    Sending --> Waiting: delivered
-    Waiting --> Sampling: deadline = started + next_delay
-    Waiting --> Waiting: SetInterval moves the deadline now
-    Sampling --> Finished: source exhausted
-    Finished --> Idle: Finished delivered
-    Idle --> [*]: Shutdown
-    WarmUp --> [*]: Shutdown
-    Sending --> [*]: Shutdown, even on a full channel
-    Waiting --> [*]: Shutdown
+    [*] --> Running: spawn
+    state Running {
+        direction LR
+        [*] --> WarmUp
+        WarmUp --> Sampling: warmup elapsed
+        Sampling --> Recording: snapshot, with -r
+        Sampling --> Sending: snapshot
+        Recording --> Sending: flushed, or RecorderFailed
+        Sending --> Waiting: delivered
+        Waiting --> Sampling: deadline reached
+        Waiting --> Waiting: SetInterval
+        Sampling --> Finished: source exhausted
+        Finished --> Idle: Finished delivered
+    }
+    Running --> [*]: Shutdown, at any blocking point
 ```
 
 ### The data model
 
 ```mermaid
-%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#8B5CF6','lineColor':'#8B93B0','tertiaryColor':'#0F121F','attributeBackgroundColorOdd':'#141829','attributeBackgroundColorEven':'#0F121F'}}}%%
+%%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#8B5CF6','lineColor':'#8B93B0','tertiaryColor':'#0F121F','attributeBackgroundColorOdd':'#141829','attributeBackgroundColorEven':'#0F121F','rowOdd':'#141829','rowEven':'#0F121F','textColor':'#939CB8'}}}%%
 erDiagram
     HostInfo ||--o{ Snapshot : "header of a session"
     Snapshot ||--|| CpuSample : cpu
@@ -391,7 +395,7 @@ classDiagram
     class ReplaySource {
         RecordingReader over .omni bytes
         next_delay = recorded gap / speed
-        sample() = None at the end
+        ends when the file does
     }
     class Sampler {
         +spawn(source, interval, recorder) Sampler
@@ -417,8 +421,8 @@ detectors keep running.
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#262E52','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5'}}}%%
 stateDiagram-v2
     direction LR
-    state "● LIVE (cursor = None)" as Live
-    state "⏸ T−n (cursor = Some(seq))" as Paused
+    state "● LIVE" as Live
+    state "⏸ PAUSED at T−n" as Paused
     [*] --> Live
     Live --> Paused: space, ←, h, Home, click or scroll a chart
     Paused --> Paused: ← → step 1, ⇧ step 10, click to seek
@@ -427,30 +431,24 @@ stateDiagram-v2
 ```
 
 The reducer is a small state machine of input modes. Every transition below is a unit test or is
-exercised by the [random-session property test](#-correctness).
+exercised by the [random-session property test](#-correctness). The confirmation prompt captures
+the process's `(pid, start_time)` when it opens, so neither a re-sort nor a new process that reuses
+the PID can redirect the signal; `y` and `K` return an `Effect::Signal` for the runtime to perform.
 
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#064E3B','primaryTextColor':'#ECFDF5','primaryBorderColor':'#4ADE80','lineColor':'#8B93B0','edgeLabelBackground':'#141829','tertiaryColor':'#141829','tertiaryTextColor':'#E4E9F5','noteBkgColor':'#3B2F6B','noteTextColor':'#F5EEFF','noteBorderColor':'#8B5CF6'}}}%%
 stateDiagram-v2
+    direction LR
     [*] --> Normal
     Normal --> Search: /
-    Search --> Normal: Enter keeps the filter
-    Search --> Normal: Esc clears it
     Search --> Search: type, Backspace, Ctrl-W, Ctrl-U
+    Search --> Normal: Enter keeps the filter, Esc clears it
     Normal --> Help: ? or F1
-    Help --> Normal: any key
-    Normal --> Confirm: x or Delete, only when LIVE and not paused
-    Confirm --> Normal: y or Enter, Effect Signal SIGTERM
-    Confirm --> Normal: K, Effect Signal SIGKILL
-    Confirm --> Normal: n or Esc
-    Normal --> [*]: q, Effect Quit
+    Help --> Normal: any other key
+    Normal --> Confirm: x, only when LIVE and not paused
+    Confirm --> Normal: y SIGTERM, K SIGKILL, n cancels
+    Normal --> [*]: q
     Help --> [*]: q
-    note right of Confirm
-        The prompt captures (pid, start_time)
-        when it opens, so a re-sort, or a new
-        process that reuses the PID, cannot
-        redirect the signal.
-    end note
 ```
 
 <br/>
@@ -463,28 +461,26 @@ weighted baseline *before* learning from it, so a spike can't mask itself.
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'fontFamily':'ui-monospace, SFMono-Regular, Menlo, monospace','primaryColor':'#141829','primaryTextColor':'#E4E9F5','primaryBorderColor':'#5EE7FF','lineColor':'#8B93B0','edgeLabelBackground':'#141829'}}}%%
 flowchart LR
-    x(["observe(x)"]) --> nan{"x is NaN?"}
-    nan -- yes --> none1(["None"])
-    nan -- no --> warm{"seen ≥ warm-up<br/>samples?"}
-    warm -- no --> learn
-    warm -- yes --> z["z = (x − μ) / max(σ, floor)"]
-    z --> thr{"z > threshold?<br/><sub>|z| if bidirectional</sub>"}
+    x(["observe(x)"]) -- NaN --> none(["None"])
+    x --> warm{"warmed up?"}
+    warm -- yes --> thr{"(x − μ) / max(σ, floor)<br/>> threshold?"}
+    thr -- yes --> cand["candidate"] --> learn
     thr -- no --> learn
-    thr -- yes --> cand["candidate anomaly"] --> learn
-    learn["learn: EWMA μ and σ²<br/><sub>West, 1979</sub>"] --> quiet{"refractory<br/>countdown > 0?"}
-    quiet -- yes --> tick["count down"] --> none2(["None"])
+    warm -- no --> learn
+    learn["learn μ and σ²<br/><sub>EWMA · West, 1979</sub>"] --> quiet{"in the refractory<br/>period?"}
+    quiet -- "yes: count down" --> none
     quiet -- no --> verdict{"candidate?"}
-    verdict -- no --> none3(["None"])
-    verdict -- yes --> arm["arm the refractory period"] --> some(["Some(Anomaly { value, baseline, z })"])
+    verdict -- no --> none
+    verdict -- yes --> some(["Some(Anomaly)<br/><sub>and arm the refractory period</sub>"])
 
     classDef good fill:#064E3B,stroke:#4ADE80,color:#ECFDF5
     classDef bad fill:#4A0F1D,stroke:#FF4D6D,color:#FFE4EA
     classDef step fill:#141829,stroke:#5EE7FF,color:#E4E9F5
     classDef ask fill:#262E52,stroke:#8B5CF6,color:#F5EEFF
     class some bad
-    class none1,none2,none3 good
-    class z,learn,cand,tick,arm step
-    class nan,warm,thr,quiet,verdict ask
+    class none good
+    class learn,cand step
+    class warm,thr,quiet,verdict ask
 ```
 
 | Detector | Signal | Span | Threshold | σ floor | Refractory | Why it is shaped this way |
