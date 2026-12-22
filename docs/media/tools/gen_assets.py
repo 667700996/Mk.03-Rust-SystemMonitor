@@ -15,13 +15,13 @@ from pathlib import Path
 
 from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
 
-# Every figure on the stat cards, with the measurement it comes from (see README_FACTS.md).
+# Every figure on the stat cards, with the measurement it comes from (see .readme-work/FACTS.md).
 STATS = [
-    ("6.1×", "smaller frames than with", "each frame encoded alone", "steady state, ~790-process Mac"),
+    ("6.1×", "smaller recorded frames", "than frames encoded alone", "Mac, about 790 processes"),
     ("4.1 B", "per process per frame", "in a delta-coded .omni file", "same recording"),
-    ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "Criterion median, M4"),
+    ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "demo machine, Criterion, M4"),
     ("1.5 MiB", "stripped release binary:", "fat LTO, one codegen unit", "macOS arm64 build"),
-    ("128", "tests: unit, property,", "integration and doctests", "cargo test --workspace"),
+    ("128", "tests: unit, property,", "end-to-end and doctests", "cargo test --workspace"),
     ("3", "libFuzzer targets on", "decoder, varints and search", "fuzz/fuzz_targets"),
     ("0", "lines of unsafe Rust:", "forbidden in the omni crates", "#![forbid(unsafe_code)]"),
     ("0", "dependencies in the", "no_std algorithm crate", "crates/omni-core"),
@@ -166,7 +166,7 @@ def banner(mode: str, data: dict) -> str:
         + mark
         + text("A real-time system observatory for the terminal,", 80, 300, 19, p["text"], "Medium")
         + text("with a memory.", 80, 326, 19, p["text"], "Medium")
-        + chips(p, ["time travel", "anomaly journal", "lossless replay"], 80, 362, 17, gap=10)
+        + chips(p, ["time travel", "event journal", "lossless replay"], 80, 362, 17, gap=10)
         + f'<rect x="652" y="48" width="568" height="316" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
         + text("CPU", 676, 78, 13, p["accent"], "Bold", tracking=1)
         + text("demo seed 42 · last 120 samples", 722, 78, 17, p["dim"])

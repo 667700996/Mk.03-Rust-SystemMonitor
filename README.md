@@ -23,9 +23,9 @@
 **omni** (Mk.03, the third of the [Mk series](#-the-mk-series)) is a terminal system monitor that
 remembers. It keeps the last ten minutes of every system metric (600 samples at the default 1 Hz; 90 for each
 process's CPU trace), flags unusual moments and names the busiest process at each CPU
-spike. Pause, and you can step back through those ten minutes while sampling carries on: every panel shows the moment under the cursor. A session can be recorded to a
-compact, lossless file that replays through the same code. Where `top` and `htop` keep nothing and `btop` looks back only in its
-charts, omni moves the whole view back ([Why omni](#-why-omni)).
+spike. Pause, and you can step back through those ten minutes while sampling carries on: the panel headings, gauges, process table, inspector and events move to the moment under the cursor,
+and every chart marks it. A session can be recorded to a
+compact, lossless file that replays through the same code. omni moves the whole view back, not just its charts ([Why omni](#-why-omni)).
 
 It is for people who watch builds and servers from a terminal and want to see what *just* happened,
 not only what is happening.
@@ -42,7 +42,7 @@ time are in [Quick start](#-quick-start).</sub>
 <div align="center">
 
 [Why&nbsp;omni](#-why-omni) · [Gallery](#-gallery) · **[Quick&nbsp;start](#-quick-start)** ·
-[Install](#-installation) · [Architecture](#-architecture) · [Deep&nbsp;dives](#-deep-dives) ·
+[Installation](#-installation) · [Architecture](#-architecture) · [Deep&nbsp;dives](#-deep-dives) ·
 [File&nbsp;format](#-the-omni-session-format) · [Performance](#-performance) ·
 [Quality](#-quality-and-correctness) · [Mk&nbsp;series](#-the-mk-series)&nbsp;·&nbsp;[All&nbsp;sections](#contents)
 
@@ -54,12 +54,12 @@ time are in [Quick start](#-quick-start).</sub>
   <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/screens/compact.svg">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/screens/theme-nebula.svg">
   <source media="(max-width: 600px)" srcset="docs/media/demo-compact.webp">
-  <img src="docs/media/demo.webp" width="100%" alt="omni --demo, the synthetic workstation during a compile storm: CPU, memory, network and the process table. Where motion is allowed, an animated tour: live charts scroll; the view pauses and steps back through a compile storm one sample and then ten samples at a time, with a cursor line through every chart; a fuzzy search for rust narrows the process table to rust-analyzer; the view returns to live and cycles through the nebula, aurora, ember and paper themes; finally the process tree view.">
+  <img src="docs/media/demo.webp" width="100%" alt="omni --demo, the synthetic workstation during a compile storm: CPU, memory, network and the process table. Where motion is allowed, an animated tour: live charts scroll; the view pauses and steps back through a compile storm one sample and then ten samples at a time, with a cursor line through every chart; a fuzzy search for rust narrows the process table to rust-analyzer; the view returns to live, the search is cleared, and the view cycles through the nebula, aurora, ember and paper themes; finally the process tree view.">
 </picture>
 
 <sub>The tour: live, then pause, step back 16 samples and then 30 more, search for `rust`, return to
-live, clear the search, cycle the four themes, open the tree. The keys for each step
-are in the [Quick start](#-quick-start) tour; how it was made is under
+live, clear the search, cycle the four themes, open the tree. The keys are in the
+[Quick start](#-quick-start) tour; how it was made is under
 [Regenerating the images](#regenerating-the-images).</sub>
 
 </div>
@@ -68,7 +68,7 @@ are in the [Quick start](#-quick-start) tour; how it was made is under
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/stats-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/media/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stats-dark.svg">
-  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller than frames encoded alone (31 steady-state frames on a Mac with about 790 processes, frame 0 excluded); 4.1 bytes per process per frame; under 1 ms to lay out and diff a full 200 by 60 frame (Criterion median, Apple M4); a 1.5 MiB stripped release binary (macOS arm64); 128 tests; 3 libFuzzer targets; 0 lines of unsafe Rust; 0 dependencies in the no_std algorithm crate.">
+  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller than frames encoded alone (31 steady-state frames on a Mac with about 790 processes, frame 0 excluded); 4.1 bytes per process per frame; under 1 ms to lay out and diff a full 200 by 60 frame of the demo machine (Criterion median, Apple M4); a 1.5 MiB stripped release binary (macOS arm64); 128 tests; 3 libFuzzer targets; 0 lines of unsafe Rust; 0 dependencies in the no_std algorithm crate.">
 </picture>
 
 <p align="center"><sub>Where each number comes from: <a href="#where-the-bytes-go">recording&nbsp;size</a> ·
@@ -124,7 +124,7 @@ it.
 <summary>The same capabilities as a mind map</summary>
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#0E7490","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#1D4ED8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#6D28D9","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#047857","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#C2410C","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#0E7490","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8B93B0","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8B93B0"},"themeCSS":"[class*=node-line]{display:none !important}.section-root circle,.section-root rect,.section-root path,.node-bkg.section--1{fill:#2E3550 !important}.section-root text,.section--1 text{fill:#FFFFFF !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8088A6","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8088A6","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8088A6","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8088A6","cScale4":"#0E7490","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8088A6","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8088A6","cScale6":"#881337","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8088A6","cScale7":"#1D4ED8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8088A6","cScale8":"#6D28D9","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8088A6","cScale9":"#047857","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8088A6","cScale10":"#C2410C","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8088A6","cScale11":"#0E7490","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8088A6","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8088A6","cScale13":"#881337","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8088A6"},"themeCSS":"[class*=node-line]{display:none !important}.section-root circle,.section-root rect,.section-root path,.node-bkg.section--1{fill:#2E3550 !important}.section-root text,.section--1 text{fill:#FFFFFF !important}"}}%%
 mindmap
   root((omni))
     Observes
@@ -170,11 +170,10 @@ mindmap
 `zenith` draw recent history, but only their charts look back. `atop` and `sar` log samples to read back later, one
 interval at a time, but not from the live view. `below` records and replays the whole view, but only on Linux.
 
-omni runs on macOS, Linux and Windows. When you pause, the panel headings, gauges, process table,
-inspector and events move to the past moment, and every chart marks it. It is built around three principles.
+omni does it live, on macOS, Linux and Windows. It is built around three principles.
 
 1. **The past is a first-class view.** A spike that lasted four seconds is usually gone by the time
-   you look. omni keeps every sample in a ring addressed by lifetime sequence numbers, so every panel
+   you look. omni keeps every sample in a ring addressed by lifetime sequence numbers, so the view
    can show any retained moment without stopping collection.
 2. **Unusual is relative.** A fixed "CPU above 90 %" alarm is either noisy or blind. omni learns an
    exponentially weighted baseline for CPU (the machine and each core), download rate and temperature,
@@ -291,9 +290,8 @@ the table says why). All the commands are under
 
 ## ◆ Quick start
 
-The three commands at the top of the page clone, build and start the demo. You need `git` and Rust
-1.87 or newer ([rustup.rs](https://rustup.rs) installs it). Linux needs a C linker such as `cc` (`build-essential` on Debian or Ubuntu); macOS needs the Xcode
-Command Line Tools (`xcode-select --install`); on Windows, rustup offers to install the MSVC build tools.
+You need `git` and Rust 1.87 or newer ([rustup.rs](https://rustup.rs) installs it). Linux needs a C linker such as `cc` (`build-essential` on Debian or Ubuntu); macOS needs the Xcode
+Command Line Tools (`xcode-select --install`); on Windows, rustup offers to install the MSVC build tools. Then clone, build and start the demo:
 
 ```sh
 git clone https://github.com/667700996/Mk.03-Rust-SystemMonitor.git
@@ -344,7 +342,7 @@ omni --version
 
 omni gives Apple Terminal 256 colours unless `COLORTERM` says otherwise; [Environment](#environment)
 explains why.
-On Linux machines that expose no temperature sensors, the sensors panel stays empty.
+On Linux machines that expose no temperature sensors, the sensor rows of the storage and sensors panel stay empty.
 
 </details>
 
@@ -401,7 +399,8 @@ omni --demo --seed 7
 
 **3. Sample faster, keep more history.** The interval is 100 ms–60 s; history is 16–⁠100 000
 samples. Inside omni, <kbd>+</kbd> and <kbd>-</kbd> step through 100 ms, 250 ms, 500 ms, 1 s, 2 s,
-3 s, 5 s and 10 s.
+3 s, 5 s and 10 s. Process, disk and sensor lists refresh at most every 900 ms, so below that
+the samples in between repeat the last lists.
 
 ```sh
 # ten minutes at 4 Hz
@@ -460,7 +459,7 @@ hour.omni
 ```sh
 omni --tree --sort mem \
   --theme paper
-# force the xterm-256 palette
+# force the xterm 256-colour palette
 omni --color 256
 ```
 
@@ -506,7 +505,7 @@ outcomes, anomalies); their labels or legends say which. Where a diagram has no 
 the crate of each coloured node.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Crates and their dependencies
     accDescr: omni-tui (cli, runtime, terminal, app, ui, headless) depends on omni-collect and omni-core. omni-collect (Source trait, Sampler, recording, signal) depends on omni-core. omni-core (codec, math, rng, fmt, ring, window, stats, quantile, anomaly, fuzzy, braille) has no dependencies. External crates: ratatui and crossterm, clap and anyhow, sysinfo, crossbeam-channel.
@@ -548,7 +547,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 - **[`omni-core`](crates/omni-core/src/lib.rs)** holds the algorithms: `#![no_std]` with `alloc`,
@@ -572,7 +571,7 @@ without bound. Only `SetInterval` and the `Shutdown` sent when the sampler is dr
 unbounded control channel.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Threads and channels
     accDescr: Three threads. omni-input reads crossterm events into the input channel, bounded at 128. The main thread selects on that channel, a 500 ms ticker and the sampler, calls Model::update and draws to the terminal. omni-sampler runs the sampler loop over a Source and a RecordingWriter that writes file.omni. Snapshots reach the main thread on the events channel, bounded at 2, and control messages (SetInterval, Shutdown) go back on the control channel.
@@ -596,7 +595,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Teal is `omni-collect` (the sampler loop, the source and the recording writer); green is `omni-tui` (the input thread, the select loop, the model and drawing).</sub>
@@ -609,7 +608,7 @@ From the operating system to a pixel, one snapshot crosses two threads and is fo
 statistic exactly once.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8B93B0","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8B93B0","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8088A6","actorTextColor":"#FFFFFF","actorLineColor":"#8088A6","signalColor":"#8088A6","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8088A6","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8088A6","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
 sequenceDiagram
     accTitle: The life of one sample
     accDescr: The sampler waits for its deadline, takes an already quantised Snapshot from the Source, writes a delta frame with a CRC when recording and sends the snapshot to the main thread. The runtime calls update, which pushes the history, runs the detectors and rebuilds the process view. The runtime then handles whatever is already waiting, draws once and feeds the frame time back to the P² estimators.
@@ -624,7 +623,7 @@ sequenceDiagram
         S->>Src: sample()
         Src-->>S: Snapshot, already quantised
         opt with -r
-            Note over S: the Recorder writes a delta frame + CRC-32
+            Note over S: the recorder writes a delta frame + CRC-32
         end
         S->>R: SamplerEvent::Snapshot
         R->>M: update(Msg::Sample)
@@ -646,7 +645,7 @@ the UI, which uses it to label the source and to refuse signals and interval cha
 make no sense.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
 classDiagram
     accTitle: The Source trait and its implementations
     accDescr: LiveSource, SyntheticSource and ReplaySource implement the Source trait, whose methods are host, sample, next_delay, warmup and kind.
@@ -689,7 +688,7 @@ The reducer's state is a handful of `omni-core` structures composed together. No
 with uptime; what it costs is set by `--history` and the number of processes.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
 classDiagram
     accTitle: What the model owns
     accDescr: Model owns History, ProcessView, EventLog and Perf. History owns a Series per metric, each with a ring of values, a sliding-window peak, lifetime Welford statistics, a P² p95 and an EWMA.
@@ -784,7 +783,7 @@ reducer, executes the returned effects and then draws **once**. A tick that chan
 redraw: only a visible footer message makes the 500 ms ticker dirty the frame. (The 257th message of a burst is currently dropped; see [Known limitations](#-known-limitations-and-roadmap).)
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: One wake-up of the event loop
     accDescr: The loop waits in select on input, the sampler and the tick, maps the event to a Msg and calls Model::update. An Effect may quit, change the interval through the control channel or send a signal. While another message is already waiting it keeps updating, at most 256 messages per draw, then draws once if any non-tick message arrived, the terminal was resized or a tick has a footer message to expire.
@@ -793,8 +792,8 @@ flowchart TB
     eff -->|"Quit"| exit(["restore terminal, exit"]):::io
     eff -->|"anything else<br/>SetInterval → control channel<br/>Signal → signal::terminate"| more
     more{"another message<br/>waiting? ≤ 256"} -->|"yes, try_recv"| upd
-    more -->|"queue empty"| dirty{"redraw?<br/>any non-tick message, a resize<br/>or a tick with a footer message"}
-    dirty -->|"yes"| draw["draw once<br/>time it → Msg::Rendered"]:::tui
+    more -->|"queue empty"| dirty{"redraw?"}
+    dirty -->|"yes: a non-tick message,<br/>a resize or a tick<br/>with a footer message"| draw["draw once<br/>time it → Msg::Rendered"]:::tui
     dirty -->|"only plain ticks"| wait
     draw --> wait
     class wait,upd tui
@@ -803,7 +802,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Green is `omni-tui`: the wait, `Model::update` and the draw.</sub>
@@ -824,8 +823,7 @@ so a panic prints a readable message on a restored terminal.
 
 **Why.** Collecting every process through `sysinfo` is the slowest thing omni does
 ([Performance](#-performance)). That work must
-never block a keystroke, queue without bound or ignore a request to stop, and collection time must
-not pile up as drift.
+never block a keystroke, queue without bound or ignore a request to stop.
 
 **Principle.** Every place the sampler waits (the first CPU refresh, the next deadline, a full events channel)
 is a `select!` that also listens to the control channel, so `Shutdown` is honoured from any of them; a
@@ -840,7 +838,7 @@ Linux threads (listed as tasks, they would be counted twice) and the sealed macO
 `/System/Volumes`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","stateBkg":"#3A4260","stateLabelColor":"#FFFFFF","labelColor":"#FFFFFF","transitionColor":"#8B93B0","transitionLabelColor":"#FFFFFF","compositeBackground":"#8B93B01F","compositeTitleBackground":"#4B5580","compositeBorder":"#8B93B0","altBackground":"#8B93B01F","specialStateColor":"#8B93B0","innerEndBackground":"#8B93B0","labelBackgroundColor":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","stateBkg":"#3A4260","stateLabelColor":"#FFFFFF","labelColor":"#FFFFFF","transitionColor":"#8088A6","transitionLabelColor":"#FFFFFF","compositeBackground":"#8B93B01F","compositeTitleBackground":"#4B5580","compositeBorder":"#8088A6","altBackground":"#8B93B01F","specialStateColor":"#8088A6","innerEndBackground":"#8088A6","labelBackgroundColor":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}"}}%%
 stateDiagram-v2
     accTitle: Sampler states
     accDescr: After spawning, the sampler warms up, then samples. A snapshot passes through Recording when -r is given, where a write failure drops the recorder, then Sending, then Waiting for the deadline. SetInterval re-paces the deadline. An exhausted source moves to Finished. Shutdown, from warming up, sending, waiting or finished, leads to Stopped, and dropping the sampler joins the thread.
@@ -895,19 +893,18 @@ q &= \frac{\operatorname{round}(s\,v)}{s} \\
 ```
 
 Load averages arrive as `f64` and are rounded in `f32`, so both sides do the same arithmetic. Every
-decoded value is therefore bit for bit the one live mode saw, with one exception: a value that rounds to −0.0 comes back as +0.0, which compares equal (live mode
-never produces one).
+decoded value is therefore bit for bit the one live mode saw, with one exception: a value that rounds to −0.0 comes back as +0.0, which compares equal.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Quantised at the source
     accDescr: A sysinfo reading in f32 or f64 is rounded by quantize_pct, quantize_celsius or quantize_load to 0.01 per cent, 0.1 degree or 0.01, then built into a Snapshot. The Snapshot goes to Model::update live, and to the encoder, which stores the integer round of s times q, where s is 100, or 10 for temperatures. The reader divides that integer by s as f32, and replay feeds Model::update the same values.
     raw["sysinfo reading<br/>f32 · f64"]:::io --> q["quantize_pct · celsius · load<br/>0.01 % · 0.1 °C · 0.01"]
     q --> snap["Snapshot"]
     snap --> live["Model::update<br/>live"]
-    snap --> enc["encoder<br/>integer round(s q)<br/>s = 100, or 10 for °C"]:::io
-    enc --> dec["reader<br/>n / s as f32"]:::io
+    snap --> enc["encoder<br/>integer round(s q)<br/>s = 100, or 10 for °C"]
+    enc --> dec["reader<br/>n / s as f32"]
     dec --> rep["Model::update<br/>replay, same values"]
     class q,snap,enc,dec collect
     class live,rep tui
@@ -916,7 +913,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Teal is `omni-collect` (quantisation, `Snapshot`, the encoder and the reader); green is `omni-tui` (`Model::update`, live and replayed).</sub>
@@ -950,7 +947,7 @@ Input modes and the time cursor are independent: pausing does not change the mod
 does not move the cursor ([every key](#keyboard-and-mouse)). The input modes:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: Input modes
     accDescr: From Normal: slash opens Search, which Enter leaves keeping the filter and Esc leaves clearing it. Question mark or F1 opens Help, which any key closes. x, Shift+X, Shift+K or Delete opens Confirm, only on a live source that is not paused, which confirming or cancelling closes.
@@ -963,7 +960,7 @@ flowchart LR
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Green is `omni-tui`: every mode lives in the model.</sub>
@@ -971,7 +968,7 @@ flowchart LR
 The time cursor:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: The time cursor
     accDescr: Live goes to Paused with space, a step back, Home, a chart click or the wheel scrolled back. Paused moves with the step keys, clicks and the wheel while samples keep arriving, and returns to Live with space, End or Esc, or by stepping past the newest sample, unless the source has finished.
@@ -984,7 +981,7 @@ flowchart LR
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Green is `omni-tui`: the cursor is part of the model.</sub>
@@ -1015,7 +1012,7 @@ amortised. Minimum and maximum share one type, `SlidingExtremum<const MAX: bool>
 branch on the direction.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: A ring addressed by sequence numbers
     accDescr: A ring of capacity 6 after 9 pushes, so first_seq is 3 and sequences 0 to 2 are evicted. Slots 0 to 5 hold sequences 6, 7, 8, 3, 4 and 5. The head, slot 3, holds the oldest. A cursor at sequence 4 resolves to slot 4, highlighted.
@@ -1030,7 +1027,7 @@ flowchart LR
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Purple is `omni-core` (the ring); green is `omni-tui` (the cursor that reads it).</sub>
@@ -1088,7 +1085,7 @@ The weight a sample of age $`k`$ keeps is $`\alpha(1-\alpha)^k`$. The chart belo
 detector (span 45, half-life 15.6 samples; bars) and for the `ewma` readout under the CPU chart (span 8, half-life 2.8 samples; line):
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: EWMA weight by age
     accDescr: With span 45 the newest sample has 4.35 per cent of the weight, falling slowly to 0.30 per cent at age 60. With span 8 it has 22.2 per cent, below 1 per cent by age 15.
@@ -1144,7 +1141,7 @@ compile storm lifts the exact (nearest-rank) p95 to 92 % within three samples; 
 Over the remaining 200 samples its error peaks at 0.81 percentage points (mean 0.16).
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: P² lag after a sudden jump
     accDescr: Over samples 25 to 49 of the demo CPU history, the exact p95 jumps from 11 to 92 per cent between samples 29 and 32, while the P² estimate climbs from 11 to 91 per cent over samples 30 to 39. From then on both sit near 93 per cent.
@@ -1196,7 +1193,7 @@ burst into one event. Every value except NaN is learned, whether it was flagged 
 default: for load metrics a sudden drop is rarely actionable.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: One step of a spike detector
     accDescr: NaN is ignored. Otherwise z is the distance from the mean in units of the larger of sigma and the sigma floor. An anomaly is reported only when the detector is warmed up, z exceeds tau and it is not in its refractory period. The sample is learned afterwards in every case.
@@ -1213,7 +1210,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Purple is `omni-core` (the detector); red is the event it raises.</sub>
@@ -1234,7 +1231,7 @@ periods count samples:
 two-minute bands. As in the event journal, • is info, ▲ warning and ◆ critical:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#0E7490","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#1D4ED8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#6D28D9","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#047857","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#C2410C","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#0E7490","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8B93B0","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8B93B0"},"themeCSS":"[class*=node-line]{display:none !important}.eventWrapper{filter:none !important}.eventWrapper text{font-size:13px !important}text[font-size=\"4ex\"]{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}text[font-size=\"4ex\"]{text-anchor:middle !important}.lineWrapper line{stroke:#8B93B0 !important}line[stroke-dasharray]{stroke:#8B93B0 !important}marker path{fill:#8B93B0 !important;stroke:#8B93B0 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","cScale0":"#4B5580","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8088A6","cScale1":"#4B5580","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8088A6","cScale2":"#4B5580","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8088A6","cScale3":"#4B5580","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8088A6","cScale4":"#4B5580","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8088A6","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8088A6","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8088A6","cScale7":"#4B5580","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8088A6","cScale8":"#4B5580","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8088A6","cScale9":"#4B5580","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8088A6","cScale10":"#4B5580","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8088A6","cScale11":"#4B5580","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8088A6","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8088A6","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8088A6"},"themeCSS":"[class*=node-line]{display:none !important}.eventWrapper{filter:none !important}.eventWrapper text{font-size:13px !important}text[font-size=\"4ex\"]{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}text[font-size=\"4ex\"]{text-anchor:middle !important}.lineWrapper line{stroke:#8088A6 !important}line[stroke-dasharray]{stroke:#8088A6 !important}marker path{fill:#8088A6 !important;stroke:#8088A6 !important}"}}%%
 timeline
     accTitle: Anomalies in a synthetic hour
     accDescr: Minutes 0 to 1, a download burst at +57s and a CPU surge at +1m 46s. Minutes 2 to 3, a download burst and a CPU surge. Minutes 4 to 5, a download burst, a CPU surge, core 8 pinned at 100 per cent, another CPU surge and another download burst. Every CPU surge names rust-analyzer as the busiest single process, though the storm itself is the rustc jobs together.
@@ -1263,10 +1260,11 @@ process, though the storm itself is the rustc jobs together.
 
 > [!NOTE]
 > The demo's first compile storm (around sample 30 with seed 42) is never flagged: the CPU detector
-> is still inside its 45-sample warm-up. The next two (samples 106 and 181) are.
+> is still inside its 45-sample warm-up. The next two are flagged at samples 106 and 181, a sample after the
+> plateaus the chart shows at 105 and 180 begin.
 
-**Cost.** One EWMA update, one Welford update and one comparison per sample, plus a square root
-once the warm-up is over.
+**Cost.** One update of the weighted mean and variance (`EwmStats`), one square root and one
+comparison per sample.
 
 **Tests.** The detector stays silent during warm-up, reports a sustained burst once, flags drops only
 in bidirectional mode and ignores noise; the replay test checks that a replayed session produces the
@@ -1301,7 +1299,7 @@ matched positions for highlighting. A row whose name does not match can still ma
 prefix, with a fixed score of 0.5.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"}}}%%
 block-beta
     columns 12
     h0["W ✓"]:1 h1["i"]:1 h2["n"]:1 h3["d"]:1 h4["o"]:1 h5["w"]:1 h6["S ✓"]:1 h7["e"]:1 h8["r ✓"]:1 h9["v"]:1 h10["e"]:1 h11["r"]:1
@@ -1352,7 +1350,7 @@ algorithm<sup>[10](#ref-bresenham)</sup> and fills areas column by column. omni'
 with a Braille crest that has 4× the vertical resolution of the cell grid.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"}}}%%
 block-beta
     columns 3
     r0["row 0"]:1 d00["0x01"]:1 d01["0x08"]:1
@@ -1394,10 +1392,18 @@ sRGB gives pure grey.
 is a coordinate, so it changes linearly between stops. Each gradient is baked once into a 256-entry
 lookup table. The chart plots $`L`$ along blue → yellow, the case
 the test `oklab_midpoint_is_not_muddy` checks: the OKLab midpoint must be lighter than the sRGB
-midpoint, grey (127, 127, 127). Bars are the sRGB mix; the line is the OKLab mix:
+midpoint, grey (127, 127, 127). The two gradients, drawn by
+[`gradient_strip.py`](docs/media/tools/gradient_strip.py):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/oklab-strip-dark.svg">
+  <img src="docs/media/diagrams/oklab-strip-light.svg" width="760" height="78" alt="Two gradient strips from pure blue to pure yellow. Mixed in sRGB, the middle is a flat grey (#808080). Mixed in OKLab, the middle is a light sky blue (#6CABC7) and the strip brightens evenly.">
+</picture>
+
+In the chart, bars are the sRGB mix; the line is the OKLab mix:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: Lightness of a blue to yellow gradient
     accDescr: Mixed in sRGB, lightness dips from 0.45 to 0.44 and reaches only 0.60 at the midpoint. Mixed in OKLab it rises in a straight line from 0.45 to 0.97, 0.71 at the midpoint.
@@ -1419,8 +1425,8 @@ xychart-beta
 </details>
 
 When the terminal cannot show 24-bit colour, a single post-pass ([`ColorDepth::apply`](crates/omni-tui/src/ui/theme.rs))
-maps every RGB value in the finished buffer to the nearest xterm-256 entry, comparing the 6 × 6 × 6
-cube against the 24-step grey ramp under the redmean distance<sup>[11](#ref-redmean)</sup>, with $`\bar{r} = (r_1 + r_2)/2`$:
+maps every RGB value in the finished buffer to an entry of the xterm 256-colour palette. It compares two candidates, the
+nearest colour of the 6 × 6 × 6 cube and a step of the 24-step grey ramp, under the redmean distance<sup>[11](#ref-redmean)</sup>, with $`\bar{r} = (r_1 + r_2)/2`$:
 
 ```math
 \begin{aligned}
@@ -1452,14 +1458,14 @@ come from the drawing code itself.
 buffer then goes to one of three places.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: The rendering pipeline
     accDescr: The model goes through ui::view into a ratatui buffer of cells. ColorDepth either passes 24-bit colour through or quantises to 256 colours. The buffer then goes to the terminal (which receives only changed cells), to a TestBackend for tests and benchmarks or to the SVG exporter.
     model["&Model"] --> view["ui::view<br/>layout · widgets · theme"]
     view --> buf["ratatui Buffer<br/>cells of glyph + fg + bg"]
     buf --> depth{"ColorDepth?"}
-    depth -->|"Ansi256"| post["post-pass<br/>every cell → nearest of 256"]
+    depth -->|"Ansi256"| post["post-pass<br/>every cell → one of 256"]
     depth -->|"TrueColor"| done["finished Buffer"]
     post --> done
     done --> term["terminal<br/>diffed, only changed cells"]:::io
@@ -1472,7 +1478,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Green is `omni-tui` (the model, the view and the post-pass); dashed grey is ratatui (its `Buffer`
@@ -1511,7 +1517,7 @@ signalling. The prompt opens only on a live view, never while time travelling, i
 row on screen might no longer exist, or might never have existed on this machine.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8B93B0","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8B93B0","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8088A6","actorTextColor":"#FFFFFF","actorLineColor":"#8088A6","signalColor":"#8088A6","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8088A6","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8088A6","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
 sequenceDiagram
     accTitle: Signalling the process you chose
     accDescr: You press x on a row. The model captures its PID and start time in a signal prompt, only in live mode. Pressing y or Shift+K sends an effect to the runtime, which calls signal::terminate. signal::terminate refreshes that PID and compares the start time. If it still matches, SIGTERM or SIGKILL is sent and the outcome is Delivered or Denied. Otherwise the outcome is Gone and nothing is sent. The outcome is shown in the footer.
@@ -1599,14 +1605,14 @@ reader.
 **Principle.** [`inspect`](crates/omni-tui/src/headless.rs) opens the file with the same
 `RecordingReader` the replay source uses and makes one pass over its frames. Each metric (CPU,
 memory, download, upload, the hottest sensor) feeds a `Summary`: a `Welford` accumulator for the
-mean and three `P2Quantile`s for p50, p95 and p99 (see the deep dives above). Each frame also goes through
+mean and the maximum, and three `P2Quantile`s for p50, p95 and p99 (see the deep dives above). Each frame also goes through
 `EventLog::observe`, the same detectors the live UI runs, so the anomalies it prints are the ones the
 journal would show. Finally, `inspect` prints the host, the frame count and duration, the size per frame, how
 the file ends (clean, truncated or corrupt, from the reader's `Tail`), the statistics table and the oldest 12 events its 256-event journal still holds (the first 12 of
 the recording, unless it has more than 256).
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: How --inspect reads a recording
     accDescr: The RecordingReader, the same reader the replay source uses, reads s.omni. Each frame feeds five Summary accumulators (each a Welford plus P² estimators for p50, p95 and p99) and EventLog::observe, the detectors the live UI runs. At the end the reader's Tail says whether the file is clean, truncated or corrupt. All three feed the plain-text report.
@@ -1622,7 +1628,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Teal is `omni-collect` (`RecordingReader` and `Tail`); green is `omni-tui` (the summaries and `EventLog::observe`).</sub>
@@ -1651,12 +1657,12 @@ $`e^{-1/900}`$ per second. The workstation's clock starts at 2026-01-05 09:00 UT
 so a seed fully determines a session. This is seed 42's total CPU, plotted at every other sample:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: Total CPU of the synthetic workstation
     accDescr: 240 samples with seed 42: about 10 per cent idle with small bumps, and three plateaus near 92 to 94 per cent around samples 30, 105 and 180, the compile storms.
     title "Synthetic workstation, seed 42: total CPU % over 240 samples"
-    x-axis "sample" 0 --> 240
+    x-axis "sample" 0 --> 250
     y-axis "CPU %" 0 --> 100
     line [10,10,11,11,11,11,10,11,11,11,11,11,11,10,11,65,92,93,91,92,92,92,93,67,39,11,11,11,11,10,10,17,17,17,9,9,10,16,16,17,9,11,11,10,10,11,18,18,18,10,10,10,37,92,93,93,94,92,91,91,78,52,23,10,10,10,10,10,10,11,10,10,10,10,9,9,17,16,10,10,10,10,10,10,10,10,10,10,10,9,63,93,92,93,93,92,93,93,65,38,11,11,12,12,13,11,11,10,10,10,10,10,10,9,9,9,9,9,9,9]
 ```
@@ -1672,7 +1678,7 @@ xychart-beta
 </details>
 
 **Cost.** Generating and encoding an hour of samples (3 600 frames, the `synth` example) takes about
-20 ms warm on an Apple M4 (0.36 s on a cold first run), so tests and exports never wait for a clock.
+40 ms warm on an Apple M4, writing the file included (0.36 s on a cold first run), so tests and exports never wait for a clock.
 
 **Tests.** `Pcg32::new(42, 54)` reproduces the reference generator's first six outputs, starting `0xA15C02B7`;
 bounded integers from Lemire's method<sup>[8](#ref-lemire)</sup> stay in range and are roughly uniform; noise is continuous and
@@ -1695,7 +1701,7 @@ floats iff $`x < m^2`$, and $`m^2`$ is an integer of at most 110 bits, so the co
 
 **Cost.** A few Newton steps and one exact comparison, slower than the single instruction behind
 `std`'s `sqrt`; it runs when a standard deviation is read: once per detector per sample, and once per drawn frame
-for the σ in the inspector.
+for the σ in the stats row under the CPU chart.
 
 **Tests.** A property test compares `sqrt` with `std` **exactly** on random bit patterns drawn from
 the whole finite non-negative range, and a committed proptest regression
@@ -1717,7 +1723,7 @@ encodes the `HostInfo` once. The diagram spells Rust types as identifiers, becau
 `Option<u32>`, `f32_list` is `Vec<f32>` and `f32_triple` is `[f32; 3]`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","attributeBackgroundColorOdd":"#434B6A","attributeBackgroundColorEven":"#3A4260","rowOdd":"#434B6A","rowEven":"#3A4260"},"themeCSS":".edgeLabel p{font-size:14px !important;color:#FFFFFF !important;margin:0 3px}.edgeLabel rect,.relationshipLabelBox,.labelBkg{fill:#5B6482 !important;background:#5B6482 !important;opacity:1 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","attributeBackgroundColorOdd":"#434B6A","attributeBackgroundColorEven":"#3A4260","rowOdd":"#434B6A","rowEven":"#3A4260"},"themeCSS":".edgeLabel p{font-size:14px !important;color:#FFFFFF !important;margin:0 3px}.edgeLabel rect,.relationshipLabelBox,.labelBkg{fill:#5B6482 !important;background:#5B6482 !important;opacity:1 !important}"}}%%
 erDiagram
     accTitle: The data model
     accDescr: HostInfo heads a recording of many Snapshots. Each Snapshot has one CPU, memory and network sample and lists of disks, sensors and processes. A process is identified by PID and start time and refers to its parent by PID.
@@ -1851,7 +1857,7 @@ A data frame has the same envelope, `len ‖ payload ‖ crc32(payload)`. Its pa
 sequence of fields; `Δ` marks a zig-zag varint of the change since the previous frame.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"}}}%%
 block-beta
     columns 2
     time["time<br/>Δ timestamp_ms · Δ uptime · collect_us"]:1
@@ -1885,7 +1891,7 @@ Processes are where the bytes are, so they get the most care. A process counts a
 previous frame had the same PID with the same start time, parent and name:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Encoding one process
     accDescr: Each process, in PID order, starts with a PID gap and a tag byte. If PID, start time, parent and name match the previous frame, the tag has bit 3 set and only CPU and memory deltas follow, about 4 bytes in all. Otherwise come parent plus one, the name, start time, CPU and memory. A known name is a string id. A new name is an id equal to the table length, followed once by its UTF-8 bytes.
@@ -1902,10 +1908,10 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
-<sub>Teal is `omni-collect`, the encoder; orange marks a process seen for the first time, written in full.</sub>
+<sub>Teal is `omni-collect`, the encoder; orange marks a process written in full: new, or with a changed start time, parent or name.</sub>
 
 <details>
 <summary>The complete field reference</summary>
@@ -1978,11 +1984,11 @@ with every CRC matching; any `omni -r` file can be checked the same way.
 ### Reading a damaged file
 
 Past the header, damage never costs the whole file. The reader yields every frame before the damaged
-one (none after it, because each delta frame needs the one before it) and reports how the file ended (footnote ¹ gives two cases it calls `Truncated` that are really
+one (none after it, because each delta frame needs the one before it) and reports how the file ended (footnote ¹ gives the cases it calls `Truncated` that are really
 `Corrupt`). A damaged header frame makes the reader reject the whole file.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Reading a damaged file
     accDescr: Opening checks the signature and version, then the header frame, failing with NotARecording, UnsupportedVersion or Header. Each frame is then read as length, payload and CRC. Running out of bytes ends with Truncated, a CRC mismatch with Corrupt Checksum, an invalid value or trailing bytes with Corrupt Decode. A good frame yields a snapshot, and the loop ends Clean when no bytes are left.
@@ -2004,13 +2010,14 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Teal is `omni-collect` (a yielded frame and a clean end); orange is a truncated end and red an error.</sub>
 
-<sub>¹ The CRC covers a frame's payload, not the length in front of it, so a damaged length that points past the end of the file lands in this branch. So does a count too
-large for the bytes left in a payload whose CRC matched. Both are reported as `Truncated`, not `Corrupt` (see
+<sub>¹ The CRC covers a frame's payload, not the length in front of it, so a damaged length that points past the end of the file lands in this branch. So does any payload
+whose CRC matched but whose fields run out before its end, such as a count too large for the bytes left.
+Both are reported as `Truncated`, not `Corrupt` (see
 [Known limitations](#-known-limitations-and-roadmap)).</sub>
 
 > [!IMPORTANT]
@@ -2030,10 +2037,11 @@ something else, so the reader rejects the file at the signature check, before th
 
 Measured on two recordings: the synthetic hour (33–⁠46 processes) and the Mac recording, an
 `omni -r` capture of 31 steady-state frames on a Mac with 783–⁠801 processes (mean 790) and 10 cores. "Context-free" encodes each frame with a fresh
-encoder: no previous frame to diff against and no string table.
+encoder: no previous frame to diff against and no strings carried over from earlier frames (a name
+repeated within the frame is still interned).
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".link{mix-blend-mode:normal !important;stroke-opacity:.25 !important}.node rect{fill:#5B6482 !important}text{fill:#707893 !important;font-size:21px !important;font-weight:700 !important}","sankey":{"showValues":false,"linkColor":"#5B6CC9","nodeAlignment":"justify","width":800,"height":360}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".link{mix-blend-mode:normal !important;stroke-opacity:.25 !important}.node rect{fill:#5B6482 !important}text{fill:#707893 !important;font-size:21px !important;font-weight:700 !important}","sankey":{"showValues":false,"linkColor":"#5B6CC9","nodeAlignment":"justify","width":800,"height":360}}}%%
 sankey-beta
 frame (20 845 B),removed (17 424 B),17424
 frame (20 845 B),kept (3 421 B),3421
@@ -2084,7 +2092,7 @@ cargo run -r -- measure \
 
 ## ◆ Reference
 
-Every flag, environment variable, key and mouse action. Flags are defined in [`cli.rs`](crates/omni-tui/src/cli.rs) and listed by `omni --help`; keys and mouse actions are defined in [`app/mod.rs`](crates/omni-tui/src/app/mod.rs); `COLORTERM` and `TERM_PROGRAM` are read in
+This section lists every flag, environment variable, key and mouse action. Flags are defined in [`cli.rs`](crates/omni-tui/src/cli.rs) and listed by `omni --help`; keys are defined in [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) and mouse actions in `hit_test` in [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs); `COLORTERM` and `TERM_PROGRAM` are read in
 [`ui/theme.rs`](crates/omni-tui/src/ui/theme.rs).
 
 ### Command line
@@ -2174,8 +2182,8 @@ move three rows; scroll over a chart to step one sample.
 
 ## ◆ Performance
 
-omni's cost per sample and per drawn frame: Criterion benchmarks first, then a live run measured
-with `ps`. A recording's size on disk
+This section measures omni's cost per sample and per drawn frame: Criterion benchmarks first, then
+live runs. A recording's size on disk
 is under [Where the bytes go](#where-the-bytes-go).
 
 **Environment.** Apple M4 MacBook Air (`Mac16,12`, 10 cores), macOS 26.6.2, rustc 1.87.0, Criterion
@@ -2196,7 +2204,7 @@ cargo bench --locked \
 Time per item: each bar is orange up to the faster run, then pale blue on to the slower one.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta horizontal
     accTitle: Benchmark results
     accDescr: Nanoseconds per item, each bar orange to the faster run and pale blue on to the slower. Ring push 5.5 to 6.1. SlidingMax 6.6 to 9.3. Welford 7.6 to 13.0. P² p99 10.0 to 18.1. Braille cell 15.7 to 34.4. SpikeDetector 28.3 to 59.0. fuzzy gchrnd 59.0 to 72.2. fuzzy c 63.8 to 86.8.
@@ -2244,21 +2252,22 @@ took 99 ms on average (p50 96.6 ms, max 155 ms) over the 30 samples that refr
 The one sample after the 155 ms one reused the cached lists and took 0.9 ms. That is wall time on
 the sampler's own thread, which is why the sampler has one; what it costs in CPU is measured below.
 
-**omni's own cost, live.** On the same kind of Mac (an Apple M4 with about 850 processes, load
-average 11–⁠22), the release binary ran live at the default 1 Hz in a 200 × 60 pseudo-terminal for
-11½ minutes, past the 600 samples it keeps. Its CPU time grew by 26.7 s over 660 s: a mean of 4.0 % of one core, about 40 ms a second with the UI included (a reviewer's
-runs under heavier load measured 4.6–⁠4.9 %). Its memory footprint (macOS's
-`phys_footprint`, read with `footprint -p` every 30 s) grew by about 48 KiB per sample, from 7 MB
-after 10 s to 38 MB once the history was full, and stayed there: in line with the 56 B per process
+**omni's own cost, live.** On the same Mac (an Apple M4 with about 850 processes; load
+averages 11–⁠22 at the end of the run), the release binary ran live at the default 1 Hz in a 200 × 60 pseudo-terminal for
+11½ minutes, past the 600 samples it keeps. Between the readings at 10 s and 670 s its CPU time
+grew by 26.7 s: a mean of 4.0 % of one core, about 40 ms a second with the UI included. Its memory footprint (macOS's
+`phys_footprint`, read with `footprint -p` every 30 s) grew by about 48 KiB per sample, from 6.9 MiB
+after 10 s to 38 MiB once the history was full (the last two readings, 30 s apart, were both 38 MiB):
+in line with the 56 B per process
 per retained sample under [Known limitations](#-known-limitations-and-roadmap).
 
 An earlier 12-minute run on about 830 processes (load average 3–⁠8), read with
 `ps -o %cpu=,rss=` every 10 s, averaged 3.4 % of one core in `ps`'s %cpu readings, which macOS computes as a decaying estimate
-(median 1.2 %, peak 35 %). Its resident size is no measure of the footprint on macOS, which compresses and
-pages out memory: it grew by about 50 KiB per sample to 28 MiB at about 4½ minutes, was 15.5 MiB 10 s
-later, stayed between 14 and 18 MiB until about 9 minutes and was back at 25.5 MiB at 12 minutes.
+(median 1.2 %, peak 35 %). Its resident size is no measure of the footprint, because macOS compresses and pages out memory.
+RSS grew by about 50 KiB per sample to 28 MiB at about 4½ minutes, fell to 15.5 MiB 10 s later,
+stayed between 13.6 and 18.4 MiB until about 10 minutes and was 25.5 MiB at 12 minutes.
 
-The storage panel shows the sampler's time per sample as `collect`, and the header shows omni's own CPU, memory and frame-time
+The storage and sensors panel shows the sampler's time per sample as `collect`, and the header shows omni's own CPU, memory and frame-time
 p99 while it runs. Headless SVG renders have no terminal to time, so they leave
 the frame time out rather than invent one.
 
@@ -2266,13 +2275,13 @@ the frame time out rather than invent one.
 
 ## ◆ Quality and correctness
 
-128 tests on three levels (117 unit, property and integration tests, plus 11 doctests; 127 on
-Windows, where the Unix-only signal test is compiled out), three fuzz
+omni has 128 tests on three levels (117 unit, property and end-to-end tests, plus 11 doctests; 127 on
+Windows, where the Unix-only signal test is compiled out), with three fuzz
 targets above them and a seven-job CI.
 
 ```sh
 # 117 unit, property and
-# integration tests
+# end-to-end tests
 cargo test --workspace \
   --all-targets --locked
 # 11 doctests
@@ -2287,7 +2296,7 @@ OMNI_MONKEY_CASES=2000 \
 Many small tests at the base, fewer and broader ones above, generated inputs at the top:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"}}}%%
 block-beta
     columns 9
     space:3 fz["fuzz · 3 targets<br/>60 s each in CI"]:3 space:3
@@ -2303,7 +2312,7 @@ block-beta
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Here the hues are test levels, not crates: green unit tests, purple property tests, orange end to end
@@ -2351,9 +2360,9 @@ Then it draws the frame, so a panic while drawing fails the test too.
 
 On its first run it found a real bug
 ([`ca268a8`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/ca268a8)): `bool::then_some`
-evaluates its argument eagerly, so `rows.len() - 1` underflowed whenever the table was empty: pressing `j` before the first sample, or a search with no
-matches, panicked debug builds; release builds, which do not check for
-overflow, wrapped and then discarded the value. The failing case is now a committed regression seed
+evaluates its argument eagerly, so `rows.len() - 1` underflowed whenever the table was empty. Pressing `j` before the first sample, or a search with no
+matches, panicked debug builds; release builds do not check for overflow, so they wrapped and then
+discarded the value. The failing case is now a committed regression seed
 (`state_machine.proptest-regressions`).
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
@@ -2387,7 +2396,7 @@ the real sampler thread, replays the file through a second sampler and requires 
 agree. The replay may stop one frame short, so everything is compared over the frames both have.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: The replay equivalence test
     accDescr: A synthetic source feeds a sampler with a recorder into model A and session.omni. A replay source reads the file through a second sampler into model B. The test requires the same host header, equal snapshots, the same mean, p95 and peak of CPU, memory and download, the same anomaly titles, the same rendered text below the header and a file under 400 bytes per frame.
@@ -2405,7 +2414,7 @@ flowchart TB
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
 <sub>Teal is `omni-collect` (the sources and samplers); green is `omni-tui` (both models and the checks).</sub>
@@ -2419,7 +2428,7 @@ the OS and fuzz-target matrices expand them to 11 runs. They build with `RUSTFLA
 and `RUSTDOCFLAGS=-D warnings`; the nightly fuzz build clears `RUSTFLAGS`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: CI jobs
     accDescr: A push to main or a pull request starts seven jobs, 11 runs with the matrices. One is lint, which fails on every run so far. Tests on Ubuntu, macOS and Windows. The state machine with 2 000 sessions under the deep profile. An MSRV check on 1.87. A no_std build of omni-core for thumbv7em-none-eabihf. Benchmark compilation. Sixty seconds of fuzzing for each of three targets on nightly.
@@ -2437,16 +2446,16 @@ flowchart LR
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
     classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
-    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+    classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
-<sub>Red, marked ✗, is the job that fails; the slate jobs pass (the Gantt below draws them green).</sub>
+<sub>Red, marked ✗, is the job that fails; the slate jobs pass, here and in the Gantt below.</sub>
 
 Run [50771616667](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/runs/50771616667) on
-commit `5add7fa`, laid out in minutes past 09:00 UTC; green jobs passed and the red one, marked ✗, failed:
+commit `5add7fa`, laid out in minutes past 09:00 UTC; slate jobs passed and the red one, marked ✗, failed:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","sectionBkgColor":"#8B93B01F","altSectionBkgColor":"#8B93B00A","sectionBkgColor2":"#8B93B01F","taskBkgColor":"#0E7490","taskBorderColor":"#5EE7FF","taskTextColor":"#FFFFFF","taskTextLightColor":"#FFFFFF","taskTextDarkColor":"#FFFFFF","taskTextOutsideColor":"#707893","taskTextClickableColor":"#FFFFFF","activeTaskBkgColor":"#0E7490","activeTaskBorderColor":"#5EE7FF","doneTaskBkgColor":"#047857","doneTaskBorderColor":"#4ADE80","critBkgColor":"#BE123C","critBorderColor":"#FF4D6D","gridColor":"#8B93B055","todayLineColor":"transparent"},"gantt":{"fontSize":15,"sectionFontSize":15,"barHeight":26,"barGap":6,"leftPadding":100},"themeCSS":".grid .tick line{stroke:#8B93B0 !important;stroke-opacity:.35 !important}.grid path{stroke-width:0 !important}.tick text,.titleText,.taskTextOutsideRight,.taskTextOutsideLeft,.sectionTitle{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","sectionBkgColor":"#8B93B01F","altSectionBkgColor":"#8B93B00A","sectionBkgColor2":"#8B93B01F","taskBkgColor":"#0E7490","taskBorderColor":"#5EE7FF","taskTextColor":"#FFFFFF","taskTextLightColor":"#FFFFFF","taskTextDarkColor":"#FFFFFF","taskTextOutsideColor":"#707893","taskTextClickableColor":"#FFFFFF","activeTaskBkgColor":"#0E7490","activeTaskBorderColor":"#5EE7FF","doneTaskBkgColor":"#3A4260","doneTaskBorderColor":"#8B93B0","critBkgColor":"#BE123C","critBorderColor":"#FF4D6D","gridColor":"#8B93B055","todayLineColor":"transparent"},"gantt":{"fontSize":15,"sectionFontSize":15,"barHeight":26,"barGap":6,"leftPadding":100},"themeCSS":".grid .tick line{stroke:#8B93B0 !important;stroke-opacity:.35 !important}.grid path{stroke-width:0 !important}.tick text,.titleText,.taskTextOutsideRight,.taskTextOutsideLeft,.sectionTitle{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}"}}%%
 gantt
     accTitle: Timing of one CI run
     accDescr: no_std, MSRV, Ubuntu and lint finish within half a minute, lint failing. The state machine, bench and Windows take one to two minutes. macOS starts five minutes late and takes one minute. The three fuzz targets run about two minutes each.
@@ -2472,9 +2481,9 @@ gantt
 > [!WARNING]
 > No run on `main` has passed yet: every one so far has failed **lint**. The first four, from
 > `d8bb3be` to `0639112`, stopped on Clippy lints in `omni-core` that
-> [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; the five
-> since stopped on the one under [Known limitations](#-known-limitations-and-roadmap). In the first run
-> macOS was also cancelled; in every run since, all the other jobs passed. Live status:
+> [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; every
+> later run stopped on the one under [Known limitations](#-known-limitations-and-roadmap). In the first run
+> macOS was also cancelled; in each later run, all the other jobs passed. Live status:
 > [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
 There is no Miri job: the three omni crates forbid `unsafe`, so Miri would only exercise the
@@ -2484,13 +2493,13 @@ There is no Miri job: the three omni crates forbid `unsafe`, so Miri would only 
 
 ## ◆ Accessibility
 
-What omni does for people who cannot rely on colour, a mouse or a large screen, and what it does not
-do yet.
+This section says what omni does for people who cannot rely on colour, a mouse or a large screen,
+and what it does not do yet.
 
 | Need | What omni, or this page, does |
 |---|---|
-| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are marked on the CPU chart with `▾`; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). |
-| Light backgrounds | The `paper` theme is designed for light terminals; <kbd>Shift</kbd>+<kbd>T</kbd> switches theme live. |
+| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are marked on the CPU chart with `▾`; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). The per-core heatmap is the exception: it shows load by colour alone, and in `nebula` a pegged core is darker than a half-loaded one. |
+| Light backgrounds | The `paper` theme is meant for light terminals, though its CPU% and temperature colours are low-contrast (note below); <kbd>Shift</kbd>⁠+⁠<kbd>T</kbd> switches theme live. |
 | Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback); every RGB value is quantised in one post-pass. |
 | No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> shows the main keys, and [Keys](#keyboard-and-mouse) lists all of them. |
 | Small terminals | A [compact layout](#rendering-and-svg-export) and a clear message, not a garbled screen, when the terminal is too small. |
@@ -2502,10 +2511,12 @@ do yet.
 > cells rather than emitting text a screen reader can follow). omni's secondary text uses each theme's
 > muted colour: 2.1–⁠2.6:1 against its panels and the screen background, and 1.7–⁠2.0:1 on the selected
 > row, below WCAG's 4.5:1. That covers omni's own CPU, memory and frame time in the header, the footer's
-> sample counter, the storage panel's `collect` line, network scales, chart scales, the stat keys under
+> sample counter, the storage and sensors panel's `collect` line, network scales, chart scales, the stat keys under
 > the CPU chart, the window length, unsorted column headers, tree guides, process ages, idle CPU%,
 > inspector field names, core numbers, event times and the empty-state messages. Events after the time cursor fade
-> further in the dark themes. `omni --inspect` prints plain text and
+> further in the dark themes. The CPU% and temperature gradients fall below it too: in `paper`, 1.7–⁠3.2:1
+> for a process under 90 % CPU and 2.1–⁠3.9:1 for a temperature under about 92 °C; in `ember` and
+> `nebula`, temperatures near room temperature are 2.8–⁠4.4:1. `omni --inspect` prints plain text and
 > is the accessible way to read a recording.
 
 <details>
@@ -2515,7 +2526,7 @@ do yet.
 |---|---|
 | Images | Every informative image has alt text; decorative icons and the divider have an empty one. The banner, stat cards, divider and diagram fallbacks come in light and dark variants, and the banner, stat cards and demo also in a narrow one for phones; screenshots show the terminal as it is. |
 | Diagrams | 28 of the 35 carry an accessible title and description that reaches screen readers. Mermaid has no syntax for them in mind maps, block diagrams and Sankey diagrams, and its timeline renderer drops them, so each of those seven has a text-description fold under it; the six with a static image use the description as their alt text. Matched letters in the fuzzy-search diagram carry a ✓, and every two-run chart has a table beside it with both numbers. |
-| Contrast | Text inside diagram nodes and on pie slices is white on fills of 5.0:1 or better. No one text colour reaches 4.5:1 on both white and GitHub's dark background (the best grey manages about 4.3:1). So charts and the messages of both sequence diagrams sit on a dark card of their own, with light text at 13:1 or better. All other text drawn straight on the page (pie legends, Sankey labels, Gantt labels and the packet title) is large text (20 px bold, or 21 px in the Sankey, at desktop width) in a mid grey: 4.3:1 on either page, 3.7:1 on the Gantt's section bands and at least 3.1:1 over the Sankey's translucent bands, where large text needs 3:1. On a phone the diagrams scale down with the column and these labels fall below large-text size; each diagram's description or text fold carries the same content. Subgraph titles are white on a `#4B5580` label (7.2:1). Message labels in the sequence diagrams carry an outline in the card's own colour, so a lifeline stops short of the text instead of crossing it. |
+| Contrast | Text inside diagram nodes and on pie slices is white on fills of 5.0:1 or better.<br><br>No one text colour reaches 4.5:1 on both white and GitHub's dark background (the best grey manages about 4.3:1). So charts and the messages of both sequence diagrams sit on a dark card of their own, with light text at 13:1 or better.<br><br>All other text drawn straight on the page (pie legends, Sankey labels, Gantt labels and the packet title) is large text (20 px bold, or 21 px in the Sankey, at desktop width) in a mid grey: 4.3:1 on either page. It is 3.7:1 on the Gantt's section bands and at least 3.1:1 over the Sankey's translucent bands, where large text needs 3:1.<br><br>On a phone the diagrams scale down with the column and these labels fall below large-text size; each diagram's description or text fold carries the same content.<br><br>Subgraph titles are white on a `#4B5580` label (7.2:1). Message labels in the sequence diagrams carry an outline in the card's own colour, so a lifeline drawn beneath a label stops short of it; the `alt` branch labels of the signal diagram are drawn beneath their lifelines, which still cross them. |
 
 </details>
 
@@ -2523,17 +2534,17 @@ do yet.
 
 ## ◆ Design decisions
 
-- **Algorithms in a `no_std`, dependency-free crate.** *Why:* testable in isolation, portable, no supply chain. *Cost:* `sqrt` and `abs` written by hand. *Held by:* CI `no-std` job; `sqrt` property test.
-- **Sampling on its own thread.** *Why:* a slow `sysinfo` refresh never blocks a key. *Cost:* a second thread and two channels. *Held by:* `drop_never_deadlocks_even_when_the_ui_stops_reading`.
+- **Algorithms in a `no_std`, dependency-free crate.** *Why:* testable in isolation, portable, no supply chain. *Cost:* `sqrt`, `abs`, `floor` and `clamp` written by hand. *Held by:* CI `no-std` job; `sqrt` property test.
+- **Sampling on its own thread.** *Why:* a slow `sysinfo` refresh never blocks a key. *Cost:* a second thread and two channels. *Held by:* the structure (the main loop only waits on channels, [`runtime.rs`](crates/omni-tui/src/runtime.rs)); `drop_never_deadlocks_even_when_the_ui_stops_reading` holds the shutdown side. No test times a slow refresh against a key.
 - **Quantisation at the source.** *Why:* recordings are lossless; replay equals live. *Cost:* values stored to 0.01 % and 0.1 °C. *Held by:* `arbitrary_sessions_roundtrip`, replay equivalence.
 - **A sequence number as the cursor.** *Why:* survives eviction and new samples. *Cost:* a clamp on every eviction. *Held by:* `evicted_cursor_is_clamped`, state machine.
-- **Scoring before learning.** *Why:* a spike cannot hide in its own baseline. *Cost:* one extra comparison. *Held by:* `drops_need_bidirectional_mode` (the reported baseline is the value before the spike).
+- **Scoring before learning.** *Why:* a spike cannot hide in its own baseline. *Cost:* a flagged value is still learned, so a level that stays high becomes the new baseline. *Held by:* `drops_need_bidirectional_mode` (the reported baseline is the value before the spike).
 - **Delta frames instead of a general compressor.** *Why:* no dependency, frame-by-frame streaming, crash-safe tail. *Cost:* no random access (a reader decodes from the start), a damaged frame ends the readable stream (no resynchronisation) and the file is still compressible: `gzip -9` halves the synthetic hour (1 279 255 to 646 101 bytes) and `xz -9` takes it to 487 220. *Held by:* `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
 - **One `write_all` and flush per frame.** *Why:* if omni crashes, at most one partial frame is left; omni does not `fsync`, so a power loss or
 kernel panic can lose what the OS had not yet written. *Cost:* a syscall per sample. *Held by:* `truncated_recording_recovers_intact_frames`.
 - **Hand-written widgets.** *Why:* Braille crests, merged heatmaps, layouts that drop whole pieces. *Cost:* more code than a widget library. *Held by:* widget unit tests, SVG determinism.
 - **`(pid, start_time)` as identity.** *Why:* a re-sort or a new process cannot redirect a signal or the selection, and PID reuse is caught
-unless it happens within the same second ([the limit](#signals-that-guard-against-pid-reuse)). *Cost:* a start-time lookup before signalling. *Held by:* `only_signals_the_original_process`.
+unless it happens within the same second ([the PID-reuse limit](#signals-that-guard-against-pid-reuse)). *Cost:* a start-time lookup before signalling. *Held by:* `only_signals_the_original_process`.
 - **A `deep` profile, and no Miri.** *Why:* release-speed runs that still trap on overflow and debug assertions; Miri checks for undefined behaviour, which forbidden `unsafe` rules out in omni's own code ([Continuous integration](#continuous-integration)). *Cost:* a third build profile. *Held by:* the CI [state-machine job](#the-reducer-under-random-abuse).
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
@@ -2586,10 +2597,10 @@ The three crates and the fuzz targets hold 45 Rust files (the capture tool under
 is not counted); about a quarter of their code lines (1 831 of 7 687, blanks and comments aside) are
 tests. No line is `unsafe`: each library crate declares `#![forbid(unsafe_code)]`, and the workspace's lint
 table forbids it everywhere, the binary included. `omni-core` has no dependencies
-outside its tests.
+outside its tests and benchmarks.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","pie1":"#1D4ED8","pie2":"#C2410C","pie3":"#6D28D9","pie4":"#047857","pie5":"#0E7490","pieTitleTextColor":"#707893","pieSectionTextColor":"#FFFFFF","pieLegendTextColor":"#707893","pieStrokeColor":"#8B93B0","pieStrokeWidth":"1px","pieOuterStrokeColor":"#8B93B0","pieOuterStrokeWidth":"1px","pieOpacity":"1"},"themeCSS":".legend text,.pieTitleText{font-size:20px !important;font-weight:700 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","pie1":"#1D4ED8","pie2":"#C2410C","pie3":"#6D28D9","pie4":"#047857","pie5":"#0E7490","pieTitleTextColor":"#707893","pieSectionTextColor":"#FFFFFF","pieLegendTextColor":"#707893","pieStrokeColor":"#8B93B0","pieStrokeWidth":"1px","pieOuterStrokeColor":"#8088A6","pieOuterStrokeWidth":"1px","pieOpacity":"1"},"themeCSS":".legend text,.pieTitleText{font-size:20px !important;font-weight:700 !important}"}}%%
 pie
     accTitle: Lines of Rust by kind
     accDescr: Of 9 909 lines, 5 615 are library and binary code, 1 831 test code, 1 361 comments and 861 blank lines. The benches, the synth example and the fuzz targets hold the other 241.
@@ -2679,7 +2690,7 @@ docs/media/                     README images and the tools that make them
 
 ## ◆ Development
 
-The commands CI runs, so a change can be checked locally before it is pushed. CI lints with the
+These are the commands CI runs, so a change can be checked locally before it is pushed. CI lints with the
 latest stable toolchain (Clippy 1.100 at the last run), which flags more than 1.87 does: run
 `rustup update stable` and add `+stable` to the Clippy and rustdoc lines to see what CI will see.
 
@@ -2824,8 +2835,8 @@ the 100&nbsp;×&nbsp;32 compact layout (1.6&nbsp;MiB). The frames of both are ra
 [`122ad36`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/122ad36) dropped them on
 2026-12-16) to three crates with no async runtime. The prototype, `system_monitor_core`, took the
 initial commit (LICENSE only) and 32 more on 2025-12-19, then 5 on 2026-01-05 and 2 on 2026-12-16; the three-crate rewrite took 20 commits on
-2026-12-18, and fixes for a newer Clippy and Cargo and this README 8 on 2026-12-21 and 1 on
-2026-12-22. Many commits are titled only "-", so the table below says what the main ones add.
+2026-12-18; fixes for a newer Clippy and Cargo and this README followed from 2026-12-21. Many
+commits are titled only "-", so the table below says what the main ones add.
 
 | Commit | What changed |
 |---|---|
@@ -2855,6 +2866,7 @@ is a decision.
 | Memory grows with `--history` × processes (about 56 B per process per retained sample), so the allowed maximum of 100 000 samples would need gigabytes on a busy machine · [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned; keep `--history` modest there |
 | The event loop itself (batching, one draw per burst, effects) has no test of its own; the state machine drives the same reducer and view one message at a time · [`runtime.rs`](crates/omni-tui/src/runtime.rs) | none planned |
 | Each deadline is set from the moment the last sample started, so each sleep's wake-up latency carries over: samples came 1.010 s apart at the default interval in the Mac recording · [`sampler.rs`](crates/omni-collect/src/sampler.rs) | pace from the previous deadline |
+| Process, disk and sensor lists refresh at most every 900 ms, so at a shorter interval the samples in between repeat them (and each retained sample keeps its own copy) · [`live.rs`](crates/omni-collect/src/live.rs) | none planned |
 | When more than 256 messages are waiting (moving the mouse can do it), the event loop discards the one it took off a channel at the end of the batch: a key, a click or, rarely, a sample that the recording still has, so live and replay then differ by one sample · [`runtime.rs`](crates/omni-tui/src/runtime.rs#L79-L120) | carry it into the next batch |
 | `--inspect` and `--replay` read the whole recording into memory (the statistics themselves are streaming) · [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
 | `--inspect` keeps only the last 256 events, so for a longer recording it under-reports the total and its event list does not start at the beginning · [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly, and print the busiest minute it already computes |
@@ -2868,7 +2880,7 @@ is a decision.
 | The CPU-surge event names the busiest single process, so a spike made by many small processes (the demo's `rustc` jobs) is put on the largest one instead (rust-analyzer in the demo) · [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | PID reuse within the same second as the original start, or between the start-time check and the signal, is not caught; the guard's test runs on Unix only · [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
 | A UI stall pauses sampling; the gap does not show on the sample-indexed charts ([the sampler thread](#the-sampler-thread)) · [`sampler.rs`](crates/omni-collect/src/sampler.rs) | none planned |
-| No screen-reader output, and secondary text at 1.7–⁠2.6:1 ([Accessibility](#-accessibility)) · [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | none planned for the live view; `--inspect` prints plain text |
+| No screen-reader output, and secondary text and the CPU% and temperature gradients at 1.7–⁠4.4:1 ([Accessibility](#-accessibility)) · [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | none planned for the live view; `--inspect` prints plain text |
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -2981,7 +2993,7 @@ The terms this page uses, in the sense the code uses them.
 | **Nearest-rank** | the percentile that is the ⌈p·n⌉-th smallest of n samples, with no interpolation |
 | **Frame** | in a recording, one encoded snapshot; on screen, one drawn picture of the terminal |
 | **Delta frame** | a frame that stores changes against the previous frame |
-| **Context-free** | encoded with no previous frame and no string table |
+| **Context-free** | encoded with no previous frame and no strings carried over from earlier ones |
 | **LEB128 varint** | 7 bits per byte, high bit set on every byte but the last |
 | **Zig-zag** | maps signed to unsigned so small negatives stay small: 0, −1, 1, −2 → 0, 1, 2, 3 |
 | **Tail** | how a recording ends: clean, truncated or corrupt |
@@ -3006,23 +3018,22 @@ omni is the third of three projects by the same author, each in a different stac
 taglines below are quoted from their READMEs.
 
 - **Mk.01** · [SvelteKit WebStudio](https://github.com/667700996/Mk.01-SvelteKit-WebStudio)<br>
-  <sub>SvelteKit</sub><br>
-  "A design engineering portfolio whose every lab runs on an engine written from scratch."
+  <sub>SvelteKit 2 · Svelte 5 · WebGL2</sub><br>
+  "A design-engineering portfolio whose every lab runs on an engine written from scratch."
 - **Mk.02** · [React WebStudio](https://github.com/667700996/Mk.02-React-WebStudio)<br>
   <sub>Next.js · React · WebGPU</sub><br>
-  "A design-engineering portfolio built with Next.js 15 and React 19. Its hero is a 65,536-particle
-  GPU simulation, and its claims link to the code behind them."
+  "A design-engineering portfolio in which each claim links to the code behind it and, where one
+  exists, to the test or measurement that checks it."
 - **Mk.03** · [Rust SystemMonitor](https://github.com/667700996/Mk.03-Rust-SystemMonitor)<br>
-  ◆&nbsp;**you&nbsp;are&nbsp;here**<br>
-  <sub>Rust · terminal</sub><br>
-  "A real-time system observatory for the terminal, with a memory."
+  <sub>Rust · ratatui · crossterm</sub><br>
+  "A real-time system observatory for the terminal, with a memory."<br>
+  ◆&nbsp;**you&nbsp;are&nbsp;here**
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Licence and credits
 
-omni is released under the [MIT License](LICENSE), ©&nbsp;2025&nbsp;Hwan
-([github.com/667700996](https://github.com/667700996)).
+omni is released under the [MIT License](LICENSE), ©&nbsp;2025&nbsp;[Hwan](https://github.com/667700996).
 
 It is built on [ratatui](https://crates.io/crates/ratatui) and
 [crossterm](https://crates.io/crates/crossterm) for the terminal,
@@ -3042,7 +3053,7 @@ It is built on [ratatui](https://crates.io/crates/ratatui) and
   <img src="docs/media/divider-light.svg" width="100%" alt="">
 </picture>
 
-<sub>◆ omni · Mk.03 Rust SystemMonitor · Mk&nbsp;series&nbsp;№&nbsp;3&nbsp;of&nbsp;3&nbsp;·&nbsp;MIT</sub><br>
+<sub>◆&nbsp;omni · Mk.03&nbsp;Rust&nbsp;SystemMonitor&nbsp;· Mk&nbsp;series&nbsp;№&nbsp;3&nbsp;of&nbsp;3&nbsp;·&nbsp;MIT</sub><br>
 <sub><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></sub>
 
 </div>
