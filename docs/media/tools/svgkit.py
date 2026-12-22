@@ -27,7 +27,7 @@ DARK = dict(
 )
 LIGHT = dict(
     bg="#F6F4EF", surface="#FBFAF7", raised="#F0EDE6", border="#CFC9BC", text="#1F232B", dim="#5B616E",
-    muted="#A7A399", accent="#2563EB", accent2="#7C3AED", hot="#C2410C", ok="#15803D", warn="#B45309",
+    muted="#A7A399", accent="#1D4ED8", accent2="#6D28D9", hot="#C2410C", ok="#15803D", warn="#B45309",
     crit="#DC2626", glow1="#93C5FD", glow2="#C4B5FD", ice="#1E40AF", deep="#BFDBFE",
 )
 

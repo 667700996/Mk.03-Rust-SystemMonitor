@@ -282,6 +282,33 @@ fn series(out: &Path, samples: usize) {
     .expect("write json");
 }
 
+/// P² p95 against the exact (nearest-rank) p95 over the demo machine's total CPU, sample by sample:
+/// the data of the README's "P² lag after a sudden jump" chart and its error bound.
+fn p2lag(samples: usize) {
+    let mut s = Session::new(0, false);
+    let mut q = omni_core::quantile::P2Quantile::new(0.95);
+    let mut seen: Vec<f64> = Vec::new();
+    let (mut max_err, mut sum_err, mut n_err) = (0.0f64, 0.0f64, 0usize);
+    for i in 0..samples {
+        s.sample(1);
+        let x = f64::from(s.model.history.latest().expect("just pushed").cpu.total);
+        q.push(x);
+        seen.push(x);
+        let mut sorted = seen.clone();
+        sorted.sort_by(f64::total_cmp);
+        let exact = sorted[((0.95 * sorted.len() as f64).ceil() as usize).max(1) - 1];
+        let est = q.estimate().unwrap_or(f64::NAN);
+        if i >= 40 {
+            let e = (est - exact).abs();
+            max_err = max_err.max(e);
+            sum_err += e;
+            n_err += 1;
+        }
+        println!("{i} {est:.3} {exact:.3}");
+    }
+    println!("# samples 40..{samples}: max |P2 - exact| = {max_err:.3}, mean = {:.3}", sum_err / n_err as f64);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -289,6 +316,7 @@ fn main() {
         Some("frames") => frames(Path::new(&args[1]), parse_size(args.get(2), (150, 45))),
         Some("measure") => measure(Path::new(&args[1])),
         Some("series") => series(Path::new(&args[1]), args.get(2).map_or(240, |s| s.parse().unwrap())),
-        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n]"),
+        Some("p2lag") => p2lag(args.get(1).map_or(240, |s| s.parse().unwrap())),
+        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | p2lag [n]"),
     }
 }

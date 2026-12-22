@@ -1,194 +1,327 @@
-<a name="omni"></a>
+<a id="top"></a>
 
 <div align="center">
 
 <h1>
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/banner-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/media/banner-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/banner-dark.svg">
-  <img src="docs/media/banner-light.svg" width="100%" alt="omni: a real-time system observatory for the terminal, with a memory">
+  <img src="docs/media/banner-light.svg" width="100%" alt="omni, Mk.03: a real-time system observatory for the terminal, with a memory">
 </picture>
 </h1>
 
-[![Rust 2024 edition](https://img.shields.io/badge/Rust-2024_edition-E43717?logo=rust&logoColor=white)](Cargo.toml)
-[![MSRV 1.87](https://img.shields.io/badge/MSRV-1.87-2563EB)](Cargo.toml)
-[![Linux, macOS, Windows](https://img.shields.io/badge/runs_on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0E7490)](.github/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-B45309)](LICENSE)
-[![Property tests: 18](https://img.shields.io/badge/property_tests-18-7C3AED)](#property-tests-and-their-oracles)
-[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-15803D)](Cargo.toml)
+[![Rust 2024 edition](https://img.shields.io/badge/Rust-2024_edition-C2410C?logo=rust&logoColor=white)](Cargo.toml)
+[![MSRV 1.87](https://img.shields.io/badge/MSRV-1.87-1D4ED8)](Cargo.toml)
+[![Linux, macOS, Windows](https://img.shields.io/badge/runs_on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0E7490)](#continuous-integration)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-4B5580)](LICENSE)
+[![Property tests: 18](https://img.shields.io/badge/property_tests-18-6D28D9)](#property-tests-and-their-oracles)
+[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-047857)](Cargo.toml)
 
 </div>
 
-**omni** is a terminal system monitor that remembers. It keeps the last ten minutes of every metric
-(600 samples at the default 1 Hz), flags unusual moments (naming the process behind a CPU spike),
-and lets you rewind every panel while sampling carries on. Sessions record to a compact, exactly lossless file
-that replays through the same code.
+**omni** (Mk.03, the third of the [Mk series](#-the-mk-series)) is a terminal system monitor that
+remembers. It keeps the last ten minutes of every system metric (600 samples at the default 1 Hz; 90 for each
+process's CPU trace), flags unusual moments and names the busiest process at each CPU
+spike. Pause, and you can step back through those ten minutes while sampling carries on: every panel shows the moment under the cursor. A session can be recorded to a
+compact, lossless file that replays through the same code. Where `top` and `htop` keep nothing and `btop` looks back only in its
+charts, omni moves the whole view back ([Why omni](#-why-omni)).
 
 It is for people who watch builds and servers from a terminal and want to see what *just* happened,
-not only what is happening. **[Try it in three commands](#-quick-start).**
+not only what is happening.
+
+```sh
+git clone https://github.com/667700996/Mk.03-Rust-SystemMonitor.git
+cd Mk.03-Rust-SystemMonitor
+cargo run -r --locked -- --demo
+```
+
+<sub>Needs Rust 1.87 or newer from [rustup.rs](https://rustup.rs) (and a C linker on macOS or Linux). Prerequisites and build
+time are in [Quick start](#-quick-start).</sub>
 
 <div align="center">
 
-<img src="docs/media/demo.webp" width="100%" alt="An animated tour of omni --demo: live charts scroll; the view pauses and steps back through a compile storm one sample and then ten samples at a time, with a cursor line through every chart; a fuzzy search for rust narrows the process table to rust-analyzer; the view returns to live and cycles through the nebula, aurora, ember and paper themes; finally the process tree view.">
+[Why&nbsp;omni](#-why-omni) · [Gallery](#-gallery) · **[Quick&nbsp;start](#-quick-start)** ·
+[Install](#-installation) · [Architecture](#-architecture) · [Deep&nbsp;dives](#-deep-dives) ·
+[File&nbsp;format](#-the-omni-session-format) · [Performance](#-performance) ·
+[Quality](#-quality-and-correctness) · [Mk&nbsp;series](#-the-mk-series)&nbsp;·&nbsp;[All&nbsp;sections](#contents)
 
-<sub>63 frames rendered from the real model and view (<a href="docs/media/tools/capture/src/main.rs">docs/media/tools/capture</a>): live → <kbd>space</kbd> pause → <kbd>←</kbd> ×16 → <kbd>H</kbd> ×3 → <kbd>/</kbd> rust → <kbd>Enter</kbd> → <kbd>End</kbd> → <kbd>Esc</kbd> → <kbd>T</kbd> ×4 → <kbd>t</kbd>. 33&nbsp;seconds, 3.1&nbsp;MB.</sub>
+</div>
+
+<div align="center">
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/screens/compact.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/screens/theme-nebula.svg">
+  <source media="(max-width: 600px)" srcset="docs/media/demo-compact.webp">
+  <img src="docs/media/demo.webp" width="100%" alt="omni --demo, the synthetic workstation during a compile storm: CPU, memory, network and the process table. Where motion is allowed, an animated tour: live charts scroll; the view pauses and steps back through a compile storm one sample and then ten samples at a time, with a cursor line through every chart; a fuzzy search for rust narrows the process table to rust-analyzer; the view returns to live and cycles through the nebula, aurora, ember and paper themes; finally the process tree view.">
+</picture>
+
+<sub>The tour: live, then pause, step back 16 samples and then 30 more, search for `rust`, return to
+live, clear the search, cycle the four themes, open the tree. The keys for each step
+are in the [Quick start](#-quick-start) tour; how it was made is under
+[Regenerating the images](#regenerating-the-images).</sub>
 
 </div>
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/stats-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/media/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stats-dark.svg">
-  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: 6.1 times smaller recordings than context-free encoding on a ~790-process Mac; 4.1 bytes per process per frame; under 1 ms to lay out and diff a full 200 by 60 frame; a 1.5 MB stripped release binary; 128 tests; 3 libFuzzer targets; 0 lines of unsafe Rust; 0 dependencies in the no_std algorithm crate.">
+  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller than frames encoded alone (31 steady-state frames on a Mac with about 790 processes, frame 0 excluded); 4.1 bytes per process per frame; under 1 ms to lay out and diff a full 200 by 60 frame (Criterion median, Apple M4); a 1.5 MiB stripped release binary (macOS arm64); 128 tests; 3 libFuzzer targets; 0 lines of unsafe Rust; 0 dependencies in the no_std algorithm crate.">
 </picture>
 
-> [!NOTE]
-> The demo above and the screenshots below are real output, rendered by the
-> same `view` function that draws the terminal, from a deterministic synthetic workstation
-> (`omni --demo`, seed 42). The commands that produce each one are under [Gallery](#-gallery) and
-> [Regenerating the images](#regenerating-the-images).
+<p align="center"><sub>Where each number comes from: <a href="#where-the-bytes-go">recording&nbsp;size</a> ·
+<a href="#-performance">frame&nbsp;time</a> · <a href="#-development">binary</a> ·
+<a href="#-quality-and-correctness">tests&nbsp;and&nbsp;fuzzing</a> · <a href="#-codebase">unsafe&nbsp;and&nbsp;dependencies</a></sub></p>
 
 ## Contents
 
-<table>
-<tr>
-<td valign="top" width="33%">
-
-### Start
-
-- [At a glance](#-at-a-glance)
-- [Why omni](#-why-omni)
-- [Quick start](#-quick-start)
-- [Installation](#-installation)
-- [Usage, from first run to forensics](#-usage-from-first-run-to-forensics)
-- [Gallery](#-gallery)
-- [Keys](#keyboard-and-mouse)
-
-</td>
-<td valign="top" width="33%">
-
-### Understand
-
-- [Architecture](#-architecture): [threads](#threads-and-channels) · [one sample](#the-life-of-one-sample) · [sources](#sources-are-interchangeable) · [the model](#what-the-model-is-made-of)
-- [Deep dives](#-deep-dives):<br>[The event loop](#the-event-loop) · [sampler](#the-sampler-thread) · [time travel](#time-travel) · [rings](#rings-and-sliding-windows) · [moments](#moments-without-storage) · [quantiles](#quantiles-without-samples) · [anomalies](#anomaly-detection) · [fuzzy search](#fuzzy-search) · [Braille](#braille-charts) · [colour](#colour-oklab-gradients-and-256-colour-fallback) · [rendering](#rendering-and-svg-export) · [signals](#signals-that-guard-against-pid-reuse) · [process tree](#the-process-table-and-tree) · [synthetic machine](#the-synthetic-workstation) · [sqrt](#a-correctly-rounded-square-root-without-std)
-- [The `.omni` session format](#-the-omni-session-format): [snapshot](#what-a-snapshot-is) · [header](#the-header-byte-by-byte) · [frames](#inside-a-frame) · [damage](#reading-a-damaged-file) · [bytes](#where-the-bytes-go)
-- [Reference](#-reference): [command line](#command-line) · [environment](#environment)
-- [Performance](#-performance)
-- [Quality and correctness](#-quality-and-correctness): [property tests](#property-tests-and-their-oracles) · [fuzzing](#fuzzing) · [equivalence](#end-to-end-equivalence) · [CI](#continuous-integration)
-
-</td>
-<td valign="top" width="33%">
-
-### Context
-
-- [Accessibility](#-accessibility)
-- [Design decisions](#-design-decisions)
-- [Lineage](#-lineage) ([references](#references))
-- [Codebase](#-codebase) · [Development](#-development) ([regenerating the images](#regenerating-the-images))
-- [History](#-history) · [Known limitations and roadmap](#-known-limitations-and-roadmap)
-- [FAQ](#-faq-and-troubleshooting) · [Glossary](#-glossary) · [The Mk series](#-the-mk-series)
-
-</td>
-</tr>
-</table>
+- **Start:** [At&nbsp;a&nbsp;glance](#-at-a-glance)&nbsp;· [Why&nbsp;omni](#-why-omni)&nbsp;· [Gallery](#-gallery)&nbsp;·
+  [Quick&nbsp;start](#-quick-start)&nbsp;· [Installation](#-installation)&nbsp;·
+  [Usage](#-usage-from-first-run-to-forensics)&nbsp;· [Keys](#keyboard-and-mouse)
+- **Understand:** [Architecture](#-architecture) ([threads](#threads-and-channels)&nbsp;·
+  [one&nbsp;sample](#the-life-of-one-sample)&nbsp;· [sources](#sources-are-interchangeable)&nbsp;·
+  [model](#what-the-model-is-made-of))
+  - [Deep&nbsp;dives](#-deep-dives): [event&nbsp;loop](#the-event-loop)&nbsp;· [sampler](#the-sampler-thread)&nbsp;·
+    [quantisation](#quantised-at-the-source)&nbsp;·
+    [time&nbsp;travel](#time-travel)&nbsp;· [rings](#rings-and-sliding-windows)&nbsp;· [moments](#moments-without-storage)&nbsp;·
+    [quantiles](#quantiles-without-samples)&nbsp;· [anomalies](#anomaly-detection)&nbsp;· [fuzzy&nbsp;search](#fuzzy-search)&nbsp;·
+    [Braille](#braille-charts)&nbsp;· [colour](#colour-oklab-gradients-and-256-colour-fallback)&nbsp;·
+    [rendering](#rendering-and-svg-export)&nbsp;· [signals](#signals-that-guard-against-pid-reuse)&nbsp;·
+    [process&nbsp;tree](#the-process-table-and-tree)&nbsp;·
+    [`--inspect`](#--inspect-a-recording-in-one-pass)&nbsp;· [synthetic&nbsp;workstation](#the-synthetic-workstation)&nbsp;·
+    [sqrt](#a-correctly-rounded-square-root-without-std)
+  - [The&nbsp;`.omni`&nbsp;session&nbsp;format](#-the-omni-session-format): [snapshot](#what-a-snapshot-is)&nbsp;·
+    [header](#the-header-byte-by-byte)&nbsp;· [frames](#inside-a-frame)&nbsp;· [damage](#reading-a-damaged-file)&nbsp;·
+    [bytes](#where-the-bytes-go)
+  - [Reference](#-reference) ([command&nbsp;line](#command-line)&nbsp;· [environment](#environment))&nbsp;·
+    [Performance](#-performance)&nbsp;· [Quality&nbsp;and&nbsp;correctness](#-quality-and-correctness)
+    ([property&nbsp;tests](#property-tests-and-their-oracles)&nbsp;· [fuzzing](#fuzzing)&nbsp;·
+    [equivalence](#end-to-end-equivalence)&nbsp;· [CI](#continuous-integration))
+- **Context:** [Accessibility](#-accessibility)&nbsp;· [Design&nbsp;decisions](#-design-decisions)&nbsp;·
+  [Lineage](#-lineage) ([references](#references))&nbsp;· [Codebase](#-codebase)&nbsp;· [Development](#-development)
+  ([regenerating&nbsp;the&nbsp;images](#regenerating-the-images))&nbsp;· [History](#-history)&nbsp;·
+  [Known&nbsp;limitations&nbsp;and&nbsp;roadmap](#-known-limitations-and-roadmap)&nbsp;· [FAQ](#-faq-and-troubleshooting)&nbsp;·
+  [Glossary](#-glossary)&nbsp;· [The&nbsp;Mk&nbsp;series](#-the-mk-series)&nbsp;· [Licence](#-licence-and-credits)
 
 ## ◆ At a glance
 
-Each branch is a capability; the table under it says how to try it and where it is explained.
+Seven capabilities, each with a way to try it, the section that explains it and the file that holds
+it.
+
+| Capability | Try it · read about it · source |
+|---|---|
+| **Observes** | `omni`, then <kbd>/</kbd> to search<br>[The sampler thread](#the-sampler-thread), [Fuzzy search](#fuzzy-search)<br>[`live.rs`](crates/omni-collect/src/live.rs), [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs) |
+| **Remembers** | `omni --history 3600`<br>[Rings and sliding windows](#rings-and-sliding-windows), [Moments](#moments-without-storage), [Quantiles](#quantiles-without-samples)<br>[`history.rs`](crates/omni-tui/src/app/history.rs) |
+| **Notices** | watch the event journal<br>[Anomaly detection](#anomaly-detection)<br>[`events.rs`](crates/omni-tui/src/app/events.rs) |
+| **Explains** | find a ▾ marker on the CPU chart; its event names the busiest process<br>[Anomaly detection](#anomaly-detection)<br>[`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs) (chart markers) |
+| **Travels in time** | <kbd>space</kbd>, <kbd>←</kbd><br>[Time travel](#time-travel)<br>[`app/mod.rs`](crates/omni-tui/src/app/mod.rs) |
+| **Records and replays** | `omni --record s.omni`<br>`omni --replay s.omni`<br>[The `.omni` session format](#-the-omni-session-format)<br>[`recording.rs`](crates/omni-collect/src/recording.rs) |
+| **Acts safely** | <kbd>x</kbd><br>[Signals](#signals-that-guard-against-pid-reuse)<br>[`signal.rs`](crates/omni-collect/src/signal.rs) |
+
+<details>
+<summary>The same capabilities as a mind map</summary>
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#854D0E","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#0E7490","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#5B4BA8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#1D4ED8","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#6D28D9","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#047857","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#C2410C","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0"},"themeCSS":".section-root circle,.section-root rect,.section-root path,.node-bkg.section--1{fill:#4B5580 !important}.section-root text,.section--1 text{fill:#FFFFFF !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#0E7490","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#1D4ED8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#6D28D9","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#047857","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#C2410C","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#0E7490","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8B93B0","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8B93B0"},"themeCSS":"[class*=node-line]{display:none !important}.section-root circle,.section-root rect,.section-root path,.node-bkg.section--1{fill:#2E3550 !important}.section-root text,.section--1 text{fill:#FFFFFF !important}"}}%%
 mindmap
   root((omni))
     Observes
       CPU, memory, network, disks, sensors
-      every process, fuzzy-searchable
+      every process,<br/>fuzzy-searchable
     Remembers
       a ring per metric
       mean, σ, p95, peak, EWMA
     Notices
       EWMA z-score detectors
-      memory and runaway-core alarms
+      a memory-pressure alarm
     Explains
-      names the top process on CPU events
+      names the busiest process on CPU events
       markers on the CPU chart
     Travels in time
       pause the view, not the sampler
-      every panel follows the cursor
+      panels show the moment, charts mark it
     Records and replays
       delta-coded, CRC-checked .omni files
-      bit-exact replay at any speed
+      exact replay at any speed
     Acts safely
       signals that guard against PID reuse
       only on live, current rows
 ```
 
 <details>
-<summary>Static image of this diagram, if your viewer cannot render mindmap</summary>
+<summary>Static image of the mind map, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/feature-map-dark.svg">
-  <img src="docs/media/diagrams/feature-map-light.svg" alt="Mind map of omni's seven branches. Observes: CPU, memory, network, disks, sensors, every process, fuzzy-searchable. Remembers: a ring per metric, mean, σ, p95, peak, EWMA. Notices: EWMA z-score detectors, memory and runaway-core alarms. Explains: names the top process on CPU events, markers on the CPU chart. Travels in time: pause the view, not the sampler, every panel follows the cursor. Records and replays: delta-coded, CRC-checked .omni files, bit-exact replay at any speed. Acts safely: signals that guard against PID reuse, only on live, current rows.">
+  <img src="docs/media/diagrams/feature-map-light.svg" alt="Mind map of omni's seven branches. Observes: CPU, memory, network, disks, sensors; every process, fuzzy-searchable. Remembers: a ring per metric; mean, σ, p95, peak, EWMA. Notices: EWMA z-score detectors; a memory-pressure alarm. Explains: names the busiest process on CPU events; markers on the CPU chart. Travels in time: pause the view, not the sampler; panels show the moment, charts mark it. Records and replays: delta-coded, CRC-checked .omni files; exact replay at any speed. Acts safely: signals that guard against PID reuse; only on live, current rows.">
 </picture>
 
 </details>
 
-| Branch | Try it | Explained in | Main source |
-|---|---|---|---|
-| **Observes** | `omni`, then <kbd>/</kbd> to search | [The sampler thread](#the-sampler-thread), [Fuzzy search](#fuzzy-search) | [`live.rs`](crates/omni-collect/src/live.rs), [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs) |
-| **Remembers** | `--history 3600` | [Rings and sliding windows](#rings-and-sliding-windows), [Moments](#moments-without-storage), [Quantiles](#quantiles-without-samples) | [`history.rs`](crates/omni-tui/src/app/history.rs) |
-| **Notices** | watch the event journal | [Anomaly detection](#anomaly-detection) | [`events.rs`](crates/omni-tui/src/app/events.rs) |
-| **Explains** | find the marker under a CPU spike and its event, which names the top process | [Anomaly detection](#anomaly-detection) | [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs) (chart markers) |
-| **Travels in time** | <kbd>space</kbd>, <kbd>←</kbd> | [Time travel](#time-travel) | [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) |
-| **Records and replays** | `-r s.omni`, `--replay s.omni` | [The `.omni` session format](#-the-omni-session-format) | [`recording.rs`](crates/omni-collect/src/recording.rs) |
-| **Acts safely** | <kbd>x</kbd> | [Signals](#signals-that-guard-against-pid-reuse) | [`signal.rs`](crates/omni-collect/src/signal.rs) |
+</details>
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Why omni
 
-A classic process monitor shows the present moment and forgets it; omni is built around three
-different principles.
+`top` and `htop` show the present moment and keep nothing of it. `btop`, `bottom` and
+`zenith` draw recent history, but only their charts look back. `atop` and `sar` log samples to read back later, one
+interval at a time, but not from the live view. `below` records and replays the whole view, but only on Linux.
+
+omni runs on macOS, Linux and Windows. When you pause, the panel headings, gauges, process table,
+inspector and events move to the past moment, and every chart marks it. It is built around three principles.
 
 1. **The past is a first-class view.** A spike that lasted four seconds is usually gone by the time
-   you look. omni keeps every sample in a ring addressed by lifetime sequence numbers, so the whole UI
-   can be moved to any retained moment without stopping collection.
-2. **Unusual is relative.** A fixed "CPU above 90 %" alarm is either noisy or blind. omni learns an
-   exponentially weighted baseline for each metric and reports deviations measured in standard
-   deviations, with the guards real telemetry needs: warm-up, a noise floor and a refractory period.
+   you look. omni keeps every sample in a ring addressed by lifetime sequence numbers, so every panel
+   can show any retained moment without stopping collection.
+2. **Unusual is relative.** A fixed "CPU above 90 %" alarm is either noisy or blind. omni learns an
+   exponentially weighted baseline for CPU (the machine and each core), download rate and temperature,
+   and reports how many standard deviations a reading sits above it, with the guards real telemetry needs:
+   warm-up, a noise floor and a refractory period. Memory, which is meant to be used, gets a hysteresis
+   alarm instead.
 3. **What you saw can be shown again, exactly.** Values are quantised where they are collected, so
    live and replayed sessions feed identical numbers to the same reducer and the same view.
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+Each principle has a test behind it: a [time-travel test](crates/omni-tui/src/app/mod.rs#L601)
+checks the first, a [CPU-surge test](crates/omni-tui/src/app/events.rs#L204) the second and the
+[replay-equivalence test](crates/omni-tui/tests/replay_equivalence.rs) the third, end to end. The [state-machine test](#the-reducer-under-random-abuse) drives the whole UI through random
+sessions on top of all three.
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+## ◆ Gallery
+
+The four themes, the main screens and the input modes (the signal prompt has no screenshot). Each caption gives the flags that reproduce its still, added to
+`omni --demo --frames 192 --export-svg shot.svg`, or the capture tool's `shot` arguments (the note under
+the table says why). All the commands are under
+[Regenerating the images](#regenerating-the-images).
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/media/screens/theme-nebula.svg" alt="The nebula theme during a compile storm: CPU near 93 per cent with two anomaly markers; a per-core heatmap; memory, network, storage and sensors; the process table sorted by CPU with rustc processes on top, the inspector and the event journal.">
+
+<sub>**nebula** (default) · no extra flag</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/media/screens/theme-aurora.svg" alt="The same moment in the aurora theme, with green and teal gradients.">
+
+<sub>**aurora** · `--theme aurora`</sub>
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+<img src="docs/media/screens/theme-ember.svg" alt="The same moment in the ember theme, with warm orange and red gradients.">
+
+<sub>**ember** · `--theme ember`</sub>
+
+</td>
+<td valign="top">
+
+<img src="docs/media/screens/theme-paper.svg" alt="The same moment in the paper theme: dark text on a warm off-white background.">
+
+<sub>**paper**, a light theme · `--theme paper`</sub>
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+<img src="docs/media/screens/tree.svg" alt="Process tree view: processes nested under their parents with box-drawing guides, a rustc job under cargo.">
+
+<sub>**process tree** · `--tree`</sub>
+
+</td>
+<td valign="top">
+
+<img src="docs/media/screens/time-travel.svg" alt="Time travel in the aurora theme, in tree view: paused 25 samples in the past, with a cursor line through every chart; the panel headings, gauges, process table, inspector and events show that moment.">
+
+<sub>**time travel**, 25 samples back · `--rewind 25 --theme aurora --tree`, with `--frames 220`</sub>
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+<img src="docs/media/screens/search.svg" alt="Fuzzy search for rust: the table shows only matching processes, ranked by match, with the matched letters highlighted.">
+
+<sub>**fuzzy search**, <kbd>/</kbd> `rust` · capture `shot` `search`</sub>
+
+</td>
+<td valign="top">
+
+<img src="docs/media/screens/help.svg" alt="The help overlay at 120 by 36: the main keys in two columns, Processes and Time travel, then View.">
+
+<sub>**help**, <kbd>?</kbd> · capture `shot` `help nebula 120x36`</sub>
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+<img src="docs/media/screens/compact.svg" width="93%" alt="The compact layout at 100 by 32: CPU, memory and network, and the process table; the heatmap, storage, inspector and events are dropped.">
+
+<sub>**compact layout**, for terminals under 120 columns or 34 rows<br>`--size 100x32`</sub>
+
+</td>
+<td valign="top">
+
+<img src="docs/media/screens/ansi256.svg" alt="The nebula theme quantised to the xterm 256-colour palette, as omni draws it for Apple Terminal under --color auto.">
+
+<sub>**256 colours**, `--color 256` · capture `shot` `ansi256`</sub>
+
+</td>
+</tr>
+</table>
+
+> [!NOTE]
+> The search, help and 256-colour shots need key presses or a colour depth that `--export-svg` cannot
+> express, so a small tool in [`docs/media/tools/capture`](docs/media/tools/capture/src/main.rs) drives
+> the real `Model` and `view`. Its plain shot is byte-identical to `omni --demo --frames 192
+> --export-svg` (checked with `cmp` on 2026-12-22).
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Quick start
 
-From a clone to a running demo takes three commands. You need `git` and a Rust toolchain, 1.87 or newer
-([rustup.rs](https://rustup.rs) installs one); on Linux, Rust also needs a C linker such as `cc` (on
-Debian or Ubuntu, `build-essential`), and on Windows the MSVC build tools, which rustup offers to install.
+The three commands at the top of the page clone, build and start the demo. You need `git` and Rust
+1.87 or newer ([rustup.rs](https://rustup.rs) installs it). Linux needs a C linker such as `cc` (`build-essential` on Debian or Ubuntu); macOS needs the Xcode
+Command Line Tools (`xcode-select --install`); on Windows, rustup offers to install the MSVC build tools.
 
 ```sh
 git clone https://github.com/667700996/Mk.03-Rust-SystemMonitor.git
 cd Mk.03-Rust-SystemMonitor
-cargo run --release --locked -- --demo
+cargo run -r --locked -- --demo
 ```
 
-On an Apple M4, the first build from a fresh clone, downloading 69 crates, took 21 seconds (fat LTO,
-one codegen unit).
+On an Apple M4, a first build (fat LTO, one codegen unit) from a fresh clone took 21 seconds,
+including the download of 69 crates.
 
-Then try the five-minute tour, in the running demo. Smaller terminals get the
-[compact layout](#rendering-and-svg-export):
+In the running demo, try this five-minute tour (a small terminal gets the
+[compact layout](#rendering-and-svg-export)):
 
-- [ ] Press <kbd>space</kbd> to pause, then <kbd>←</kbd> a few times: every panel moves back in time.
-- [ ] Press <kbd>End</kbd> to return to live, then <kbd>/</kbd> and type `rust`: the table narrows to
+1. Press <kbd>space</kbd> to pause, then <kbd>←</kbd> a few times and <kbd>Shift</kbd>⁠+⁠<kbd>←</kbd> to jump ten samples: a cursor steps back across the
+      charts, and the panels show the moment under it.
+2. Press <kbd>End</kbd> to return to live, then <kbd>/</kbd> and type `rust`: the table narrows to
       rust-analyzer, and to the `rustc` jobs too while a compile storm runs. <kbd>Enter</kbd> keeps the
       filter and leaves the search box; <kbd>Esc</kbd> then clears it.
-- [ ] Press <kbd>T</kbd> to cycle the four themes and <kbd>t</kbd> for the process tree.
-- [ ] Press <kbd>?</kbd> for every key binding, and <kbd>q</kbd> to quit.
-- [ ] Run `cargo run --release --locked` without `--demo` to observe your own machine.
+3. Press <kbd>Shift</kbd>⁠+⁠<kbd>T</kbd> to cycle the four themes and <kbd>t</kbd> for the process tree.
+4. Press <kbd>?</kbd> for the main keys, and <kbd>q</kbd> to quit.
+5. Run `cargo run -r --locked` without `--demo` to observe your own machine.
 
 > [!TIP]
-> `cargo run --release` works from the repository root because `omni-tui` is the workspace's
+> Before the `--`, `-r` is cargo's short form of `--release`; after it, omni's own `-r` means
+> `--record`. `cargo run -r` works from the repository root because `omni-tui` is the workspace's
 > default member. To put `omni` on your `PATH`, see [Installation](#-installation).
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Installation
 
@@ -200,15 +333,18 @@ route below builds it with Cargo.
 
 ```sh
 # 1. Rust, if you don't have it (https://rustup.rs)
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl --proto '=https' --tlsv1.2 \
+  -sSf https://sh.rustup.rs | sh
 
 # 2. Build and install omni into ~/.cargo/bin
-cargo install --locked --git https://github.com/667700996/Mk.03-Rust-SystemMonitor omni-tui
+cargo install --locked omni-tui \
+  --git https://github.com/667700996/Mk.03-Rust-SystemMonitor
 omni --version
 ```
 
-In Apple Terminal, see [Environment](#environment) for colour. On Linux, machines
-that expose no temperature sensors simply show none.
+omni gives Apple Terminal 256 colours unless `COLORTERM` says otherwise; [Environment](#environment)
+explains why.
+On Linux machines that expose no temperature sensors, the sensors panel stays empty.
 
 </details>
 
@@ -216,8 +352,10 @@ that expose no temperature sensors simply show none.
 <summary>Windows</summary>
 
 ```powershell
-# Install Rust from https://rustup.rs (it also offers the MSVC build tools), then:
-cargo install --locked --git https://github.com/667700996/Mk.03-Rust-SystemMonitor omni-tui
+# Install Rust from https://rustup.rs
+# (it also offers the MSVC build tools), then:
+cargo install --locked omni-tui `
+  --git https://github.com/667700996/Mk.03-Rust-SystemMonitor
 omni --version
 ```
 
@@ -231,19 +369,22 @@ Signals differ on Windows: see [Known limitations](#-known-limitations-and-roadm
 In the clone from [Quick start](#-quick-start):
 
 ```sh
-cargo install --locked --path crates/omni-tui   # installs the `omni` binary
+# installs the `omni` binary
+cargo install --locked \
+  --path crates/omni-tui
 # or, without installing:
-cargo build --release --locked && ./target/release/omni --demo
+cargo build --release --locked
+./target/release/omni --demo
 ```
 
 </details>
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Usage, from first run to forensics
 
-Eight scenarios, from looking around to analysing a recording without a terminal. They assume
-`omni` is [installed](#-installation); from a clone, `cargo run --release --` works in its place.
+The scenarios run from looking around to analysing a recording without a terminal. They assume
+`omni` is [installed](#-installation); from a clone, `cargo run -r --locked --` works in its place.
 
 **1. Watch this machine.**
 
@@ -258,12 +399,13 @@ is deterministic: the same seed always gives the same session.
 omni --demo --seed 7
 ```
 
-**3. Sample faster, keep more history.** The interval is 100 ms to 60 s; history is 16 to 100 000
-samples. Inside omni, <kbd>+</kbd> and <kbd>-</kbd> step through 100 ms, 250 ms, 500 ms, 1 s, 2 s,
-3 s, 5 s and 10 s.
+**3. Sample faster, keep more history.** The interval is 100 ms–60 s; history is 16–⁠100 000
+samples. Inside omni, <kbd>+</kbd> and <kbd>-</kbd> step through 100 ms, 250 ms, 500 ms, 1 s, 2 s,
+3 s, 5 s and 10 s.
 
 ```sh
-omni --interval 250 --history 2400      # ten minutes at 4 Hz
+# ten minutes at 4 Hz
+omni --interval 250 --history 2400
 ```
 
 **4. Record a session while you watch it.**
@@ -273,14 +415,14 @@ omni -r today.omni
 ```
 
 **5. Replay it later, faster.** The cadence is the recorded one, divided by `--speed`; gaps are
-clamped to 10 ms–10 s, so a long pause in the recording doesn't stall the replay.
+clamped to 10 ms–10 s, so a long pause in the recording does not stall the replay.
 
 ```sh
 omni --replay today.omni --speed 4
 ```
 
-**6. Summarise a recording without a terminal.** Streaming quantiles, the anomaly journal and the
-file's integrity, in one pass. Here on the synthetic hour that the box at the end of this section makes (⋮ marks
+**6. Summarise a recording without a terminal.** One pass over the file gives streaming quantiles, the event journal and the file's integrity. This is the summary of the synthetic hour that the fold
+[*Make your own synthetic recording*](#make-your-own-synthetic-recording) below creates (⋮ marks
 nine event lines left out):
 
 ```sh
@@ -316,133 +458,55 @@ hour.omni
 **7. Start where you want to look.**
 
 ```sh
-omni --tree --sort mem --theme paper
-omni --color 256                         # force the xterm-256 palette
+omni --tree --sort mem \
+  --theme paper
+# force the xterm-256 palette
+omni --color 256
 ```
 
-**8. Render a frame to SVG, for docs or bug reports.** Exports use the synthetic machine unless
+**8. Render a frame to SVG, for docs or bug reports.** Exports use the synthetic workstation unless
 `--replay` is given, so they are deterministic.
 
 ```sh
-omni --demo --export-svg storm.svg --frames 192 --tree
-omni --replay today.omni --export-svg then.svg --frames 600 --rewind 120 --size 200x60
+omni --demo --frames 192 --tree \
+  --export-svg storm.svg
+omni --replay today.omni \
+  --frames 600 --rewind 120 \
+  --size 200x60 \
+  --export-svg then.svg
 ```
+
+<a name="make-your-own-synthetic-recording"></a>
 
 <details>
 <summary>Make your own synthetic recording (no terminal, no host access)</summary>
 
 ```sh
-cargo run --release -p omni-collect --example synth -- hour.omni 3600 1   # frames, seed
-# hour.omni: 3600 frames, 1279255 bytes (355 B/frame)
+# arguments: file, frames, seed
+cargo run -r -p omni-collect \
+  --example synth -- \
+  hour.omni 3600 1
+# hour.omni: 3600 frames,
+# 1279255 bytes (355 B/frame)
 omni --inspect hour.omni
 ```
 
 </details>
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
-
-## ◆ Gallery
-
-Every screen, theme and mode, each produced by the command under it.
-
-<table>
-<tr>
-<td width="50%"><img src="docs/media/screens/theme-nebula.svg" alt="The nebula theme during a compile storm: CPU near 93 percent with an anomaly marker, a per-core heatmap, memory, network, storage and sensors, the process table sorted by CPU with rustc processes on top, the inspector and the event journal."></td>
-<td width="50%"><img src="docs/media/screens/theme-aurora.svg" alt="The same moment in the aurora theme, with green and teal gradients."></td>
-</tr>
-<tr>
-<td>
-
-<sub>**nebula** (default) · `omni --demo --frames 192`</sub>
-
-</td>
-<td>
-
-<sub>**aurora** · `--theme aurora`</sub>
-
-</td>
-</tr>
-<tr>
-<td><img src="docs/media/screens/theme-ember.svg" alt="The same moment in the ember theme, with warm orange and red gradients."></td>
-<td><img src="docs/media/screens/theme-paper.svg" alt="The same moment in the paper theme: dark text on a warm off-white background."></td>
-</tr>
-<tr>
-<td>
-
-<sub>**ember** · `--theme ember`</sub>
-
-</td>
-<td>
-
-<sub>**paper**, a light theme · `--theme paper`</sub>
-
-</td>
-</tr>
-<tr>
-<td><img src="docs/media/screens/tree.svg" alt="Process tree view: processes nested under their parents with box-drawing guides, rustc processes under cargo."></td>
-<td><img src="docs/media/screens/time-travel.svg" alt="Time travel in the aurora theme: paused 25 samples in the past, with a cursor line through every chart and later events dimmed and marked with a plus sign."></td>
-</tr>
-<tr>
-<td>
-
-<sub>**process tree** · `--tree`</sub>
-
-</td>
-<td>
-
-<sub>**time travel**, 25 samples back · `--frames 220 --rewind 25 --theme aurora --tree`</sub>
-
-</td>
-</tr>
-<tr>
-<td><img src="docs/media/screens/search.svg" alt="Fuzzy search for rust: the table shows only matching processes, ranked by match, with the matched letters highlighted."></td>
-<td><img src="docs/media/screens/help.svg" alt="The help overlay listing every key binding, at 120 by 36."></td>
-</tr>
-<tr>
-<td>
-
-<sub>**fuzzy search**, <kbd>/</kbd> `rust` · <a href="docs/media/tools/capture/src/main.rs">capture</a> `shot … search`</sub>
-
-</td>
-<td>
-
-<sub>**help**, <kbd>?</kbd> · capture `shot … help nebula 120x36`</sub>
-
-</td>
-</tr>
-<tr>
-<td><img src="docs/media/screens/compact.svg" alt="The compact layout at 100 by 32: CPU, memory and network, and the process table; the heatmap, storage, inspector and events are dropped."></td>
-<td><img src="docs/media/screens/ansi256.svg" alt="The nebula theme quantised to the xterm 256-colour palette, as Apple Terminal would show it."></td>
-</tr>
-<tr>
-<td>
-
-<sub>**compact layout**, below 120×34 · `--size 100x32`</sub>
-
-</td>
-<td>
-
-<sub>**256 colours**, `--color 256` · capture `shot … ansi256`</sub>
-
-</td>
-</tr>
-</table>
-
-> [!NOTE]
-> The search, help and 256-colour shots need key presses or a colour depth that `--export-svg` cannot
-> express, so a small tool in [`docs/media/tools/capture`](docs/media/tools/capture/src/main.rs) drives
-> the real `Model` and `view`. Its plain shot is byte-identical to `omni --demo --frames 192
-> --export-svg`, which is how it is checked.
-
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Architecture
 
-Three crates with one direction of dependency, three threads joined by channels, and one pure reducer
-at the centre.
+Under the hood: three crates with one direction of dependency, three threads joined by
+channels and one pure reducer at the centre.
+
+In the architecture diagrams, colour names the crate: green is `omni-tui`, teal `omni-collect` and
+purple `omni-core`; orange is input and output, red an error and dashed grey something an outside crate provides, such as a crossbeam channel. Other diagrams reuse these hues, plus blue, for their own categories (field kinds, test levels,
+outcomes, anomalies); their labels or legends say which. Where a diagram has no crate subgraphs, a line under it names
+the crate of each coloured node.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Crates and their dependencies
     accDescr: omni-tui (cli, runtime, terminal, app, ui, headless) depends on omni-collect and omni-core. omni-collect (Source trait, Sampler, recording, signal) depends on omni-core. omni-core (codec, math, rng, fmt, ring, window, stats, quantile, anomaly, fuzzy, braille) has no dependencies. External crates: ratatui and crossterm, clap and anyhow, sysinfo, crossbeam-channel.
@@ -476,7 +540,7 @@ flowchart TB
     collect -.-> sys
     tui -.-> cb
     collect -.-> cb
-    class cli,rt,app,ui,hl tui
+    class cli,rt,term,app,ui,hl tui
     class src,smp,rec,sig collect
     class alg,low core
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
@@ -487,24 +551,28 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-- **[`omni-core`](crates/omni-core/src/lib.rs)** holds the algorithms: `#![no_std]`,
-  no dependencies. Every type is a streaming algorithm with bounded memory, so
-  each can be property-tested alone, benchmarked, and built for a microcontroller (CI does, for
-  `thumbv7em-none-eabihf`).
+- **[`omni-core`](crates/omni-core/src/lib.rs)** holds the algorithms: `#![no_std]` with `alloc`,
+  no dependencies. Its statistics are streaming algorithms with bounded memory; the rest (rings,
+  windows, codec, fuzzy matching, Braille, random numbers, formatting, maths) are pure functions,
+  or buffers whose size the caller fixes once (a ring's capacity, a canvas's width). Each can be property-tested
+  alone and benchmarked, and the crate builds for a microcontroller (CI compiles it for
+  `thumbv7em-none-eabihf`; running it there would need a global allocator).
 - **[`omni-collect`](crates/omni-collect/src/lib.rs)** turns the machine into `Snapshot`s. Three
-  sources implement one trait; the `Sampler` runs one on its own thread, paces it against absolute
-  deadlines, tees snapshots into an optional recorder, and hands them over a bounded channel.
-- **[`omni-tui`](crates/omni-tui/src/lib.rs)** is The Elm Architecture: `Model::update(Msg) ->
-  Option<Effect>` is the only place state changes, and `view(&Model)` only reads. The same view draws
+  sources implement one trait; the `Sampler` runs one on its own thread, paces it from each sample's
+  start, tees snapshots into an optional recorder and hands them to the main thread.
+- **[`omni-tui`](crates/omni-tui/src/lib.rs)** follows The Elm Architecture: `Model::update(Msg) ->
+  Option<Effect>` is the only place state changes, and `view(&Model, &mut ViewState)` only reads the
+  model, writing nothing but presentation state (hit map, scroll offset, scratch). The same view draws
   to the terminal, to a test buffer and to the SVGs on this page.
 
 ### Threads and channels
 
-Both data channels have a stated capacity, so neither input nor snapshots can queue without bound;
-the control channel is unbounded, but only the operator's commands travel on it.
+The input and events channels are bounded (the capacity is in each box), so input and snapshots cannot queue
+without bound. Only `SetInterval` and the `Shutdown` sent when the sampler is dropped use the
+unbounded control channel.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Threads and channels
     accDescr: Three threads. omni-input reads crossterm events into the input channel, bounded at 128. The main thread selects on that channel, a 500 ms ticker and the sampler, calls Model::update and draws to the terminal. omni-sampler runs the sampler loop over a Source and a RecordingWriter that writes file.omni. Snapshots reach the main thread on the events channel, bounded at 2, and control messages (SetInterval, Shutdown) go back on the control channel.
@@ -519,7 +587,7 @@ flowchart TB
     tick(["ticker · 500 ms"]):::io --> loop
     loop --> model["main thread<br/>Model::update"] --> draw["main thread<br/>terminal.draw"]
     draw --> tty(["terminal"]):::io
-    loop --> c3[["control channel<br/>SetInterval · Shutdown"]]:::ext
+    loop --> c3[["control channel<br/>unbounded · SetInterval · Shutdown"]]:::ext
     c3 -.-> samp
     class inp,loop,model,draw tui
     class samp,source,writer collect
@@ -531,46 +599,54 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
+<sub>Teal is `omni-collect` (the sampler loop, the source and the recording writer); green is `omni-tui` (the input thread, the select loop, the model and drawing).</sub>
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
 ### The life of one sample
 
 From the operating system to a pixel, one snapshot crosses two threads and is folded into every
 statistic exactly once.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#5EE7FF","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#707893","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#707893","noteBkgColor":"#5B4BA8","noteTextColor":"#FFFFFF","noteBorderColor":"#7C3AED","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":150,"actorMargin":30,"messageMargin":30}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8B93B0","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8B93B0","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
 sequenceDiagram
     accTitle: The life of one sample
-    accDescr: The sampler waits for its deadline, takes an already quantised Snapshot from the Source, writes a delta frame with a CRC when recording, and sends it to the main thread. The runtime calls update, which pushes the history, runs the detectors and rebuilds the process view, handles whatever is already waiting, draws once, and feeds the frame time back to the P² estimators.
+    accDescr: The sampler waits for its deadline, takes an already quantised Snapshot from the Source, writes a delta frame with a CRC when recording and sends the snapshot to the main thread. The runtime calls update, which pushes the history, runs the detectors and rebuilds the process view. The runtime then handles whatever is already waiting, draws once and feeds the frame time back to the P² estimators.
     autonumber
-    participant S as Sampler thread
     participant Src as Source
-    participant W as Recorder
-    participant R as Runtime (main thread)
+    participant S as Sampler thread
+    participant R as Runtime, main thread
     participant M as Model
     participant V as view
-    S->>S: wait until the deadline (select! on control)
-    S->>Src: sample()
-    Src-->>S: Snapshot, already quantised
-    opt recording with -r
-        S->>W: write(snapshot)
-        W-->>S: delta frame + CRC-32
+    rect rgb(28, 33, 42)
+        S->>S: wait for the deadline (select! on control)
+        S->>Src: sample()
+        Src-->>S: Snapshot, already quantised
+        opt with -r
+            Note over S: the Recorder writes a delta frame + CRC-32
+        end
+        S->>R: SamplerEvent::Snapshot
+        R->>M: update(Msg::Sample)
+        Note over M: push history,<br/>run detectors,<br/>rebuild rows
+        R->>R: handle what is already waiting
+        R->>V: draw once
+        V-->>R: ratatui writes only changed cells
+        R->>M: Msg::Rendered(frame time) → P²
     end
-    S->>R: SamplerEvent::Snapshot
-    R->>M: update(Msg::Sample)
-    Note over M: push history,<br/>run detectors,<br/>rebuild rows
-    R->>R: handle what is already waiting
-    R->>V: draw once
-    V-->>R: ratatui diffs the buffer, writes only changed cells
-    R->>M: Msg::Rendered(frame time) → P²
 ```
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Sources are interchangeable
 
-The UI cannot tell a live machine from a synthetic one or from a recording: all three implement
-[`Source`](crates/omni-collect/src/source.rs).
+A live machine, a synthetic one and a recording all implement
+[`Source`](crates/omni-collect/src/source.rs) and produce the same `Snapshot`. Only `SourceKind` reaches
+the UI, which uses it to label the source and to refuse signals and interval changes where they
+make no sense.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
 classDiagram
     accTitle: The Source trait and its implementations
     accDescr: LiveSource, SyntheticSource and ReplaySource implement the Source trait, whose methods are host, sample, next_delay, warmup and kind.
@@ -585,29 +661,35 @@ classDiagram
     }
     class LiveSource {
         sysinfo System, Networks, Disks, Components
-        processes, disks, sensors every 900 ms
+        processes, disks, sensors at most every 900 ms
         warmup = MINIMUM_CPU_UPDATE_INTERVAL
+        +new() LiveSource
     }
     class SyntheticSource {
         PCG32 stream 0x0DD5EED5
         one seed, one session
+        +new(seed) SyntheticSource
     }
     class ReplaySource {
         RecordingReader over a .omni file
-        next_delay = recorded gap / speed
+        next_delay = recorded gap / speed,
+        clamped to 10 ms–10 s
+        +open(path, speed)
     }
     Source <|.. LiveSource
     Source <|.. SyntheticSource
     Source <|.. ReplaySource
 ```
 
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
 ### What the model is made of
 
-The reducer's state is a handful of `omni-core` structures composed together; nothing in it
-grows with uptime.
+The reducer's state is a handful of `omni-core` structures composed together. Nothing in it grows
+with uptime; what it costs is set by `--history` and the number of processes.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","classText":"#FFFFFF"},"class":{"hideEmptyMembersBox":true}}}%%
 classDiagram
     accTitle: What the model owns
     accDescr: Model owns History, ProcessView, EventLog and Perf. History owns a Series per metric, each with a ring of values, a sliding-window peak, lifetime Welford statistics, a P² p95 and an EWMA.
@@ -623,6 +705,7 @@ classDiagram
         cpu, mem, swap, rx, tx, temp, collect: Series
         cores: Ring per core
         traces: 90 samples per process
+        +push(snapshot)
     }
     class Series {
         values: Ring~f32~
@@ -630,12 +713,14 @@ classDiagram
         lifetime: Welford
         p95: P2Quantile
         smooth: Ewma span 8
+        +push(value)
     }
     class ProcessView {
         sort, descending, tree
         matcher: FuzzyMatcher
         rows: 24-byte Row indices
         selected: ProcessKey
+        +rebuild(snapshot)
     }
     class EventLog {
         events: Ring~Event~ of 256
@@ -643,6 +728,7 @@ classDiagram
         cores: one SpikeDetector each
         mem_alarm: 90 / 85 % hysteresis
         cpu_marks: Ring~u64~ of 64
+        +observe(seq, snapshot)
     }
     class Perf {
         last frame time
@@ -655,127 +741,59 @@ classDiagram
     History *-- Series
 ```
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+Each retained snapshot keeps its whole process list. A `ProcessSample` is 56 bytes on a 64-bit
+target, and its name is an interned `Arc<str>` that every snapshot shares, so the process lists
+take about history × processes × 56 B: 25 MiB at the default 600 samples on a Mac with about 790 processes (the [Mac recording](#where-the-bytes-go)),
+152 MiB at `--history 3600`.
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Deep dives
 
-Fifteen parts of the system, each told the same way: why it exists, the principle (with the formula
-the code implements), its structure, what it costs, how it is tested, and where it lives. Measured
-costs are in [Performance](#-performance).
+Each dive gives the reason, the principle (with the formula,
+where there is one), the cost and the tests; it adds a diagram where one helps and links to the source. Measured costs are in [Performance](#-performance).
 
-<table>
-<tr>
-<td align="center" width="25%">
-
-<a href="#the-event-loop"><img src="docs/media/icons/loop.svg" width="44" alt=""></a><br><a href="#the-event-loop">**The event loop**</a><br><sub>one select!, one draw per burst</sub>
-
-</td>
-<td align="center" width="25%">
-
-<a href="#the-sampler-thread"><img src="docs/media/icons/thread.svg" width="44" alt=""></a><br><a href="#the-sampler-thread">**The sampler thread**</a><br><sub>deadlines, backpressure, shutdown</sub>
-
-</td>
-<td align="center" width="25%">
-
-<a href="#time-travel"><img src="docs/media/icons/clock.svg" width="44" alt=""></a><br><a href="#time-travel">**Time travel**</a><br><sub>a cursor that survives eviction</sub>
-
-</td>
-<td align="center" width="25%">
-
-<a href="#rings-and-sliding-windows"><img src="docs/media/icons/ring.svg" width="44" alt=""></a><br><a href="#rings-and-sliding-windows">**Rings and windows**</a><br><sub>sequence numbers, monotonic deque</sub>
-
-</td>
-</tr>
-<tr>
-<td align="center">
-
-<a href="#moments-without-storage"><img src="docs/media/icons/sigma.svg" width="44" alt=""></a><br><a href="#moments-without-storage">**Moments without storage**</a><br><sub>Welford, Chan, West, EWMA</sub>
-
-</td>
-<td align="center">
-
-<a href="#quantiles-without-samples"><img src="docs/media/icons/quantile.svg" width="44" alt=""></a><br><a href="#quantiles-without-samples">**Quantiles without samples**</a><br><sub>P² with five markers</sub>
-
-</td>
-<td align="center">
-
-<a href="#anomaly-detection"><img src="docs/media/icons/spike.svg" width="44" alt=""></a><br><a href="#anomaly-detection">**Anomaly detection**</a><br><sub>z-scores that cannot mask themselves</sub>
-
-</td>
-<td align="center">
-
-<a href="#fuzzy-search"><img src="docs/media/icons/search.svg" width="44" alt=""></a><br><a href="#fuzzy-search">**Fuzzy search**</a><br><sub>fzy's optimal alignment</sub>
-
-</td>
-</tr>
-<tr>
-<td align="center">
-
-<a href="#braille-charts"><img src="docs/media/icons/braille.svg" width="44" alt=""></a><br><a href="#braille-charts">**Braille charts**</a><br><sub>4× the vertical resolution</sub>
-
-</td>
-<td align="center">
-
-<a href="#colour-oklab-gradients-and-256-colour-fallback"><img src="docs/media/icons/palette.svg" width="44" alt=""></a><br><a href="#colour-oklab-gradients-and-256-colour-fallback">**Colour**</a><br><sub>OKLab gradients, redmean fallback</sub>
-
-</td>
-<td align="center">
-
-<a href="#rendering-and-svg-export"><img src="docs/media/icons/terminal.svg" width="44" alt=""></a><br><a href="#rendering-and-svg-export">**Rendering and SVG**</a><br><sub>one buffer, three destinations</sub>
-
-</td>
-<td align="center">
-
-<a href="#signals-that-guard-against-pid-reuse"><img src="docs/media/icons/shield.svg" width="44" alt=""></a><br><a href="#signals-that-guard-against-pid-reuse">**Safe signals**</a><br><sub>identity is (pid, start time)</sub>
-
-</td>
-</tr>
-<tr>
-<td align="center">
-
-<a href="#the-process-table-and-tree"><img src="docs/media/icons/tree.svg" width="44" alt=""></a><br><a href="#the-process-table-and-tree">**The process table**</a><br><sub>24-byte rows, packed tree guides</sub>
-
-</td>
-<td align="center">
-
-<a href="#the-synthetic-workstation"><img src="docs/media/icons/dice.svg" width="44" alt=""></a><br><a href="#the-synthetic-workstation">**The synthetic workstation**</a><br><sub>PCG32, fbm, compile storms</sub>
-
-</td>
-<td align="center">
-
-<a href="#a-correctly-rounded-square-root-without-std"><img src="docs/media/icons/root.svg" width="44" alt=""></a><br><a href="#a-correctly-rounded-square-root-without-std">**sqrt without std**</a><br><sub>Newton plus an exact u128 test</sub>
-
-</td>
-<td align="center">
-
-<a href="#-the-omni-session-format"><img src="docs/media/icons/binary.svg" width="44" alt=""></a><br><a href="#-the-omni-session-format">**The .omni format**</a><br><sub>its own section, below</sub>
-
-</td>
-</tr>
-</table>
+- <img src="docs/media/icons/loop.svg" width="20" height="20" alt=""> [**The event loop**](#the-event-loop): one select!, one draw per burst
+- <img src="docs/media/icons/thread.svg" width="20" height="20" alt=""> [**The sampler thread**](#the-sampler-thread): deadlines, backpressure, shutdown
+- <img src="docs/media/icons/window.svg" width="20" height="20" alt=""> [**Quantised at the source**](#quantised-at-the-source): why replay equals live
+- <img src="docs/media/icons/clock.svg" width="20" height="20" alt=""> [**Time travel**](#time-travel): a cursor that survives eviction
+- <img src="docs/media/icons/ring.svg" width="20" height="20" alt=""> [**Rings and windows**](#rings-and-sliding-windows): sequence numbers, monotonic deque
+- <img src="docs/media/icons/sigma.svg" width="20" height="20" alt=""> [**Moments without storage**](#moments-without-storage): Welford, Chan, West, EWMA
+- <img src="docs/media/icons/quantile.svg" width="20" height="20" alt=""> [**Quantiles without samples**](#quantiles-without-samples): P² with five markers
+- <img src="docs/media/icons/spike.svg" width="20" height="20" alt=""> [**Anomaly detection**](#anomaly-detection): scored before learning, so a spike cannot hide
+- <img src="docs/media/icons/search.svg" width="20" height="20" alt=""> [**Fuzzy search**](#fuzzy-search): fzy's optimal alignment
+- <img src="docs/media/icons/braille.svg" width="20" height="20" alt=""> [**Braille charts**](#braille-charts): 4× the vertical resolution
+- <img src="docs/media/icons/palette.svg" width="20" height="20" alt=""> [**Colour**](#colour-oklab-gradients-and-256-colour-fallback): OKLab gradients, redmean fallback
+- <img src="docs/media/icons/terminal.svg" width="20" height="20" alt=""> [**Rendering and SVG**](#rendering-and-svg-export): one buffer, three destinations
+- <img src="docs/media/icons/shield.svg" width="20" height="20" alt=""> [**Safe signals**](#signals-that-guard-against-pid-reuse): identity is (PID, start time)
+- <img src="docs/media/icons/tree.svg" width="20" height="20" alt=""> [**The process table**](#the-process-table-and-tree): 24-byte rows, packed tree guides
+- <img src="docs/media/icons/file.svg" width="20" height="20" alt=""> [**`--inspect`**](#--inspect-a-recording-in-one-pass): a recording summarised in one pass
+- <img src="docs/media/icons/dice.svg" width="20" height="20" alt=""> [**The synthetic workstation**](#the-synthetic-workstation): PCG32, fractal noise, compile storms
+- <img src="docs/media/icons/root.svg" width="20" height="20" alt=""> [**sqrt without std**](#a-correctly-rounded-square-root-without-std): Newton plus an exact u128 test
+- <img src="docs/media/icons/binary.svg" width="20" height="20" alt=""> [**The .omni format**](#-the-omni-session-format): its own section, below
 
 ### The event loop
 
-**Why.** A monitor must react to a keystroke instantly, never spin, and survive a 1000× replay or a
-flood of mouse events without falling behind.
+**Why.** A monitor must react to a keystroke within one frame, never spin and keep up with a fast
+replay (up to one sample per 10 ms) or a flood of mouse events.
 
 **Principle.** The main thread ([`runtime.rs`](crates/omni-tui/src/runtime.rs)) blocks in a single
-`crossbeam::select!` over three receivers. When one
+`crossbeam_channel::select!` over three receivers. When one
 fires it drains everything already waiting (up to `MAX_BATCH` = 256 messages), applies each to the
-reducer, executes the returned effects, and then draws **once**. A tick that changes nothing does not
-redraw: only a visible footer message makes the 500 ms ticker dirty the frame.
+reducer, executes the returned effects and then draws **once**. A tick that changes nothing does not
+redraw: only a visible footer message makes the 500 ms ticker dirty the frame. (The 257th message of a burst is currently dropped; see [Known limitations](#-known-limitations-and-roadmap).)
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: One wake-up of the event loop
-    accDescr: The loop waits in select on input, the sampler and the tick, maps the event to a Msg and calls Model::update. An Effect may quit, change the interval through the control channel, or send a signal. While another message is already waiting it keeps updating, at most 256 messages per draw, then draws once if any non-tick message arrived, the terminal was resized, or a tick has a footer message to expire.
+    accDescr: The loop waits in select on input, the sampler and the tick, maps the event to a Msg and calls Model::update. An Effect may quit, change the interval through the control channel or send a signal. While another message is already waiting it keeps updating, at most 256 messages per draw, then draws once if any non-tick message arrived, the terminal was resized or a tick has a footer message to expire.
     wait{{"select! on input · sampler · tick<br/>→ Msg (mouse via hit_test)"}} --> upd["Model::update"]
     upd --> eff{"Effect?"}
     eff -->|"Quit"| exit(["restore terminal, exit"]):::io
     eff -->|"anything else<br/>SetInterval → control channel<br/>Signal → signal::terminate"| more
     more{"another message<br/>waiting? ≤ 256"} -->|"yes, try_recv"| upd
-    more -->|"queue empty"| dirty{"redraw?<br/>any non-tick message, a resize,<br/>or a tick with a footer message"}
+    more -->|"queue empty"| dirty{"redraw?<br/>any non-tick message, a resize<br/>or a tick with a footer message"}
     dirty -->|"yes"| draw["draw once<br/>time it → Msg::Rendered"]:::tui
     dirty -->|"only plain ticks"| wait
     draw --> wait
@@ -788,38 +806,41 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-**Cost.** Idle, the thread sleeps in `select!`. A burst of *k* messages costs *k* reducer calls and one
-frame.
+<sub>Green is `omni-tui`: the wait, `Model::update` and the draw.</sub>
 
 **Terminal state is RAII.** [`TerminalGuard`](crates/omni-tui/src/terminal.rs) enters raw mode, the
 alternate screen and mouse capture, and restores all three on drop *and* from a chained panic hook,
-so a panic prints a readable message on a sane terminal.
+so a panic prints a readable message on a restored terminal.
 
-**Tests.** The random-session [state machine](crates/omni-tui/tests/state_machine.rs) drives
-`Model::update` and the hit map exactly as the loop does.
+**Cost.** Idle, the thread sleeps in `select!` except for the ticker's two wake-ups a second. A burst of *k* ≤ 256 messages costs *k* reducer calls and one frame.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+**Tests.** [`runtime.rs`](crates/omni-tui/src/runtime.rs) itself has none. The
+[state-machine test](crates/omni-tui/tests/state_machine.rs) drives the same `Model::update`, hit map and
+`view` the loop calls, one message per render.
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### The sampler thread
 
 **Why.** Collecting every process through `sysinfo` is the slowest thing omni does
 ([Performance](#-performance)). That work must
-never block a keystroke, drift, queue without bound, or ignore a request to stop.
+never block a keystroke, queue without bound or ignore a request to stop, and collection time must
+not pile up as drift.
 
-**Principle.** Every place the sampler can block (the warm-up, the wait for the next deadline, a full
-events channel) is a `select!` that also listens to the control channel, so `Shutdown` is honoured from
-any of them. The next sample is due at `started + next_delay(interval)`, measured from when the
-previous sample *started*, so collection time never accumulates as drift; `SetInterval` re-paces
+**Principle.** Every place the sampler waits (the first CPU refresh, the next deadline, a full events channel)
+is a `select!` that also listens to the control channel, so `Shutdown` is honoured from any of them; a
+sample or a frame write already in progress finishes first. The next sample is due at `started + next_delay(interval)`, so collection time never accumulates as drift. The wake-up latency of each sleep still does: in the
+Mac recording, samples at the default interval came 1.010 s apart on average. `SetInterval` re-paces
 that deadline from the same start. If writing a frame fails, the sampler reports `RecorderFailed`,
 drops the recorder and keeps sampling.
 
 **Where a live sample comes from.** [`LiveSource`](crates/omni-collect/src/live.rs) refreshes CPU,
-memory and network on every sample, and processes, disks and sensors at most every 900 ms. It drops
-Linux threads, which are listed as tasks and would double count, and the sealed system volumes macOS
-mounts under `/System/Volumes`.
+memory and network on every sample, and processes, disks and sensors at most every 900 ms. It skips
+Linux threads (listed as tasks, they would be counted twice) and the sealed macOS system volumes under
+`/System/Volumes`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","stateBkg":"#3A4260","stateLabelColor":"#FFFFFF","labelColor":"#FFFFFF","transitionColor":"#8B93B0","transitionLabelColor":"#FFFFFF","compositeBackground":"#8B93B01F","compositeTitleBackground":"#4B5580","compositeBorder":"#8B93B0","altBackground":"#8B93B01F","specialStateColor":"#8B93B0","innerEndBackground":"#8B93B0","labelBackgroundColor":"#5B6482"}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","stateBkg":"#3A4260","stateLabelColor":"#FFFFFF","labelColor":"#FFFFFF","transitionColor":"#8B93B0","transitionLabelColor":"#FFFFFF","compositeBackground":"#8B93B01F","compositeTitleBackground":"#4B5580","compositeBorder":"#8B93B0","altBackground":"#8B93B01F","specialStateColor":"#8B93B0","innerEndBackground":"#8B93B0","labelBackgroundColor":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}"}}%%
 stateDiagram-v2
     accTitle: Sampler states
     accDescr: After spawning, the sampler warms up, then samples. A snapshot passes through Recording when -r is given, where a write failure drops the recorder, then Sending, then Waiting for the deadline. SetInterval re-paces the deadline. An exhausted source moves to Finished. Shutdown, from warming up, sending, waiting or finished, leads to Stopped, and dropping the sampler joins the thread.
@@ -840,17 +861,74 @@ stateDiagram-v2
 ```
 
 > [!IMPORTANT]
-> If the UI stalls, the sampler blocks rather than buffering: memory stays bounded, and the UI
-> always sees fresh data when it catches up.
+> If the UI stalls, the sampler blocks rather than buffers: memory stays bounded, but sampling and
+> recording pause with the UI. When the UI catches up, the first three snapshots it receives are from
+> the start of the stall (two in the channel, one waiting to be sent); it folds them in and draws
+> once, and the history has a gap that
+> the charts, indexed by sample rather than by time, do not show.
 
 **Cost.** One operating-system thread, asleep between samples; it shares no lock with the UI, only the
 channels.
 
 **Tests.** [`sampler.rs`](crates/omni-collect/src/sampler.rs) checks that interval changes apply
-immediately, that dropping the sampler never deadlocks even when the UI stops reading, and that the
-recorder writes exactly what was emitted.
+immediately, that dropping the sampler never deadlocks even when the UI stops reading and that the recorder writes exactly what was emitted.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+### Quantised at the source
+
+**Why.** A replay must be indistinguishable from the session it came from, down to every chart and
+every anomaly. Raw `f32` readings from `sysinfo` carry arbitrary low bits, and a format that rounded
+them only on disk would hand replay slightly different numbers from the ones live mode saw.
+
+**Principle.** Every source rounds its readings to a fixed resolution before it builds the
+`Snapshot` ([`model.rs`](crates/omni-collect/src/model.rs)): CPU percentages and load averages to
+0.01, clamped at 0, and temperatures to 0.1 °C; a non-finite reading is stored as 0. Memory, swap and
+network values are byte counts and rates, integers already. With a scale $`s`$ (100 for CPU and load, 10 for temperatures), the recorder stores the integer $`n = \operatorname{round}(s\,q)`$ and
+the reader rebuilds $`n / s`$ in `f32`:
+
+```math
+\begin{aligned}
+q &= \frac{\operatorname{round}(s\,v)}{s} \\
+\operatorname{decode}(\operatorname{encode}(q)) &= q
+\end{aligned}
+```
+
+Load averages arrive as `f64` and are rounded in `f32`, so both sides do the same arithmetic. Every
+decoded value is therefore bit for bit the one live mode saw, with one exception: a value that rounds to −0.0 comes back as +0.0, which compares equal (live mode
+never produces one).
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+flowchart TB
+    accTitle: Quantised at the source
+    accDescr: A sysinfo reading in f32 or f64 is rounded by quantize_pct, quantize_celsius or quantize_load to 0.01 per cent, 0.1 degree or 0.01, then built into a Snapshot. The Snapshot goes to Model::update live, and to the encoder, which stores the integer round of s times q, where s is 100, or 10 for temperatures. The reader divides that integer by s as f32, and replay feeds Model::update the same values.
+    raw["sysinfo reading<br/>f32 · f64"]:::io --> q["quantize_pct · celsius · load<br/>0.01 % · 0.1 °C · 0.01"]
+    q --> snap["Snapshot"]
+    snap --> live["Model::update<br/>live"]
+    snap --> enc["encoder<br/>integer round(s q)<br/>s = 100, or 10 for °C"]:::io
+    enc --> dec["reader<br/>n / s as f32"]:::io
+    dec --> rep["Model::update<br/>replay, same values"]
+    class q,snap,enc,dec collect
+    class live,rep tui
+    classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
+    classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
+    classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
+    classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
+    classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
+    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+```
+
+<sub>Teal is `omni-collect` (quantisation, `Snapshot`, the encoder and the reader); green is `omni-tui` (`Model::update`, live and replayed).</sub>
+
+**Cost.** One multiply, round and divide per value at collection time; detail finer than that
+resolution is lost for good.
+
+**Tests.** `quantisation_is_idempotent` rounds each value twice; `roundtrip_is_bit_exact` and the
+`arbitrary_sessions_roundtrip` property check that decoding reproduces the snapshots exactly; the
+replay-equivalence test checks it end to end ([Quality](#-quality-and-correctness)).
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Time travel
 
@@ -858,23 +936,27 @@ recorder writes exactly what was emitted.
 
 **Principle.** The cursor is a **lifetime sequence number**, not an index into the ring. It stays
 valid while new samples arrive and old ones are evicted, and when the sample it points at falls off
-the end it is clamped to the oldest one still held. Pausing freezes only the *view*: the sampler, the
-recorder and the detectors keep running, and every panel (charts, heatmap, process table, inspector,
-events) renders the snapshot at the cursor. Events after the cursor are dimmed and labelled `+`.
+the end it is clamped to the oldest one still held. Pausing pins the cursor, not the screen: the
+sampler, the recorder and the detectors keep running, and the charts and the heatmap keep scrolling
+with the cursor drawn as a highlighted column. Panel headings, gauges, the process table, the
+inspector and the events show the snapshot at the cursor; events after it are drawn in a faded colour
+(darker, in the light `paper` theme) and labelled `+`.
+
+The avg · σ · p95 · peak · ewma row under the CPU chart does not follow the cursor. Avg, σ and p95
+cover everything since launch, evicted samples included; peak covers the retained history; ewma
+is the newest smoothed value.
 
 Input modes and the time cursor are independent: pausing does not change the mode, and searching
-does not move the cursor. Input modes first. In Help, <kbd>q</kbd> also quits; in Confirm,
-<kbd>y</kbd> <kbd>Y</kbd> <kbd>Enter</kbd> <kbd>K</kbd> confirm and <kbd>Esc</kbd> <kbd>n</kbd>
-<kbd>N</kbd> <kbd>q</kbd> cancel:
+does not move the cursor ([every key](#keyboard-and-mouse)). The input modes:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: Input modes
-    accDescr: From Normal: slash opens Search, which Enter leaves keeping the filter and Esc leaves clearing it. Question mark or F1 opens Help, which any key closes. x opens Confirm, only in live mode, which confirming or cancelling closes.
-    N(["Normal"]) <-->|"/ opens · Enter keeps, Esc clears"| S(["Search"])
-    N <-->|"? or F1 opens · any key closes"| H(["Help"])
-    N <-->|"x opens, live only · confirm or cancel"| C(["Confirm"])
+    accDescr: From Normal: slash opens Search, which Enter leaves keeping the filter and Esc leaves clearing it. Question mark or F1 opens Help, which any key closes. x, Shift+X, Shift+K or Delete opens Confirm, only on a live source that is not paused, which confirming or cancelling closes.
+    N(["Normal"]) <-->|"/ opens<br/>Enter keeps, Esc clears"| S(["Search"])
+    N <-->|"? or F1 opens<br/>any key closes"| H(["Help"])
+    N <-->|"x X K Del opens (live, not paused)<br/>y confirms, Esc cancels"| C(["Confirm"])
     class N,S,H,C tui
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
     classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
@@ -884,17 +966,18 @@ flowchart LR
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-The time cursor, where the step keys are those in [Keys](#keyboard-and-mouse) (← → h l H L, with
-<kbd>Shift</kbd> for ten):
+<sub>Green is `omni-tui`: every mode lives in the model.</sub>
+
+The time cursor:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: The time cursor
-    accDescr: Live goes to Paused with space, a step back, Home, a chart click or the wheel scrolled back. Paused moves with the step keys, clicks and the wheel while samples keep arriving, and returns to Live with space, End, Esc, or by stepping past the newest sample, unless the source has finished.
+    accDescr: Live goes to Paused with space, a step back, Home, a chart click or the wheel scrolled back. Paused moves with the step keys, clicks and the wheel while samples keep arriving, and returns to Live with space, End or Esc, or by stepping past the newest sample, unless the source has finished.
     L(["Live"]) -->|"space, step back, Home,<br/>chart click, wheel back"| P(["Paused"])
     P -->|"step keys, click, wheel"| P
-    P -->|"space, End, Esc, or stepping past the newest<br/>(not once the source has finished)"| L
+    P -->|"space, End or Esc<br/>or stepping past the newest<br/>(not once the source has finished)"| L
     class L,P tui
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
     classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
@@ -904,38 +987,41 @@ flowchart LR
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-**Cost.** Seeking is O(1): [`Ring::get_seq`](crates/omni-core/src/ring.rs) turns a sequence number
-into an offset with one subtraction, and the snapshot at the cursor is an `Arc` the history already
-holds, so a seek clones a pointer and rebuilds the process rows for that snapshot.
+<sub>Green is `omni-tui`: the cursor is part of the model.</sub>
+
+**Cost.** Finding the moment is O(1): [`Ring::get_seq`](crates/omni-core/src/ring.rs) turns a
+sequence number into an offset with one subtraction, and the snapshot at the cursor is an `Arc` the
+history already holds. What a seek really costs is one rebuild of the process rows for that snapshot
+(score, sort and emit, as in [The process table and tree](#the-process-table-and-tree)).
 
 **Tests.** `time_travel_pins_a_moment_while_data_keeps_flowing` and `evicted_cursor_is_clamped` in
 [`app/mod.rs`](crates/omni-tui/src/app/mod.rs); the state machine asserts after every random step
 that the cursor never dangles.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Rings and sliding windows
 
-**Why.** History must be fixed-size, cheap to push, and addressable by a cursor that outlives
-eviction; the chart peaks must not cost O(window) per sample.
+**Why.** History must be fixed-size, cheap to push and addressable by a cursor that outlives
+eviction; the peak over the retained history must not cost O(history) per sample.
 
-**Principle.** [`Ring<T>`](crates/omni-core/src/ring.rs) counts every push. With capacity $C$ and
-$P$ pushes it holds $\min(P, C)$ items, and the oldest has sequence number
-$\text{first\_seq} = P - \text{len}$. Sequence $s$ is present iff $\text{first\_seq} \le s < P$, at offset
-$s - \text{first\_seq}$ from the head. [`SlidingMax`](crates/omni-core/src/window.rs) keeps a
+**Principle.** [`Ring<T>`](crates/omni-core/src/ring.rs) counts every push. With capacity $`C`$ and
+$`P`$ pushes it holds $`\min(P, C)`$ items, and the oldest has sequence number
+$`\text{first\_seq} = P - \text{len}`$. Sequence $`s`$ is present iff $`\text{first\_seq} \le s < P`$, at offset
+$`s - \text{first\_seq}`$ from the head. [`SlidingMax`](crates/omni-core/src/window.rs) keeps a
 *monotonic deque* of `(seq, value)`: a new value pops every older value it dominates, and the front
 expires when it leaves the window. Each sample is pushed and popped at most once, so the cost is O(1)
 amortised. Minimum and maximum share one type, `SlidingExtremum<const MAX: bool>`, with no runtime
 branch on the direction.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: A ring addressed by sequence numbers
     accDescr: A ring of capacity 6 after 9 pushes, so first_seq is 3 and sequences 0 to 2 are evicted. Slots 0 to 5 hold sequences 6, 7, 8, 3, 4 and 5. The head, slot 3, holds the oldest. A cursor at sequence 4 resolves to slot 4, highlighted.
-    subgraph ring["Ring, capacity 6, after 9 pushes: first_seq = 3, seq 0–2 evicted"]
+    subgraph ring["Ring, capacity 6, after 9 pushes:<br/>first_seq = 3, seq 0–2 evicted"]
         direction LR
-        s0["slot 0<br/>seq 6"] --- s1["slot 1<br/>seq 7"] --- s2["slot 2<br/>seq 8 · newest"] --- s3["slot 3 · head<br/>seq 3 · oldest"] --- s4["slot 4<br/>seq 4 · cursor"] --- s5["slot 5<br/>seq 5"]
+        s0["slot 0<br/>seq 6"] --- s1["slot 1<br/>seq 7"] --- s2["slot 2<br/>seq 8<br/>newest"] --- s3["slot 3<br/>head<br/>seq 3<br/>oldest"] --- s4["slot 4<br/>seq 4<br/>cursor"] --- s5["slot 5<br/>seq 5"]
     end
     class s0,s1,s2,s3,s5 core
     class s4 tui
@@ -947,42 +1033,65 @@ flowchart LR
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
+<sub>Purple is `omni-core` (the ring); green is `omni-tui` (the cursor that reads it).</sub>
+
 **Cost.** O(1) per push, and amortised O(1) per sliding-window update with O(w) memory, both a few
-nanoseconds. **Tests.** Property tests compare the ring with a bounded `VecDeque`
+nanoseconds.
+
+**Tests.** Property tests compare the ring with a bounded `VecDeque`
 and the window with a brute-force scan; NaN occupies a slot but never becomes the extremum.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Moments without storage
 
-**Why.** Mean, σ and a smoothed value for every metric, over an unbounded session, in constant memory
-and without the catastrophic cancellation of the textbook formula $\sum x^2 - n\bar{x}^2$.
+**Why.** Every metric needs a mean, σ and a smoothed value over an unbounded session, in constant
+memory and without the catastrophic cancellation of the textbook formula $`\sum x^2 - n\bar{x}^2`$.
 
-**Principle.** [`Welford`](crates/omni-core/src/stats.rs) updates the mean and the sum of squared
-deviations $M_2$ in one pass:
+**Principle.** [`Welford`](crates/omni-core/src/stats.rs)<sup>[1](#ref-welford)</sup> updates the mean and the sum of squared
+deviations $`M_2`$ in one pass:
 
-$$\delta = x - \mu_{n-1}, \qquad \mu_n = \mu_{n-1} + \frac{\delta}{n}, \qquad M_{2,n} = M_{2,n-1} + \delta\,(x - \mu_n), \qquad \sigma^2 = \frac{M_2}{n-1}$$
+```math
+\begin{aligned}
+\delta &= x - \mu_{n-1} \\
+\mu_n &= \mu_{n-1} + \frac{\delta}{n} \\
+M_{2,n} &= M_{2,n-1} + \delta\,(x - \mu_n) \\
+\sigma^2 &= \frac{M_2}{n-1}
+\end{aligned}
+```
 
 Two partial results merge exactly (Chan, Golub and LeVeque<sup>[2](#ref-chan)</sup>), which the tests check against
 concatenation:
 
-$$\delta = \mu_b - \mu_a, \qquad \mu = \mu_a + \delta\,\frac{n_b}{n}, \qquad M_2 = M_{2,a} + M_{2,b} + \delta^2\,\frac{n_a n_b}{n}$$
+```math
+\begin{aligned}
+\delta &= \mu_b - \mu_a \\
+\mu &= \mu_a + \delta\,\frac{n_b}{n} \\
+M_2 &= M_{2,a} + M_{2,b} + \delta^2\,\frac{n_a n_b}{n}
+\end{aligned}
+```
 
-Baselines that must *adapt* use exponential weighting with $\alpha = 2/(N+1)$ for a span of $N$
-samples. `Ewma` is $v \leftarrow v + \alpha(x - v)$; `EwmStats` adds West's<sup>[3](#ref-west)</sup> incremental
-variance:
+Baselines that must *adapt* use exponential weighting with $`\alpha = 2/(N+1)`$ for a span of $`N`$
+samples. `Ewma` is $`v \leftarrow v + \alpha(x - v)`$; `EwmStats` adds a weighted variance, using West's<sup>[3](#ref-west)</sup> incremental update in
+the exponentially weighted form Finch<sup>[14](#ref-finch)</sup> derives:
 
-$$d = x - \mu, \qquad i = \alpha d, \qquad \mu \leftarrow \mu + i, \qquad \sigma^2 \leftarrow (1-\alpha)\,(\sigma^2 + d\,i)$$
+```math
+\begin{aligned}
+d &= x - \mu \\
+i &= \alpha d \\
+\mu &\leftarrow \mu + i \\
+\sigma^2 &\leftarrow (1-\alpha)\,(\sigma^2 + d\,i)
+\end{aligned}
+```
 
-The weight a sample of age $k$ keeps is $\alpha(1-\alpha)^k$. The chart shows it for the CPU detector
-(span 45, half-life 15.6 samples; the bars) and for the chart smoothing (span 8, half-life 2.8; the
-line):
+The weight a sample of age $`k`$ keeps is $`\alpha(1-\alpha)^k`$. The chart below shows it for the CPU
+detector (span 45, half-life 15.6 samples; bars) and for the `ewma` readout under the CPU chart (span 8, half-life 2.8 samples; line):
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"transparent","titleColor":"#707893","xAxisLabelColor":"#707893","xAxisTitleColor":"#707893","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#707893","yAxisTitleColor":"#707893","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#2563EB, #E07A06, #C2410C, #15803D, #0E7490, #B45309, #B91C1C, #9333EA"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: EWMA weight by age
-    accDescr: With span 45 the newest sample has 4.35 percent of the weight, falling slowly to 0.30 percent at age 60. With span 8 it has 22.2 percent, below 1 percent by age 15.
+    accDescr: With span 45 the newest sample has 4.35 per cent of the weight, falling slowly to 0.30 per cent at age 60. With span 8 it has 22.2 per cent, below 1 per cent by age 15.
     title "Weight by age, % (bars: span 45, line: span 8)"
     x-axis "age in samples" [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
     y-axis "weight %" 0 --> 23
@@ -991,47 +1100,55 @@ xychart-beta
 ```
 
 <details>
-<summary>Static image of this chart, if your viewer cannot render xychart-beta</summary>
+<summary>Static image of the weight-by-age chart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/ewma-weights-dark.svg">
-  <img src="docs/media/diagrams/ewma-weights-light.svg" alt="Bars and a line: a span-45 EWMA (bars) gives the newest sample 4.35 percent weight, decaying slowly to 0.3 percent at age 60; a span-8 EWMA (line) gives 22 percent, falling below 1 percent by age 15.">
+  <img src="docs/media/diagrams/ewma-weights-light.svg" alt="Bars and a line: a span-45 EWMA (bars) gives the newest sample 4.35 per cent weight, decaying slowly to 0.30 per cent at age 60; a span-8 EWMA (line) gives 22.2 per cent, falling below 1 per cent by age 15.">
 </picture>
 
 </details>
 
-**Cost.** O(1) time per sample and five numbers of state (count, mean, M₂, min, max). **Tests.** Welford matches a two-pass computation, merging
-matches concatenation, a huge constant offset (10⁹) stays stable, and an EWMA never leaves the range it
+**Cost.** O(1) time per sample and five numbers of state (count, mean, M₂, min, max).
+
+**Tests.** Welford matches a two-pass computation, merging
+matches concatenation, a huge constant offset (10⁹) stays stable and an EWMA never leaves the range it
 has observed.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Quantiles without samples
 
-**Why.** p95 and p99 of an unbounded stream normally need every sample; omni needs them in a fixed
-state per metric.
+**Why.** An exact p95 or p99 of an unbounded stream needs every sample kept; omni must estimate
+both in a fixed state per metric.
 
 **Principle.** [`P2Quantile`](crates/omni-core/src/quantile.rs) implements Jain and Chlamtac's P²
-algorithm<sup>[4](#ref-p2)</sup>. Five markers track the minimum, $p/2$, $p$, $(1+p)/2$ and the maximum. Their desired
-positions start at $n' = [1,\ 1+2p,\ 1+4p,\ 3+2p,\ 5]$ and advance by $[0,\ p/2,\ p,\ (1+p)/2,\ 1]$
-per sample. When marker $i$ is at least one position away from where it should be and has room to
-move, it moves by $d = \pm 1$ and its height is corrected with the piecewise-parabolic formula
+algorithm<sup>[4](#ref-p2)</sup>. Five markers track the minimum, $`p/2`$, $`p`$, $`(1+p)/2`$ and the maximum. Their desired
+positions start at $`n' = [1,\ 1+2p,\ 1+4p,\ 3+2p,\ 5]`$ and advance by $`[0,\ p/2,\ p,\ (1+p)/2,\ 1]`$
+per sample. When marker $`i`$ is at least one position away from where it should be and has room to
+move, it moves by $`d = \pm 1`$ and its height is corrected with the piecewise-parabolic formula
 
-$$q_i' = q_i + \frac{d}{n_{i+1} - n_{i-1}} \left[ (n_i - n_{i-1} + d)\,\frac{q_{i+1} - q_i}{n_{i+1} - n_i} + (n_{i+1} - n_i - d)\,\frac{q_i - q_{i-1}}{n_i - n_{i-1}} \right]$$
+```math
+\begin{aligned}
+q_i' &= q_i + \frac{d\,(a + b)}{n_{i+1} - n_{i-1}} \\
+a &= (n_i - n_{i-1} + d)\,\frac{q_{i+1} - q_i}{n_{i+1} - n_i} \\
+b &= (n_{i+1} - n_i - d)\,\frac{q_i - q_{i-1}}{n_i - n_{i-1}}
+\end{aligned}
+```
 
-falling back to linear interpolation toward the neighbour if the parabola would break the ordering.
+falling back to linear interpolation towards the neighbour if the parabola would break the ordering.
 
-Because a marker moves at most one position per sample, the estimate lags a sudden jump. Feeding the
-demo machine's CPU history (seed 42) through the real `P2Quantile::new(0.95)`: the first compile storm
-lifts the exact (nearest-rank) p95 to 92 % within three samples, the estimate climbs over ten, and for the remaining
-200 samples it stays within 0.81 points of the exact value (mean error 0.16).
+Because a marker moves at most one position per sample, the estimate lags a sudden jump. On the
+synthetic workstation's 240-sample CPU history (seed 42), fed through the real `P2Quantile::new(0.95)`, the first
+compile storm lifts the exact (nearest-rank) p95 to 92 % within three samples; the estimate takes 11.
+Over the remaining 200 samples its error peaks at 0.81 percentage points (mean 0.16).
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"transparent","titleColor":"#707893","xAxisLabelColor":"#707893","xAxisTitleColor":"#707893","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#707893","yAxisTitleColor":"#707893","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#2563EB, #E07A06, #C2410C, #15803D, #0E7490, #B45309, #B91C1C, #9333EA"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: P² lag after a sudden jump
-    accDescr: Over samples 25 to 49 of the demo CPU history, the exact p95 jumps from 11 to 92 percent between samples 29 and 32, while the P² estimate climbs from 11 to 91 percent over samples 30 to 39. From then on both sit near 93 percent.
-    title "p95 of total CPU %, samples 25 to 49 (line: exact, bars: P²)"
+    accDescr: Over samples 25 to 49 of the demo CPU history, the exact p95 jumps from 11 to 92 per cent between samples 29 and 32, while the P² estimate climbs from 11 to 91 per cent over samples 30 to 39. From then on both sit near 93 per cent.
+    title "p95 of total CPU %, samples 25–49 (bars: P², line: exact)"
     x-axis "sample" [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
     y-axis "p95 %" 0 --> 100
     bar [11.2, 11.2, 11.2, 11.2, 11.2, 15.4, 25.4, 41.1, 57.5, 71.8, 80.8, 84.5, 87.1, 89.6, 91.4, 92.4, 93.0, 93.0, 93.0, 93.5, 93.5, 93.5, 93.5, 93.5, 93.5]
@@ -1039,42 +1156,50 @@ xychart-beta
 ```
 
 <details>
-<summary>Static image of this chart, if your viewer cannot render xychart-beta</summary>
+<summary>Static image of the p95 chart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/p2-lag-dark.svg">
-  <img src="docs/media/diagrams/p2-lag-light.svg" alt="Bar and line chart of p95 of total CPU over samples 25 to 49. The exact p95 line jumps from 11 to 92 percent between samples 29 and 32; the P² estimate bars climb from 11 to 91 percent over samples 30 to 39, then both sit near 93 percent.">
+  <img src="docs/media/diagrams/p2-lag-light.svg" alt="Bar and line chart of p95 of total CPU over samples 25 to 49. The exact p95 line jumps from 11 to 92 per cent between samples 29 and 32; the P² estimate bars climb from 11 to 91 per cent over samples 30 to 39, then both sit near 93 per cent.">
 </picture>
 
 </details>
 
 **Cost.** O(1) time per sample and fixed state (five markers with their positions), whatever the
 stream's length.
-**Tests.** Small counts are exact; on skewed
-test data p90 and p99 are within 2 % of the exact quantiles; property tests check that markers stay
-sorted and the estimate stays within the observed extremes.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+**Tests.** With fewer than five samples the estimate is exact. On skewed test data, p90 and p99 come
+within 2 % of the exact quantiles. Property tests check that the markers stay sorted and that the
+estimate stays within the observed extremes.
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Anomaly detection
 
 **Why.** A statistic that learns from a spike before judging it will call the spike normal.
 
 **Principle.** [`SpikeDetector`](crates/omni-core/src/anomaly.rs) scores each value against an
-EWMA baseline ($\mu$, $\sigma$ from `EwmStats`) **before** learning from it:
+EWMA baseline ($`\mu`$, $`\sigma`$ from `EwmStats`) **before** learning from it:
 
-$$z = \frac{x - \mu}{\max(\sigma,\ \sigma_{\text{floor}})}, \qquad \text{alert} \iff z > \tau \ \wedge\ n \ge \max(\text{span}, 2) \ \wedge\ \text{not refractory}$$
+```math
+\begin{aligned}
+z &= \frac{x - \mu}{\max(\sigma,\ \sigma_{\text{floor}})} \\
+\text{alert} &\iff z > \tau \\
+&\quad\ \wedge\ n \ge \max(\text{span}, 2) \\
+&\quad\ \wedge\ \text{not refractory}
+\end{aligned}
+```
 
-The σ floor stops an idle machine (σ ≈ 0) from calling a 0.3 % blip a "40σ event"; the warm-up keeps
-it silent until the baseline means something; the refractory period turns one sustained burst into
-one event. It learns from every value, flagged or not, and ignores NaN. Detection is upward-only by
+The σ floor stops the detector from calling a 0.3 % blip on an idle machine (σ ≈ 0) a "40σ event";
+the warm-up keeps it silent until the baseline has settled; the refractory period turns one sustained
+burst into one event. Every value except NaN is learned, whether it was flagged or not. Detection is upward-only by
 default: for load metrics a sudden drop is rarely actionable.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: One step of a spike detector
-    accDescr: NaN is ignored. Otherwise z is the distance from the mean in units of the larger of sigma and the noise floor. An anomaly is reported only when the detector is warmed up, z exceeds tau and it is not in its refractory period. The sample is learned afterwards in every case.
+    accDescr: NaN is ignored. Otherwise z is the distance from the mean in units of the larger of sigma and the sigma floor. An anomaly is reported only when the detector is warmed up, z exceeds tau and it is not in its refractory period. The sample is learned afterwards in every case.
     x(["sample x"]) --> nan{"NaN?"}
     nan -->|"yes"| skip(["ignored"])
     nan -->|"no"| z["z = (x − μ) / max(σ, floor)"]
@@ -1091,56 +1216,87 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-Each metric gets its own shape ([`events.rs`](crates/omni-tui/src/app/events.rs)):
+<sub>Purple is `omni-core` (the detector); red is the event it raises.</sub>
 
-| Detector | Signal | Span | τ | σ floor | Refractory | Why it is shaped this way |
-|---|---|---:|---:|---:|---:|---|
-| CPU surge | total % | 45 | 3.5 | 4.0 | 20 | critical above 90 %, warning otherwise; names the top-CPU process and the baseline |
-| Runaway core | each core % | 30 | 4.5 | 9.0 | 25 | reported only while the total is under 60 %: one pegged core behind a calm average is a runaway thread |
-| Download burst | $\ln(1 + \text{rx B/s})$ | 45 | 4.0 | 0.9 | 15 | network spans orders of magnitude, so it is scored in log space and reported as a multiple of $e^{\mu} - 1$ |
-| Thermal rise | hottest sensor °C | 60 | 4.0 | 1.5 | 30 | slow-moving: a long baseline and a long silence |
-| Memory pressure | used % | | | | | not a z-score: a hysteresis band raises at 90 % and clears at 85 %, one alarm per episode |
+Each metric gets its own shape ([`events.rs`](crates/omni-tui/src/app/events.rs)); spans and refractory
+periods count samples:
 
-What the detectors reported in the first six minutes of a synthetic hour with seed 1
-(`synth -- hour.omni 3600 1`, then `omni --inspect hour.omni`), grouped by minute:
+| Detector | Signal and parameters · why it is shaped this way |
+|---|---|
+| **CPU surge** | total % · span 45 · τ 3.5 · σ floor 4.0 · refractory 20<br>Critical above 90 %, warning otherwise; the event names the busiest process at that moment and gives the baseline |
+| **Runaway core** | each core % · span 30 · τ 4.5 · σ floor 9.0 · refractory 25<br>Reported only while the total is under 60 %: one pegged core behind a calm average is a runaway thread. It names the busiest process machine-wide, which is only a guess: omni does not see core affinity |
+| **Download burst** | $`\ln(1 + \text{rx B/s})`$ · span 45 · τ 4.0 · σ floor 0.9 · refractory 15<br>Network spans orders of magnitude, so it is scored in log space and reported as a multiple of $`e^{\mu} - 1`$ |
+| **Thermal rise** | hottest sensor °C · span 60 · τ 4.0 · σ floor 1.5 · refractory 30<br>Slow-moving: a long baseline and a long silence |
+| **Memory pressure** | used %<br>Not a z-score: a hysteresis band raises the alarm at 90 % and clears it at 85 %, one alarm per episode |
+
+**Anomalies in the first six minutes of a synthetic hour (seed 1)**, from the `synth` example under
+[Usage](#-usage-from-first-run-to-forensics), as `omni --inspect hour.omni` prints them, in
+two-minute bands. As in the event journal, • is info, ▲ warning and ◆ critical:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#854D0E","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#0E7490","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#5B4BA8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#1D4ED8","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#6D28D9","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#047857","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#C2410C","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0"},"themeCSS":".lineWrapper line{stroke:#8B93B0 !important}line[stroke-dasharray]{stroke:#8B93B0 !important}marker path{fill:#8B93B0 !important;stroke:#8B93B0 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#0E7490","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#1D4ED8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#6D28D9","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#047857","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#C2410C","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#0E7490","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8B93B0","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8B93B0"},"themeCSS":"[class*=node-line]{display:none !important}.eventWrapper{filter:none !important}.eventWrapper text{font-size:13px !important}text[font-size=\"4ex\"]{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}text[font-size=\"4ex\"]{text-anchor:middle !important}.lineWrapper line{stroke:#8B93B0 !important}line[stroke-dasharray]{stroke:#8B93B0 !important}marker path{fill:#8B93B0 !important;stroke:#8B93B0 !important}"}}%%
 timeline
     accTitle: Anomalies in a synthetic hour
-    accDescr: Minutes 0 to 1, a download burst at 0m57s and a CPU surge at 1m46s. Minutes 2 to 3, a download burst and a CPU surge. Minutes 4 to 5, a download burst, a CPU surge, core 8 pinned at 100 percent, another CPU surge and another download burst. Every CPU surge names rust-analyzer as the top process.
-    title Anomalies in the first six minutes of a synthetic hour (seed 1)
-    minutes 0–1 : 0m57s • Download burst 11.8 MiB/s, 628× baseline : 1m46s ◆ CPU surge 92% (+4.0σ), top rust-analyzer
-    minutes 2–3 : 2m34s • Download burst 12.6 MiB/s, 675× baseline : 3m01s ◆ CPU surge 92% (+3.9σ), top rust-analyzer
-    minutes 4–5 : 4m11s • Download burst 13.2 MiB/s, 747× baseline : 4m16s ◆ CPU surge 92% (+3.9σ), top rust-analyzer : 5m29s ▲ Core 8 pinned at 100%, likely rustc : 5m31s ◆ CPU surge 97% (+4.0σ), top rust-analyzer : 5m48s • Download burst 12.8 MiB/s, 731× baseline
+    accDescr: Minutes 0 to 1, a download burst at +57s and a CPU surge at +1m 46s. Minutes 2 to 3, a download burst and a CPU surge. Minutes 4 to 5, a download burst, a CPU surge, core 8 pinned at 100 per cent, another CPU surge and another download burst. Every CPU surge names rust-analyzer as the busiest single process, though the storm itself is the rustc jobs together.
+    minutes 0–1 : +57s • Download burst 11.8 MiB/s, 628× baseline : +1m 46s ◆ CPU surge 92% (+4.0σ), top rust-analyzer
+    minutes 2–3 : +2m 34s • Download burst 12.6 MiB/s, 675× baseline : +3m 01s ◆ CPU surge 92% (+3.9σ), top rust-analyzer
+    minutes 4–5 : +4m 11s • Download burst 13.2 MiB/s, 747× baseline : +4m 16s ◆ CPU surge 92% (+3.9σ), top rust-analyzer : +5m 29s ▲ Core 8 pinned at 100%, likely rustc : +5m 31s ◆ CPU surge 97% (+4.0σ), top rust-analyzer : +5m 48s • Download burst 12.8 MiB/s, 731× baseline
 ```
+
+<details>
+<summary>The anomaly timeline as text</summary>
+
+Info is •, warning ▲ and critical ◆; every CPU surge names rust-analyzer as the busiest single
+process, though the storm itself is the rustc jobs together.
+
+- +57s • Download burst 11.8 MiB/s, 628× baseline
+- +1m 46s ◆ CPU surge 92% (+4.0σ), top rust-analyzer
+- +2m 34s • Download burst 12.6 MiB/s, 675× baseline
+- +3m 01s ◆ CPU surge 92% (+3.9σ), top rust-analyzer
+- +4m 11s • Download burst 13.2 MiB/s, 747× baseline
+- +4m 16s ◆ CPU surge 92% (+3.9σ), top rust-analyzer
+- +5m 29s ▲ Core 8 pinned at 100%, likely rustc
+- +5m 31s ◆ CPU surge 97% (+4.0σ), top rust-analyzer
+- +5m 48s • Download burst 12.8 MiB/s, 731× baseline
+
+</details>
 
 > [!NOTE]
 > The demo's first compile storm (around sample 30 with seed 42) is never flagged: the CPU detector
 > is still inside its 45-sample warm-up. The next two (samples 106 and 181) are.
 
-**Cost.** One EWMA update and one comparison per sample. **Tests.** Silent during warm-up, a sustained burst
-reports once, drops need bidirectional mode, noise does not trigger; the replay test checks that a
-replayed session produces the same event titles.
+**Cost.** One EWMA update, one Welford update and one comparison per sample, plus a square root
+once the warm-up is over.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+**Tests.** The detector stays silent during warm-up, reports a sustained burst once, flags drops only
+in bidirectional mode and ignores noise; the replay test checks that a replayed session produces the
+same event titles.
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Fuzzy search
 
 **Why.** Typing `gchrnd` should find `Google Chrome Helper (Renderer)`, and the best-looking match
 should win, not the first one found.
 
-**Principle.** [`FuzzyMatcher`](crates/omni-core/src/fuzzy.rs) implements fzy's<sup>[5](#ref-fzy)</sup> optimal dynamic
-programme. For needle position $i$ and haystack position $j$, $D_{ij}$ is the best score of an
-alignment that *ends with a match* at $j$ (it is $-\infty$ where the two characters differ, ignoring
-case), and $M_{ij}$ the best score so far:
+**Principle.** [`FuzzyMatcher`](crates/omni-core/src/fuzzy.rs) implements fzy's<sup>[5](#ref-fzy)</sup> optimal
+dynamic-programming match. For needle position $`i`$ and haystack position $`j`$, $`D_{ij}`$ is the best score of an
+alignment that *ends with a match* at $`j`$ (it is $`-\infty`$ where the two characters differ, ignoring
+case), and $`M_{ij}`$ the best score so far:
 
-$$D_{ij} = \begin{cases} j\,g_{\text{lead}} + B_j & i = 0 \\ \max\left(M_{i-1,j-1} + B_j,\ D_{i-1,j-1} + 1.0\right) & i > 0 \end{cases} \qquad M_{ij} = \max\left(D_{ij},\ M_{i,j-1} + g\right)$$
+```math
+\begin{aligned}
+D_{0j} &= j\,g_{\text{lead}} + B_j \\
+D_{ij} &= \max\big(M_{i-1,j-1} + B_j, \\
+&\qquad\quad D_{i-1,j-1} + 1.0\big) \quad (i > 0) \\
+M_{ij} &= \max\left(D_{ij},\ M_{i,j-1} + g\right)
+\end{aligned}
+```
 
-where $g$ is the trailing-gap penalty (−0.005) on the last needle row and the inner-gap penalty
-(−0.01) elsewhere, $g_{\text{lead}} = -0.005$, and the bonus $B_j$ depends on the character before
-$j$, and is 0 unless the matched character is a letter or digit: 0.9 after `/` or `\`, 0.8 after `-` `_` space `:` or another non-alphanumeric, 0.7 for a lower-to-upper
-case change, 0.6 after `.`. A needle equal to the haystack, ignoring case, scores $+\infty$. Backtracking recovers the
+where $`g`$ is the trailing-gap penalty (−0.005) on the last needle row and the inner-gap penalty
+(−0.01) elsewhere, and $`g_{\text{lead}} = -0.005`$. The bonus $`B_j`$ is 0 unless the matched character
+is a letter or digit; then it depends on the character before it:
+0.9 after `/` or `\`; 0.6 after `.`; 0.8 after `-`, `_`, a space, `:` or any other non-alphanumeric; 0.7 on a lower-to-upper case change. A needle equal to the haystack, ignoring case, scores $`+\infty`$ (the needle drops whitespace, so never for a name with a space in it). Backtracking recovers the
 matched positions for highlighting. A row whose name does not match can still match by PID
 prefix, with a fixed score of 0.5.
 
@@ -1156,8 +1312,11 @@ block-beta
     class b0,b6 bonus
 ```
 
+<sub>Green cells are the matched letters (also marked ✓); purple cells under them are the bonuses they
+collect.</sub>
+
 <details>
-<summary>Static image of this diagram, if your viewer cannot render block-beta</summary>
+<summary>Static image of the fuzzy-match grid, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/fuzzy-wsr-dark.svg">
@@ -1170,24 +1329,27 @@ block-beta
 bonus (the string is treated as if it followed `/`) and the capital bonus on `S`, so it outscores a
 scattered match in `browsertools`.</sub>
 
-**Cost.** O(n·m) for an n-character needle and an m-character name, a whole process table well
-under a millisecond. Haystacks are capped at `MAX_LEN` = 256 characters, and the matrices are
-reused, so filtering allocates nothing after warm-up. **Tests.** Property tests check that matched
+**Cost.** O(n·m) for an n-character needle and an m-character name; scoring 1 000 names
+takes 59.0–⁠86.8 µs across the three benchmarked needles ([Performance](#-performance)). Haystacks are capped at `MAX_LEN` = 256
+characters, and the matcher reuses its matrices, so once they have grown, scoring allocates nothing.
+
+**Tests.** Property tests check that matched
 positions spell the needle and that non-subsequences never match; the `fuzzy_match` fuzz target
 compares the matcher with a naive oracle.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Braille charts
 
-**Why.** A character cell is one sample wide and one row tall; a chart drawn with block characters
-looks like a staircase.
+**Why.** Drawn with block characters, a chart gets one sample per cell across and can only fill bars
+up from the bottom. Braille gives two samples per cell across and a drawn line along the crest.
 
-**Principle.** [`BrailleCanvas`](crates/omni-core/src/braille.rs) treats each cell as a 2 × 4 grid of
+**Principle.** [`BrailleCanvas`](crates/omni-core/src/braille.rs) treats each cell as a 2 × 4 grid of
 dots. Unicode encodes the dots as bits above U+2800, so a cell's character is
-`U+2800 + (OR of its dot bits)`. Lines are rasterised with Bresenham's algorithm and areas with column
-fills. omni's area charts combine a solid body, shaded bottom-up through a gradient, with a Braille
-crest that has 4× the vertical resolution of the cell grid.
+`U+2800 + (OR of its dot bits)`. The canvas rasterises lines with Bresenham's
+algorithm<sup>[10](#ref-bresenham)</sup> and fills areas column by column. omni's
+[`area_chart`](crates/omni-tui/src/ui/widgets.rs) shows 200 samples on a 100-column chart and combines a solid body, shaded bottom-up through a gradient,
+with a Braille crest that has 4× the vertical resolution of the cell grid.
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
@@ -1203,8 +1365,11 @@ block-beta
     class r0,r1,r2,r3 label
 ```
 
+<sub>Purple cells are the eight dots of one cell, each with its bit; the dark column names the dot
+rows.</sub>
+
 <details>
-<summary>Static image of this diagram, if your viewer cannot render block-beta</summary>
+<summary>Static image of the Braille dot grid, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/braille-bits-dark.svg">
@@ -1213,36 +1378,38 @@ block-beta
 
 </details>
 
-**Cost.** One pass over the cells: 15.7–34.4 ns per cell in the [benchmarks](#-performance). **Tests.** A property test checks that
-every Bresenham line lights both endpoints and is connected.
+**Cost.** One pass over the cells: rasterising a canvas of lines and encoding its rows takes 15.7–⁠34.4 ns per cell on an
+Apple M4 (two runs, [Performance](#-performance)).
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+**Tests.** A property test checks that every Bresenham line lights both endpoints and is connected.
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Colour: OKLab gradients and 256-colour fallback
 
 **Why.** Interpolating sRGB values makes the middle of a gradient dull: halfway from blue to yellow,
 sRGB gives pure grey.
 
-**Principle.** Gradients are interpolated in OKLab<sup>[6](#ref-oklab)</sup>, a perceptual space in which lightness $L$
+**Principle.** Gradients are interpolated in OKLab<sup>[6](#ref-oklab)</sup>, a perceptual space in which lightness $`L`$
 is a coordinate, so it changes linearly between stops. Each gradient is baked once into a 256-entry
-lookup table, so a lookup per cell is an index. The chart plots $L$ along blue → yellow, the case
+lookup table. The chart plots $`L`$ along blue → yellow, the case
 the test `oklab_midpoint_is_not_muddy` checks: the OKLab midpoint must be lighter than the sRGB
-midpoint, grey (127, 127, 127). Bars are the sRGB mix, the line is the OKLab mix:
+midpoint, grey (127, 127, 127). Bars are the sRGB mix; the line is the OKLab mix:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"transparent","titleColor":"#707893","xAxisLabelColor":"#707893","xAxisTitleColor":"#707893","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#707893","yAxisTitleColor":"#707893","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#2563EB, #E07A06, #C2410C, #15803D, #0E7490, #B45309, #B91C1C, #9333EA"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
     accTitle: Lightness of a blue to yellow gradient
     accDescr: Mixed in sRGB, lightness dips from 0.45 to 0.44 and reaches only 0.60 at the midpoint. Mixed in OKLab it rises in a straight line from 0.45 to 0.97, 0.71 at the midpoint.
     title "OKLab lightness, blue → yellow (bars: sRGB mix, line: OKLab mix)"
     x-axis "position along the gradient" [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
-    y-axis "L" 0.4 --> 1.0
+    y-axis "L" 0 --> 1.0
     bar [0.452, 0.436, 0.442, 0.475, 0.532, 0.600, 0.670, 0.743, 0.820, 0.896, 0.968]
     line [0.452, 0.504, 0.555, 0.607, 0.658, 0.710, 0.762, 0.813, 0.865, 0.916, 0.968]
 ```
 
 <details>
-<summary>Static image of this chart, if your viewer cannot render xychart-beta</summary>
+<summary>Static image of the OKLab lightness chart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/oklab-lightness-dark.svg">
@@ -1251,28 +1418,33 @@ xychart-beta
 
 </details>
 
-When the terminal can't show 24-bit colour, a single post-pass ([`ColorDepth::apply`](crates/omni-tui/src/ui/theme.rs))
-maps every RGB value in the finished buffer to the nearest xterm-256 entry, comparing the 6 × 6 × 6
-cube against the 24-step grey ramp under the redmean distance, with $\bar{r} = (r_1 + r_2)/2$:
+When the terminal cannot show 24-bit colour, a single post-pass ([`ColorDepth::apply`](crates/omni-tui/src/ui/theme.rs))
+maps every RGB value in the finished buffer to the nearest xterm-256 entry, comparing the 6 × 6 × 6
+cube against the 24-step grey ramp under the redmean distance<sup>[11](#ref-redmean)</sup>, with $`\bar{r} = (r_1 + r_2)/2`$:
 
-$$\Delta^2 = \frac{(512 + \bar{r})\,\Delta R^2}{256} + 4\,\Delta G^2 + \frac{(767 - \bar{r})\,\Delta B^2}{256}$$
+```math
+\begin{aligned}
+\Delta^2 = {} &\frac{(512 + \bar{r})\,\Delta R^2}{256} + 4\,\Delta G^2 \\
+{}+{} &\frac{(767 - \bar{r})\,\Delta B^2}{256}
+\end{aligned}
+```
 
 Widgets never know which depth they are drawing for.
 
-**Cost.** A gradient is one 256-entry table, built once. The 256-colour pass rounds each channel to
-the nearest cube level, picks the nearest grey, and compares only those two candidates: a few integer
+**Cost.** Looking up a gradient colour is one index into its 256-entry table. The 256-colour pass rounds each channel to
+the nearest cube level, picks the grey step at or below the channel mean and compares only those two candidates: a few integer
 operations per colour.
 
 **Tests.** Sample colours (black, white, mid-grey, two theme colours and one arbitrary colour) round-trip through OKLab
 exactly; gradients hit their stops; black, white, red and mid-grey map to the expected xterm entries
 (16, 231, 196, 244).
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Rendering and SVG export
 
-**Why.** The panels need things chart libraries don't draw: Braille crests, a heatmap that never
-averages away a pegged core, layouts that shrink by whole words. And the README's screenshots should
+**Why.** The panels need things chart libraries do not draw: Braille crests, a heatmap that never
+averages away a pegged core, layouts that drop whole pieces. And the screenshots on this page should
 come from the drawing code itself.
 
 **Principle.** No chart widgets come from a library: every panel is drawn cell by cell into ratatui's
@@ -1280,10 +1452,10 @@ come from the drawing code itself.
 buffer then goes to one of three places.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: The rendering pipeline
-    accDescr: The model goes through ui::view into a ratatui buffer of cells. ColorDepth either passes truecolor through or quantises to 256 colours. The buffer then goes to the terminal, which receives only changed cells, to a TestBackend for tests and benchmarks, or to the SVG exporter.
+    accDescr: The model goes through ui::view into a ratatui buffer of cells. ColorDepth either passes 24-bit colour through or quantises to 256 colours. The buffer then goes to the terminal (which receives only changed cells), to a TestBackend for tests and benchmarks or to the SVG exporter.
     model["&Model"] --> view["ui::view<br/>layout · widgets · theme"]
     view --> buf["ratatui Buffer<br/>cells of glyph + fg + bg"]
     buf --> depth{"ColorDepth?"}
@@ -1291,9 +1463,10 @@ flowchart TB
     depth -->|"TrueColor"| done["finished Buffer"]
     post --> done
     done --> term["terminal<br/>diffed, only changed cells"]:::io
-    done --> test["TestBackend<br/>unit tests, benches"]:::tui
+    done --> test["TestBackend<br/>unit tests, benches"]:::ext
     done --> svg["svg::to_svg<br/>runs merged into text spans<br/>block glyphs → exact rects"]:::io
-    class model,view,buf,post,done tui
+    class model,view,post tui
+    class buf,done ext
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
     classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
     classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
@@ -1302,56 +1475,66 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-- The **per-core heatmap** packs two cores per character row with `▀` and independent foreground and
-  background colours. With more cores than pixel rows, neighbours merge by their *maximum*, so one
-  pegged core is never averaged away.
-- **Layouts degrade by whole words.** Below 60 × 16 a message asks for a larger terminal; narrower
-  than 120 columns or shorter than 34 rows, the compact layout keeps CPU, memory, network and processes. A panel's right-hand title is
-  dropped rather than allowed to collide with the left one.
-- **SVG export** places every run with an explicit `textLength` on an 8.4 × 18 px cell grid and draws
-  full, half, quadrant and eighth blocks as `<rect>`s, so fills tile without seams at any zoom.
+<sub>Green is `omni-tui` (the model, the view and the post-pass); dashed grey is ratatui (its `Buffer`
+and `TestBackend`); orange is output.</sub>
 
-**Cost.** About 400 lines of widget code to maintain instead of a library's charts.
+- **Per-core heatmap.** Each core gets a labelled row while there are enough rows. With more
+  cores than rows, it packs two cores into each character row with `▀` (independent foreground and
+  background colours). With more cores than half-rows, neighbours merge by their *maximum*, so one
+  pegged core is never averaged away.
+- **Layouts that degrade in whole pieces.** The header drops whole fields (the CPU model goes first)
+  rather than cut one mid-word. Below 60 × 16 a message asks for a larger terminal; in a terminal
+  narrower than 120 columns or shorter than 34 rows, the compact layout keeps CPU, memory, network and
+  processes. A panel drops its right-hand title rather than let it overlap the left one.
+- **SVG export.** It places every run with an explicit `textLength` on an 8.4 × 18 px cell grid and draws
+  full, half and eighth blocks and the `▖` quadrant as `<rect>`s, so fills tile without seams at any zoom.
+
+**Cost.** Hand-drawn panels to maintain instead of a library's charts: about 300 lines of widgets
+([`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) without its tests) and the panel layout in
+[`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs).
 
 **Tests.** `exports_a_deterministic_svg` in [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) renders the
-same SVG twice and compares bytes; widget tests read cells back out of a `TestBackend`.
+same SVG twice and compares bytes; widget tests read cells back out of a `Buffer`, and the layout tests out of a `TestBackend`.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Signals that guard against PID reuse
 
 **Why.** PIDs are reused. Between choosing a process and confirming the kill, the original can exit
 and an unrelated process can receive its number.
 
-**Principle.** A process's identity is `ProcessKey { pid, start_time }`. The confirmation prompt
-captures that key when it opens, so neither a re-sort nor a new process can redirect it, and
+**Principle.** A process's identity is `ProcessKey { pid, start_time }`. The signal prompt
+captures that key when it opens, so neither a re-sort nor a new process can redirect the signal, and
 [`signal::terminate`](crates/omni-collect/src/signal.rs) re-reads the start time immediately before
-signalling. Signals are refused while time travelling, in `--demo` and in `--replay`, because the
+signalling. The prompt opens only on a live view, never while time travelling, in `--demo` or in
+`--replay`, because the
 row on screen might no longer exist, or might never have existed on this machine.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#5EE7FF","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#707893","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#707893","noteBkgColor":"#5B4BA8","noteTextColor":"#FFFFFF","noteBorderColor":"#7C3AED","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":150,"actorMargin":30,"messageMargin":30}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","actorBkg":"#3A4260","actorBorder":"#8B93B0","actorTextColor":"#FFFFFF","actorLineColor":"#8B93B0","signalColor":"#8B93B0","signalTextColor":"#FFFFFF","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8B93B0","labelTextColor":"#FFFFFF","loopTextColor":"#FFFFFF","noteBkgColor":"#3A4260","noteTextColor":"#FFFFFF","noteBorderColor":"#8B93B0","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17"},"sequence":{"wrap":true,"width":128,"actorMargin":40,"messageMargin":40},"themeCSS":".messageText,.loopText,.loopText tspan,.labelText{stroke:#1C212A !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}"}}%%
 sequenceDiagram
     accTitle: Signalling the process you chose
-    accDescr: You press x on a row. The model captures its pid and start time in a confirmation prompt, only in live mode. Pressing y or K sends an effect to the runtime, which calls signal::terminate. It refreshes that pid and compares the start time. If it still matches, SIGTERM or SIGKILL is sent and the outcome is Delivered or Denied. Otherwise the outcome is Gone and nothing is sent. The outcome is shown in the footer.
-    actor U as You
+    accDescr: You press x on a row. The model captures its PID and start time in a signal prompt, only in live mode. Pressing y or Shift+K sends an effect to the runtime, which calls signal::terminate. signal::terminate refreshes that PID and compares the start time. If it still matches, SIGTERM or SIGKILL is sent and the outcome is Delivered or Denied. Otherwise the outcome is Gone and nothing is sent. The outcome is shown in the footer.
+    participant U as You
     participant M as Model
     participant R as Runtime
     participant K as signal
     participant OS as Operating system
-    U->>M: x on the selected row
-    M->>M: Mode::Confirm(target = pid 4242, start 1734567)
-    U->>M: y (K for SIGKILL)
-    M-->>R: Effect::Signal(target, Graceful or Forceful)
-    R->>K: terminate(key, how)
-    K->>OS: refresh pid 4242, read its start time
-    alt start time still 1734567
-        K->>OS: SIGTERM (SIGKILL for K)
-        K-->>R: Delivered, or Denied
-    else gone or reused
-        K-->>R: Gone, nothing sent
+    rect rgb(28, 33, 42)
+        U->>M: x on the selected row
+        M->>M: Mode::Confirm<br/>target = pid 4242,<br/>start 1766390400
+        U->>M: y (K for SIGKILL)
+        M-->>R: Effect::Signal(target, Graceful or Forceful)
+        R->>K: terminate(key, how)
+        K->>OS: refresh pid 4242,<br/>read its start time
+        alt same start time
+            K->>OS: SIGTERM (SIGKILL for K)
+            K-->>R: Delivered or Denied
+        else gone or reused
+            K-->>R: Gone, nothing sent
+        end
+        R->>M: Msg::Signalled(outcome) → footer message
     end
-    R->>M: Msg::Signalled(outcome) → footer message
 ```
 
 **Cost.** One single-PID refresh by `sysinfo` just before the signal; nothing on the sampling path.
@@ -1363,123 +1546,181 @@ resolution, and the comparison and the signal are two system calls apart.
 with the same PID but another start time gets `Gone`; `kill_flow_targets_the_process_chosen_before_the_resort`
 and `signals_are_refused_outside_live_mode` cover the reducer.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### The process table and tree
 
-**Why.** Re-sorting ~800 processes every second must not move the selection to a different process,
+**Why.** Re-sorting about 790 processes every second must not move the selection to a different process,
 and a tree must stay legible when a search hides most of it.
 
-**Principle.** [`ProcessView`](crates/omni-tui/src/app/procs.rs) never copies processes. Each `Row` is
-a 24-byte record: an index into the snapshot, a depth, the tree guides packed into a `u64` (bit
-$d$ set means the ancestor at depth $d+1$ has a later sibling, so up to 63 levels are drawn with
-`│ ├─ └─`), whether it is its parent's last child, and its search score and match flag. The selection is a `ProcessKey`, not a row number, so it follows the process through
-re-sorts. In tree view, ancestors of matching rows stay visible, marked as context.
+**Principle.** [`ProcessView`](crates/omni-tui/src/app/procs.rs) keeps no copy of a process. Each
+`Row` is a 24-byte record:
 
-How the guide bits become the drawing: a row at depth $k$ prints, for each $d < k - 1$, two columns: a bar and a space if
-bit $d$ is set, two spaces if not, then `└─` if it is its parent's last child and `├─` otherwise. A child
-inherits its parent's bits, plus bit $d - 1$ when the parent, at depth $d > 0$, has a later sibling.
+- an index into the snapshot and a depth;
+- the tree guides, packed into a `u64` (bit $`d`$ set means the ancestor at depth $`d+1`$ has a later
+  sibling, so up to 63 levels are drawn with `│ ├─ └─`);
+- whether it is its parent's last child;
+- its search score and match flag.
+
+The selection is a `ProcessKey`, not a row number, so it follows the process through re-sorts. In tree view, ancestors of matching rows stay visible, marked as context.
+
+To draw a row at depth $`k`$: for each $`d < k - 1`$, print a bar and a space if bit $`d`$ is set, else two
+spaces; then print `└─` for a last child and `├─` otherwise. A child inherits its parent's bits, plus
+bit $`d - 1`$ when the parent (at depth $`d > 0`$) has a later sibling.
 An illustrative six-process tree:
 
 ```text
-depth  guides  last   drawn
-  0      –      –     zsh
-  1     0b0     no    ├─cargo
-  2     0b1     no    │ ├─rustc          bit 0: cargo has a later sibling (nvim)
-  2     0b1     yes   │ └─rustc
-  1     0b0     yes   └─nvim
-  2     0b0     yes     └─rust-analyzer  bit 0 clear: nvim is the last child
+depth guide last drawn
+  0   –     –    zsh
+  1   0b0   no   ├─cargo
+  2   0b1   no   │ ├─rustc
+  2   0b1   yes  │ └─rustc
+  1   0b0   yes  └─nvim
+  2   0b0   yes    └─rust-analyzer
 ```
 
-**Cost.** No process is copied: a rebuild filters and sorts 24-byte rows. The [benchmarked](#-performance)
+Bit 0 is set under `cargo`, because it has a later sibling (`nvim`), and clear under `nvim`, the
+last child.
+
+**Cost.** A rebuild scores every name, sorts `u32` indices and emits the rows. The [benchmarked](#-performance)
 `Model::update(Sample)` includes the history, the detectors and this rebuild.
 
-**Tests.** `tree_layout_and_guides` checks the order and the exact drawn prefixes of a seven-process tree;
+**Tests.** `tree_layout_and_guides` checks the order and the exact drawn prefixes of its own seven-process tree;
 selection survives re-sorting by identity; the state machine checks after every step that the
 selected row *is* the selected process.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+### `--inspect`: a recording in one pass
+
+**Why.** A recording should be readable without a terminal UI: in a CI log, over SSH or by a screen
+reader.
+
+**Principle.** [`inspect`](crates/omni-tui/src/headless.rs) opens the file with the same
+`RecordingReader` the replay source uses and makes one pass over its frames. Each metric (CPU,
+memory, download, upload, the hottest sensor) feeds a `Summary`: a `Welford` accumulator for the
+mean and three `P2Quantile`s for p50, p95 and p99 (see the deep dives above). Each frame also goes through
+`EventLog::observe`, the same detectors the live UI runs, so the anomalies it prints are the ones the
+journal would show. Finally, `inspect` prints the host, the frame count and duration, the size per frame, how
+the file ends (clean, truncated or corrupt, from the reader's `Tail`), the statistics table and the oldest 12 events its 256-event journal still holds (the first 12 of
+the recording, unless it has more than 256).
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+flowchart TB
+    accTitle: How --inspect reads a recording
+    accDescr: The RecordingReader, the same reader the replay source uses, reads s.omni. Each frame feeds five Summary accumulators (each a Welford plus P² estimators for p50, p95 and p99) and EventLog::observe, the detectors the live UI runs. At the end the reader's Tail says whether the file is clean, truncated or corrupt. All three feed the plain-text report.
+    file(["s.omni"]):::io --> rr["RecordingReader<br/>the replay source's reader"]
+    rr -->|"each frame"| sum["5 × Summary<br/>Welford + P² p50, p95, p99"]
+    rr -->|"each frame"| ev["EventLog::observe<br/>the live detectors"]
+    rr -->|"at the end"| tail["Tail<br/>clean · truncated · corrupt"]
+    sum & ev & tail --> out(["plain-text report"]):::io
+    class rr,tail collect
+    class sum,ev tui
+    classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
+    classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
+    classDef core fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
+    classDef io fill:#C2410C,stroke:#F97316,color:#FFFFFF
+    classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
+    classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
+```
+
+<sub>Teal is `omni-collect` (`RecordingReader` and `Tail`); green is `omni-tui` (the summaries and `EventLog::observe`).</sub>
+
+**Cost.** Time is linear in the frames; the statistics are a fixed-size state per metric, whatever
+the length of the recording. The file itself is read into memory whole, and the event journal keeps
+256 events, so for a recording with more than 256 events the anomaly count is too low ([Known limitations](#-known-limitations-and-roadmap)).
+
+**Tests.** `inspect_summarises_a_session` (headless.rs) checks the frame count and a clean ending on
+240 synthetic frames; the CLI test `inspects_recordings_and_reports_damage` cuts three bytes off a
+200-frame file and expects 199 frames and "truncated", and `rejects_bad_input_with_a_message` expects
+"bad magic" for a file that is not a recording.
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### The synthetic workstation
 
 **Why.** Screenshots, tests and newcomers need a machine that is busy, varied and identical every
 time.
 
-**Principle.** [`SyntheticSource`](crates/omni-collect/src/synthetic.rs) is a 12-core, 32 GiB
-"workstation" running 32 resident processes, driven by a PCG-XSH-RR generator (stream `0x0DD5EED5`)
-and fractal value noise. A compile storm starts every 75 s and lasts 22 s, fanning out `rustc`
-children under `cargo`; load averages decay with the kernel's constants $e^{-1/60}$, $e^{-1/300}$ and
-$e^{-1/900}$ per second. Its clock starts at 2026-01-05 09:00 UTC and advances one second per sample,
-so a seed fully determines a session. This is seed 42's total CPU, every second sample:
+**Principle.** [`SyntheticSource`](crates/omni-collect/src/synthetic.rs) is a 12-core, 32 GiB
+"workstation" running 32 resident processes (33 with omni itself), driven by a PCG32 (PCG-XSH-RR) generator<sup>[7](#ref-pcg)</sup> on stream `0x0DD5EED5`
+and fractal value noise. A compile storm starts every 75 s and lasts 22 s, fanning out `rustc`
+children under `cargo`; load averages decay with the kernel's constants $`e^{-1/60}`$, $`e^{-1/300}`$ and
+$`e^{-1/900}`$ per second. The workstation's clock starts at 2026-01-05 09:00 UTC and advances one second per sample,
+so a seed fully determines a session. This is seed 42's total CPU, plotted at every other sample:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"transparent","titleColor":"#707893","xAxisLabelColor":"#707893","xAxisTitleColor":"#707893","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#707893","yAxisTitleColor":"#707893","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#2563EB, #E07A06, #C2410C, #15803D, #0E7490, #B45309, #B91C1C, #9333EA"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta
-    accTitle: Total CPU of the demo machine
-    accDescr: 240 samples with seed 42: about 10 percent idle with small bumps, and three plateaus near 92 to 94 percent around samples 30, 105 and 180, the compile storms.
-    title "Demo machine, seed 42: total CPU % over 240 samples"
+    accTitle: Total CPU of the synthetic workstation
+    accDescr: 240 samples with seed 42: about 10 per cent idle with small bumps, and three plateaus near 92 to 94 per cent around samples 30, 105 and 180, the compile storms.
+    title "Synthetic workstation, seed 42: total CPU % over 240 samples"
     x-axis "sample" 0 --> 240
     y-axis "CPU %" 0 --> 100
     line [10,10,11,11,11,11,10,11,11,11,11,11,11,10,11,65,92,93,91,92,92,92,93,67,39,11,11,11,11,10,10,17,17,17,9,9,10,16,16,17,9,11,11,10,10,11,18,18,18,10,10,10,37,92,93,93,94,92,91,91,78,52,23,10,10,10,10,10,10,11,10,10,10,10,9,9,17,16,10,10,10,10,10,10,10,10,10,10,10,9,63,93,92,93,93,92,93,93,65,38,11,11,12,12,13,11,11,10,10,10,10,10,10,9,9,9,9,9,9,9]
 ```
 
 <details>
-<summary>Static image of this chart, if your viewer cannot render xychart-beta</summary>
+<summary>Static image of the synthetic CPU chart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/demo-cpu-dark.svg">
-  <img src="docs/media/diagrams/demo-cpu-light.svg" alt="Line chart of the demo machine's total CPU: about 10 percent idle with small bumps, and three plateaus near 92 to 94 percent around samples 30, 105 and 180, the compile storms.">
+  <img src="docs/media/diagrams/demo-cpu-light.svg" alt="Line chart of the synthetic workstation's total CPU: about 10 per cent idle with small bumps, and three plateaus near 92 to 94 per cent around samples 30, 105 and 180, the compile storms.">
 </picture>
 
 </details>
 
-**Cost.** Generating and encoding an hour of samples (3 600 frames, the `synth` example) takes about
-20 ms on an Apple M4, so tests and exports never wait for a clock.
+**Cost.** Generating and encoding an hour of samples (3 600 frames, the `synth` example) takes about
+20 ms warm on an Apple M4 (0.36 s on a cold first run), so tests and exports never wait for a clock.
 
-**Tests.** `Pcg32::new(42, 54)` reproduces the reference generator's first output, `0xa15c02b7`;
-bounded integers from Lemire's method stay in range and are roughly uniform; noise is continuous and
+**Tests.** `Pcg32::new(42, 54)` reproduces the reference generator's first six outputs, starting `0xA15C02B7`;
+bounded integers from Lemire's method<sup>[8](#ref-lemire)</sup> stay in range and are roughly uniform; noise is continuous and
 bounded; the CLI test checks that two exports with the same seed are byte-identical.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### A correctly rounded square root without std
 
-**Why.** `core` has no `sqrt` (it would be a libm call), and a σ that differs from `std` in the last
-bit would make a `no_std` build disagree with a desktop build.
+**Why.** `core` has no `sqrt` (it would be a libm call), and `omni-core` is `no_std` in every build,
+the desktop one included. A correctly rounded square root gives exactly what `f64::sqrt` would, so σ
+is the same everywhere.
 
-**Principle.** [`math::sqrt`](crates/omni-core/src/math.rs) halves the biased exponent in the IEEE-754
+**Principle.** [`math::sqrt`](crates/omni-core/src/math.rs) halves the biased exponent in the IEEE 754
 bit pattern for a first guess within a factor of two, then iterates Newton's method
-$y \leftarrow \tfrac{1}{2}(y + x/y)$ until it stops decreasing. "Within an ulp" is not correctly
-rounded, so a final step settles it exactly: $\sqrt{x}$ lies below the midpoint $m$ of two neighbouring
-floats iff $x < m^2$, and $m^2$ is an integer of at most 110 bits, so the comparison is exact in
-`u128`. Subnormals are first scaled by $2^{108}$ (an even power, so the root scales by exactly $2^{54}$).
+$`y \leftarrow \tfrac{1}{2}(y + x/y)`$ until it stops decreasing. "Within an ulp" is not correctly
+rounded, so a final step settles it exactly: $`\sqrt{x}`$ lies below the midpoint $`m`$ of two neighbouring
+floats iff $`x < m^2`$, and $`m^2`$ is an integer of at most 110 bits, so the comparison is exact in
+`u128`. Subnormals are first scaled by $`2^{108}`$ (an even power, so the root scales by exactly $`2^{54}`$).
 
 **Cost.** A few Newton steps and one exact comparison, slower than the single instruction behind
-`std`'s `sqrt`; it runs when a standard deviation is read, once per detector per sample.
+`std`'s `sqrt`; it runs when a standard deviation is read: once per detector per sample, and once per drawn frame
+for the σ in the inspector.
 
 **Tests.** A property test compares `sqrt` with `std` **exactly** on random bit patterns drawn from
 the whole finite non-negative range, and a committed proptest regression
 ([`math.txt`](crates/omni-core/proptest-regressions/math.txt)) replays an input it once found
-(≈ 1.99 × 10⁻²⁶⁵) on every run.
+(≈ 1.99 × 10⁻²⁶⁵) on every run.
 
-<p align="right"><sub><a href="#-deep-dives">↑ Deep dives</a> · <a href="#omni">↑ Top</a></sub></p>
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ The `.omni` session format
 
-A recording is a signature, a version byte, a checksummed header frame and a stream of checksummed
+A recording gets its own section because it is an interface: other programs can read it. It is a signature, a version byte, a checksummed header frame and a stream of checksummed
 delta frames. It is small because each frame stores *changes* against the previous one.
 
 ### What a snapshot is
 
 Every frame encodes one `Snapshot` ([`model.rs`](crates/omni-collect/src/model.rs)); the header
-encodes the `HostInfo` once. Types are Rust's, spelled as identifiers: `u32_or_none` is
+encodes the `HostInfo` once. The diagram spells Rust types as identifiers, because Mermaid allows no brackets in a type:
+`u32_or_none` is
 `Option<u32>`, `f32_list` is `Vec<f32>` and `f32_triple` is `[f32; 3]`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","attributeBackgroundColorOdd":"#434B6A","attributeBackgroundColorEven":"#3A4260","rowOdd":"#434B6A","rowEven":"#3A4260"},"themeCSS":".edgeLabel p{font-size:12px !important;color:#FFFFFF !important;margin:0 3px}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","attributeBackgroundColorOdd":"#434B6A","attributeBackgroundColorEven":"#3A4260","rowOdd":"#434B6A","rowEven":"#3A4260"},"themeCSS":".edgeLabel p{font-size:14px !important;color:#FFFFFF !important;margin:0 3px}.edgeLabel rect,.relationshipLabelBox,.labelBkg{fill:#5B6482 !important;background:#5B6482 !important;opacity:1 !important}"}}%%
 erDiagram
     accTitle: The data model
-    accDescr: HostInfo heads a recording of many Snapshots. Each Snapshot has one CPU, memory and network sample and lists of disks, sensors and processes. A process is identified by pid and start time and refers to its parent by pid.
+    accDescr: HostInfo heads a recording of many Snapshots. Each Snapshot has one CPU, memory and network sample and lists of disks, sensors and processes. A process is identified by PID and start time and refers to its parent by PID.
     direction LR
     HostInfo ||--o{ Snapshot : "header of"
     Snapshot ||--|| CpuSample : cpu
@@ -1488,7 +1729,7 @@ erDiagram
     Snapshot ||--o{ DiskSample : disks
     Snapshot ||--o{ SensorSample : sensors
     Snapshot ||--o{ ProcessSample : processes
-    ProcessSample }o--o| ProcessSample : "parent pid"
+    ProcessSample }o--o| ProcessSample : "parent"
     HostInfo {
         string hostname
         string os
@@ -1542,56 +1783,67 @@ erDiagram
     }
 ```
 
+<p align="right"><a href="#-the-omni-session-format">↑&nbsp;File&nbsp;format</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
 ### The header, byte by byte
 
-This is the real start of a two-frame demo recording (`synth -- two.omni 2 42`); a field is as wide as
-its bytes, and each string includes its length byte (`1·95` is the version and header length, `12·7`
-the core counts). The hexdump below it has the offsets, and
-[`docs/omni-format.md`](docs/omni-format.md) walks through the same file byte by byte.
+The diagram shows the real start of a two-frame demo recording (`synth -- two.omni 2 42`). Each field is as wide as its
+bytes, and strings include their length byte; `1·95` is the version and header length, `12 7` the
+core counts. The hexdump below (`xxd -c 8 -l 112 two.omni | cut -c5-`) gives the offsets, and
+[`docs/omni-format.md`](docs/omni-format.md) walks through the same file offset by offset.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"13px"},"packet":{"bitsPerRow":55,"bitWidth":16,"rowHeight":36,"showBits":false,"paddingX":6},"themeCSS":".packetBlock{fill:#3A4260 !important;stroke:#5B6482 !important}.packetLabel{fill:#FFFFFF !important}.packetByte{fill:#707893 !important}.packetTitle{fill:#707893 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"13px"},"packet":{"bitsPerRow":55,"bitWidth":14,"rowHeight":36,"showBits":false,"paddingX":6},"themeCSS":".packetBlock{fill:#3A4260 !important;stroke:#5B6482 !important}.packetLabel{fill:#FFFFFF !important}.packetByte{fill:#707893 !important}.packetByte,.packetTitle{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}"}}%%
 packet-beta
     accTitle: The first 109 bytes of a recording
-    accDescr: Bytes 0 to 7 are the magic OMNI 0x89 REC, byte 8 the version 1, byte 9 the header length 95. Then hostname, os, kernel and cpu_brand, each a length byte and UTF-8 text. Then 12 logical cores, physical cores plus one (7), total memory 2 to the 35 as a 6-byte varint, the observer pid plus one, and a 4-byte little-endian CRC-32 in bytes 105 to 108.
-title two.omni: signature and header frame, bytes 0 to 108
-0-7: "magic OMNI 0x89 REC"
+    accDescr: Bytes 0 to 7 are the signature OMNI 0x89 REC, byte 8 the version 1, byte 9 the header length 95. Then hostname, os, kernel and cpu_brand, each a length byte and UTF-8 text. Then 12 logical cores, physical cores plus one (7), total memory 2 to the 35 as a 6-byte varint, the observer PID plus one and a 4-byte little-endian CRC-32 in bytes 105 to 108.
+title two.omni: signature and header frame, bytes 0–108
+0-7: "OMNI 0x89 REC"
 8-9: "1·95"
 10-19: "hostname omni-demo"
 20-42: "os Linux 6.12 (synthetic)"
 43-54: "kernel 6.12.0-omni"
 55-94: "cpu_brand Synthetic Workstation 12-Core @ 4.6 GHz"
-95-96: "12·7"
-97-102: "memory 2^35"
+95-96: "12 7"
+97-102: "memory 2³⁵"
 103-104: "pid"
-105-108: "CRC-32 LE"
+105-108: "CRC"
 ```
 
 <details>
-<summary>Static image of this diagram, if your viewer cannot render packet-beta</summary>
+<summary>Static image of the header byte map</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/omni-header-dark.svg">
-  <img src="docs/media/diagrams/omni-header-light.svg" alt="Byte layout of the header: 8 bytes of magic, a version byte, a one-byte length of 95, then length-prefixed hostname, OS, kernel and CPU brand strings, the logical core count, physical cores plus one, total memory as a 6-byte varint, the observer PID plus one as a 2-byte varint, and a 4-byte little-endian CRC-32.">
+  <img src="docs/media/diagrams/omni-header-light.svg" alt="Byte layout of the header: an 8-byte signature, a version byte, a one-byte length of 95, then length-prefixed hostname, OS, kernel and CPU brand strings, the logical core count, physical cores plus one, total memory as a 6-byte varint, the observer PID plus one as a 2-byte varint and a 4-byte little-endian CRC-32.">
 </picture>
 
 </details>
 
 ```text
-00000000: 4f4d 4e49 8952 4543 015f 096f 6d6e 692d  OMNI.REC._.omni-
-00000010: 6465 6d6f 164c 696e 7578 2036 2e31 3220  demo.Linux 6.12
-00000020: 2873 796e 7468 6574 6963 290b 362e 3132  (synthetic).6.12
-00000030: 2e30 2d6f 6d6e 6927 5379 6e74 6865 7469  .0-omni'Syntheti
-00000040: 6320 576f 726b 7374 6174 696f 6e20 3132  c Workstation 12
-00000050: 2d43 6f72 6520 4020 342e 3620 4748 7a0c  -Core @ 4.6 GHz.
-00000060: 0780 8080 8080 0186 0caf 3b65 c793 0880  ..........;e....
+0000: 4f4d 4e49 8952 4543  OMNI.REC
+0008: 015f 096f 6d6e 692d  ._.omni-
+0010: 6465 6d6f 164c 696e  demo.Lin
+0018: 7578 2036 2e31 3220  ux 6.12
+0020: 2873 796e 7468 6574  (synthet
+0028: 6963 290b 362e 3132  ic).6.12
+0030: 2e30 2d6f 6d6e 6927  .0-omni'
+0038: 5379 6e74 6865 7469  Syntheti
+0040: 6320 576f 726b 7374  c Workst
+0048: 6174 696f 6e20 3132  ation 12
+0050: 2d43 6f72 6520 4020  -Core @
+0058: 342e 3620 4748 7a0c  4.6 GHz.
+0060: 0780 8080 8080 0186  ........
+0068: 0caf 3b65 c793 0880  ..;e....
 ```
 
 `0x0c` is 12 logical cores; `0x07` is 6 physical cores plus one (zero would mean "unknown");
-`80 80 80 80 80 01` is the LEB128 encoding of 2³⁵ bytes (32 GiB); `86 0c` is 1541 + 1. The CRC
+`80 80 80 80 80 01` is the LEB128 encoding of 2³⁵ bytes (32 GiB); `86 0c` is the observer PID, 1 541, plus one. The CRC
 `af 3b 65 c7` is `0xC7653BAF` little-endian, the IEEE CRC-32 of the 95 payload bytes. The first data
-frame follows with a 1 043-byte payload (length `93 08`; self-contained because it has no
-predecessor), and the second has a payload of only 272 bytes.
+frame follows with a 1 043-byte payload (length `93 08`; self-contained because it has no
+predecessor), and the second has a payload of only 272 bytes.
+
+<p align="right"><a href="#-the-omni-session-format">↑&nbsp;File&nbsp;format</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Inside a frame
 
@@ -1601,14 +1853,14 @@ sequence of fields; `Δ` marks a zig-zag varint of the change since the previous
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"}}}%%
 block-beta
-    columns 3
+    columns 2
     time["time<br/>Δ timestamp_ms · Δ uptime · collect_us"]:1
     cpu["CPU<br/>ncores · Δ per core · total · load × 3"]:1
     mem["memory<br/>Δ used · total · Δ swap · swap_total"]:1
     net["network<br/>rx_rate · tx_rate · Δ rx_total · Δ tx_total"]:1
     disk["disks<br/>n · (name, mount, used, total) × n"]:1
     sens["sensors<br/>n · (label, tenths of °C) × n"]:1
-    procs["processes, sorted by PID<br/>n · (Δ pid, tag, known: Δ cpu, Δ memory · new: parent+1, name, start_time, cpu, memory) × n"]:3
+    procs["processes, sorted by PID<br/>n · (PID gap, tag, known: Δ cpu, Δ memory · new: parent+1, name, start_time, cpu, memory) × n"]:2
     classDef scalar fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
     classDef list fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
     classDef hot fill:#C2410C,stroke:#F97316,color:#FFFFFF
@@ -1617,12 +1869,14 @@ block-beta
     class procs hot
 ```
 
+<sub>Here the hues are field kinds, not crates: teal fixed-size fields, purple lists, orange the process records.</sub>
+
 <details>
-<summary>Static image of this diagram, if your viewer cannot render block-beta</summary>
+<summary>Static image of the frame payload, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/omni-frame-dark.svg">
-  <img src="docs/media/diagrams/omni-frame-light.svg" alt="The frame payload in order: time fields, CPU fields, memory fields, network fields, the disk list, the sensor list, and the PID-sorted process list, which takes most of the bytes.">
+  <img src="docs/media/diagrams/omni-frame-light.svg" alt="The frame payload in order: time fields, CPU fields, memory fields, network fields, the disk list, the sensor list and the PID-sorted process list, which takes most of the bytes.">
 </picture>
 
 </details>
@@ -1631,13 +1885,13 @@ Processes are where the bytes are, so they get the most care. A process counts a
 previous frame had the same PID with the same start time, parent and name:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Encoding one process
-    accDescr: Each process, in pid order, starts with a pid gap and a tag byte. If pid, start time, parent and name match the previous frame, the tag has bit 3 set and only CPU and memory deltas follow, about 4 bytes in all. Otherwise come parent plus one, the name, start time, CPU and memory. A known name is a string id. A new name is an id equal to the table length, followed once by its UTF-8 bytes.
+    accDescr: Each process, in PID order, starts with a PID gap and a tag byte. If PID, start time, parent and name match the previous frame, the tag has bit 3 set and only CPU and memory deltas follow, about 4 bytes in all. Otherwise come parent plus one, the name, start time, CPU and memory. A known name is a string id. A new name is an id equal to the table length, followed once by its UTF-8 bytes.
     p(["next process,<br/>PID-sorted"]) --> gap["ivarint PID gap<br/>usually 1 byte"]
-    gap --> known{"same pid, start_time,<br/>parent and name<br/>as last frame?"}
-    known -->|"yes"| k["tag 0b1000 | state<br/>ivarint Δ cpu · ivarint Δ memory<br/>≈ 4 bytes"]:::tui
+    gap --> known{"same PID, start_time,<br/>parent and name<br/>as last frame?"}
+    known -->|"yes"| k["tag 0b1000 | state<br/>ivarint Δ cpu · ivarint Δ memory<br/>about 4 bytes: the Mac recording<br/>averages 4.1 per process, PID gap,<br/>new processes and tags included"]:::collect
     known -->|"no"| n["tag state<br/>uvarint parent+1 · string name<br/>uvarint start_time · cpu · memory"]:::io
     n --> str{"name in the<br/>string table?"}
     str -->|"yes"| id["uvarint id"]
@@ -1651,25 +1905,28 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
+<sub>Teal is `omni-collect`, the encoder; orange marks a process seen for the first time, written in full.</sub>
+
 <details>
 <summary>The complete field reference</summary>
 
-All integers are LEB128 varints: `uvarint` is unsigned; `ivarint` is zig-zag signed,
-$z = (v \ll 1) \oplus (v \gg 63)$. A `string` written with `put_str` is `uvarint length ‖ UTF-8`.
+All integers except the version byte, the tag bytes and the CRCs are LEB128 varints: `uvarint` is
+unsigned; `ivarint` is zig-zag signed,
+$`z = (v \ll 1) \oplus (v \gg 63)`$. A `string` written with `put_str` is `uvarint length ‖ UTF-8`.
 An interned `string` is `uvarint id`, followed by a `put_str` only when the id equals the table's
-current length. Percentages are stored as integers in hundredths ($q = \text{round}(100\,x)$),
-temperatures in tenths, load averages in hundredths.
+current length. Percentages are stored as integers in hundredths ($`n = \operatorname{round}(100\,q)`$),
+temperatures in tenths, load averages in hundredths ([Quantised at the source](#quantised-at-the-source)).
 
 #### File
 
-| Offset | Size | Field | Value |
-|---|---|---|---|
-| 0 | 8 | magic | `4F 4D 4E 49 89 52 45 43` ("OMNI\x89REC") |
-| 8 | 1 | version | `01` |
-| 9 | varint | header length *L* | |
-| … | *L* | header payload | see below |
-| … | 4 | CRC-32 of the header payload | little-endian |
-| … | | frames | `uvarint len ‖ payload ‖ crc32` until end of file |
+| Offset (size) | Field | Value |
+|---|---|---|
+| 0 (8) | signature | `4F 4D 4E 49`<br>`89 52 45 43`<br><sub>"OMNI\x89REC"</sub> |
+| 8 (1) | version | `01` |
+| 9 (varint) | header length *L* |  |
+| … (*L*) | header payload | see below |
+| … (4) | CRC-32 of the header payload | little-endian |
+| … | frames | `uvarint len`<br>`‖ payload ‖ crc32`<br>until end of file |
 
 #### Header payload
 
@@ -1689,8 +1946,8 @@ temperatures in tenths, load averages in hundredths.
 | 2 | uptime | ivarint Δ |
 | 3 | collect_us | uvarint |
 | 4 | ncores | uvarint |
-| 5 | per-core CPU | ivarint per core: $q_i - q_i^{\text{prev}}$ if the core count is unchanged, else $q_i - 0$ |
-| 6 | total CPU | uvarint $q$ |
+| 5 | per-core CPU | ivarint per core: $`n_i - n_i^{\text{prev}}`$ if the core count is unchanged, else $`n_i`$ |
+| 6 | total CPU | uvarint $`n`$ |
 | 7 | load averages | 3 × uvarint, hundredths |
 | 8 | memory used | ivarint Δ |
 | 9 | memory total | uvarint |
@@ -1706,35 +1963,36 @@ temperatures in tenths, load averages in hundredths.
 
 | Tag | Then |
 |---|---|
-| `0b1000 \| state` (known) | ivarint $q_{\text{cpu}} - q^{\text{prev}}_{\text{cpu}}$, ivarint Δ memory |
-| `state` (new) | uvarint parent + 1, interned name, uvarint start_time, uvarint $q_{\text{cpu}}$, uvarint memory |
+| `0b1000 \| state` (known) | ivarint $`n_{\text{cpu}} - n^{\text{prev}}_{\text{cpu}}`$, ivarint Δ memory |
+| `state` (new) | uvarint parent + 1, interned name, uvarint start_time, uvarint $`n_{\text{cpu}}`$, uvarint memory |
 
-`state` is 0 Running, 1 Sleeping, 2 Idle, 3 Stopped, 4 Zombie, 5 Unknown. A walk-through of a real
-file, byte by byte, is in [`docs/omni-format.md`](docs/omni-format.md), and
-[`omni_decode.py`](docs/media/tools/omni_decode.py), a decoder written only from this table and sharing
-no code with omni, decodes the demo hour and a real macOS recording to their last byte with every CRC
-matching. The macOS recording is not in the repository, because it lists a private machine's
-processes; any `omni -r` file can be checked the same way.
+`state` is 0 Running, 1 Sleeping, 2 Idle, 3 Stopped, 4 Zombie, 5 Unknown.
+[`omni_decode.py`](docs/media/tools/omni_decode.py) is a decoder written only from this table; it
+shares no code with omni. It decodes the synthetic hour and the Mac recording to their last byte,
+with every CRC matching; any `omni -r` file can be checked the same way.
 
 </details>
 
+<p align="right"><a href="#-the-omni-session-format">↑&nbsp;File&nbsp;format</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
 ### Reading a damaged file
 
-A damaged recording is never all-or-nothing: whatever the tail, every frame before it has already been
-yielded, and the reader reports exactly how the file ended.
+Past the header, damage never costs the whole file. The reader yields every frame before the damaged
+one (none after it, because each delta frame needs the one before it) and reports how the file ended (footnote ¹ gives two cases it calls `Truncated` that are really
+`Corrupt`). A damaged header frame makes the reader reject the whole file.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: Reading a damaged file
-    accDescr: Opening checks the magic and version, then the header frame, failing with NotARecording, UnsupportedVersion or Header. Each frame is then read as length, payload and CRC. Running out of bytes ends with Truncated, a CRC mismatch with Corrupt Checksum, an invalid value or trailing bytes with Corrupt Decode. A good frame yields a snapshot, and the loop ends Clean when no bytes are left.
-    open(["RecordingReader::new(bytes)"]) --> magic{"magic and<br/>version?"}
-    magic -->|"no magic"| e1["OpenError::NotARecording"]:::bad
+    accDescr: Opening checks the signature and version, then the header frame, failing with NotARecording, UnsupportedVersion or Header. Each frame is then read as length, payload and CRC. Running out of bytes ends with Truncated, a CRC mismatch with Corrupt Checksum, an invalid value or trailing bytes with Corrupt Decode. A good frame yields a snapshot, and the loop ends Clean when no bytes are left.
+    open(["RecordingReader::new(bytes)"]) --> magic{"signature and<br/>version?"}
+    magic -->|"no signature"| e1["OpenError::NotARecording"]:::bad
     magic -->|"other version"| e2["OpenError::UnsupportedVersion"]:::bad
     magic -->|"ok"| hdr{"header frame<br/>CRC and decode?"}
     hdr -->|"fails"| e3["OpenError::Header"]:::bad
     hdr -->|"ok"| next{"bytes left?"}
-    next -->|"none"| clean["Tail::Clean"]:::tui
+    next -->|"none"| clean["Tail::Clean"]:::collect
     next -->|"yes"| frame["len ‖ payload ‖ crc"]
     frame -->|"ran out of bytes ¹"| trunc["Tail::Truncated<br/>a crash mid-write"]:::io
     frame -->|"CRC mismatch"| crc["Tail::Corrupt(Checksum)"]:::bad
@@ -1749,242 +2007,281 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-<sub>¹ Including, today, a count too large for the bytes left in a payload whose CRC matched: that is
-reported as `Truncated` rather than `Corrupt(Decode)` (see [Known limitations](#-known-limitations-and-roadmap)).</sub>
+<sub>Teal is `omni-collect` (a yielded frame and a clean end); orange is a truncated end and red an error.</sub>
+
+<sub>¹ The CRC covers a frame's payload, not the length in front of it, so a damaged length that points past the end of the file lands in this branch. So does a count too
+large for the bytes left in a payload whose CRC matched. Both are reported as `Truncated`, not `Corrupt` (see
+[Known limitations](#-known-limitations-and-roadmap)).</sub>
 
 > [!IMPORTANT]
-> The decoder trusts nothing. Every count is checked against the bytes that remain before anything
-> is allocated (`Reader::len` requires a minimum size per element), every decoded delta is added with
-> `checked_` arithmetic, a varint may not exceed 64 bits, strings must be UTF-8, a string id may not
-> skip ahead of the table, and a frame with bytes left over after its last field is rejected.
+> The reader trusts nothing. Every count is checked against the bytes that remain before anything
+> is allocated (`Reader::len` requires a minimum size per element). A delta that must land in a
+> narrower type (per-core and process CPU, PIDs) is added with `checked_` arithmetic, while 64-bit
+> counters wrap exactly as the encoder wrapped them. A varint may not exceed 64 bits, strings must be
+> UTF-8, a string id may not skip ahead of the table and a frame with bytes left over after its last
+> field is rejected.
 
 **Why `0x89`?** Borrowed from PNG: a transport that strips the eighth bit turns the signature into
-something else, so the damage is caught at the first byte rather than deep inside a frame.
+something else, so the reader rejects the file at the signature check, before the first frame.
+
+<p align="right"><a href="#-the-omni-session-format">↑&nbsp;File&nbsp;format</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Where the bytes go
 
-Measured on two recordings: the 33–46-process demo hour, and a 31-second `omni -r` capture of a real
-Mac with 783–801 processes (mean 790) and 10 cores. "Context-free" encodes each frame with a fresh
+Measured on two recordings: the synthetic hour (33–⁠46 processes) and the Mac recording, an
+`omni -r` capture of 31 steady-state frames on a Mac with 783–⁠801 processes (mean 790) and 10 cores. "Context-free" encodes each frame with a fresh
 encoder: no previous frame to diff against and no string table.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".link{mix-blend-mode:normal !important;stroke-opacity:.25 !important}.node rect{fill:#5B6482 !important}text{font-size:19px !important;font-weight:700 !important}","sankey":{"showValues":true,"linkColor":"#5B6CC9","nodeAlignment":"justify","width":800,"height":360}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".link{mix-blend-mode:normal !important;stroke-opacity:.25 !important}.node rect{fill:#5B6482 !important}text{fill:#707893 !important;font-size:21px !important;font-weight:700 !important}","sankey":{"showValues":false,"linkColor":"#5B6CC9","nodeAlignment":"justify","width":800,"height":360}}}%%
 sankey-beta
-context-free frame,removed by delta coding,17424
-context-free frame,omni frame,3421
-omni frame,processes,3231
-omni frame,disks and sensors,128
-omni frame,scalars and timestamps,38
-omni frame,per-core CPU,18
-omni frame,framing,6
+frame (20 845 B),removed (17 424 B),17424
+frame (20 845 B),kept (3 421 B),3421
+kept (3 421 B),processes (3 231 B),3231
+kept (3 421 B),other (190 B),190
 ```
 
 <details>
-<summary>Static image of this diagram, if your viewer cannot render sankey-beta</summary>
+<summary>Static image of the byte flow, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/frame-bytes-dark.svg">
-  <img src="docs/media/diagrams/frame-bytes-light.svg" alt="Sankey diagram of a real Mac frame: of 20 845 bytes context-free, delta coding removes 17 424 and leaves 3 421, of which processes take 3 231, disks and sensors 128, scalars 38, per-core CPU 18 and framing 6.">
+  <img src="docs/media/diagrams/frame-bytes-light.svg" alt="Sankey diagram of a frame of the Mac recording: of 20 845 bytes context-free, delta coding and string interning remove 17 424 and leave 3 421, of which processes take 3 231 and everything else 190 (disks and sensors 128, scalars 38, per-core CPU 18, framing 6).">
 </picture>
 
 </details>
 
-Mean steady-state frames, framed, frame 0 excluded:
+Mean bytes per steady-state frame, length and CRC included, frame 0 excluded:
 
-| | Demo machine | Real Mac |
+| Measure | Synthetic hour | Mac recording |
 |---|---:|---:|
-| Context-free encoding | 1 110.8 B | 20 844.8 B |
-| **`.omni` delta frame** | **355.1 B (3.1× smaller)** | **3 420.9 B (6.1× smaller)** |
-| Bytes per process in the processes section | 6.4 B (231.9 B, 36.1 processes) | 4.1 B (3 230.9 B) |
-| Disks and sensors · scalars and timestamps · per-core CPU · framing | 51.0 · 45.3 · 20.9 · 6.0 B | 128.0 · 38.4 · 17.5 · 6.0 B |
+| Context-free encoding | 1 110.8 B | 20 844.8 B |
+| **`.omni` delta frame** | **355.1 B**<br><sub>3.1× smaller</sub> | **3 420.9 B**<br><sub>6.1× smaller</sub> |
+| Bytes per process (processes section) | 6.4 B<br><sub>231.9 B, 36.1 processes</sub> | 4.1 B<br><sub>3 230.9 B, 790 processes</sub> |
+| Disks and sensors | 51.0 B | 128.0 B |
+| Scalars and timestamps | 45.3 B | 38.4 B |
+| Per-core CPU | 20.9 B | 17.5 B |
+| Framing (length varint + CRC-32) | 6.0 B | 6.0 B |
 
-At 1 Hz, the Mac's frames come to about 11.7 MiB an hour. Each section's
+At 1 Hz, the Mac's frames come to about 11.7 MiB an hour. Each section's
 cost is measured by re-encoding the stream without that section, using
 [`measure`](docs/media/tools/capture/src/main.rs) in the capture tool:
 
 ```sh
-cd docs/media/tools/capture && cargo run --release -- measure /path/to/recording.omni
+cd docs/media/tools/capture
+cargo run -r -- measure \
+  /path/to/recording.omni
 ```
 
 > [!NOTE]
 > On another machine the ratio will differ: it depends mostly on how many processes change identity
-> between samples.
+> between samples. The Mac recording is not in the repository, because it lists the author's own
+> processes; the synthetic hour is regenerated by the [`synth` example](#make-your-own-synthetic-recording).
+> "Context-free" is the baseline against which delta coding is measured, not a general compressor:
+> `gzip -9` still halves the synthetic hour's file ([Design decisions](#-design-decisions)).
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#-the-omni-session-format">↑&nbsp;File&nbsp;format</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Reference
 
-Every flag, environment variable, key and mouse action, as implemented in
-[`cli.rs`](crates/omni-tui/src/cli.rs) and [`app/mod.rs`](crates/omni-tui/src/app/mod.rs).
+Every flag, environment variable, key and mouse action. Flags are defined in [`cli.rs`](crates/omni-tui/src/cli.rs) and listed by `omni --help`; keys and mouse actions are defined in [`app/mod.rs`](crates/omni-tui/src/app/mod.rs); `COLORTERM` and `TERM_PROGRAM` are read in
+[`ui/theme.rs`](crates/omni-tui/src/ui/theme.rs).
 
 ### Command line
 
-| Flag | Default | Accepts | What it does |
-|---|---|---|---|
-| `-i`, `--interval <ms>` | `1000` | 100 – 60 000 | sampling interval |
-| `--demo` | off | | observe the deterministic synthetic workstation; conflicts with `--replay` |
-| `--seed <n>` | `42` | u64 | seed for `--demo` |
-| `-r`, `--record <file>` | | path | tee every sample into a `.omni` recording; conflicts with `--replay` |
-| `--replay <file>` | | path | play a recording back at its recorded cadence |
-| `--speed <x>` | `1` | number | playback multiplier; zero, negative or NaN means 1 |
-| `--history <n>` | `600` | 16 – 100 000 | samples kept for charts and time travel |
-| `-t`, `--theme <name>` | `nebula` | `nebula` `aurora` `ember` `paper` | colour theme |
-| `--tree` | off | | start in process-tree view |
-| `--sort <key>` | `cpu` | `cpu` `mem` `pid` `name` | initial sort column |
-| `--color <depth>` | `auto` | `auto` `truecolor` `256` | colour depth |
-| `--export-svg <file>` | | path | render one frame headlessly and exit (synthetic source unless `--replay`) |
-| `--frames <n>` | `150` | | samples to collect before `--export-svg` renders |
-| `--rewind <n>` | `0` | | samples to travel back before rendering |
-| `--size <COLSxROWS>` | `164x50` | ≥ `20x8`; `x`, `X` or `×` | terminal size for `--export-svg` |
-| `--inspect <file>` | | path | print a statistical summary of a recording and exit; conflicts with `--replay`, `--record`, `--export-svg` |
-| `-h`, `--help` · `-V`, `--version` | | | |
+| Flag | What it does · default · accepts |
+|---|---|
+| `-i`<br>`--interval <ms>` | Sampling interval<br><sub>default `1000` · 100–⁠60 000</sub> |
+| `--demo` | Observe the deterministic synthetic workstation; conflicts with `--replay`<br><sub>default off</sub> |
+| `--seed <n>` | Seed for `--demo`<br><sub>default `42` · u64</sub> |
+| `-r`<br>`--record <file>` | Tee every sample into a `.omni` recording; conflicts with `--replay`<br><sub>path</sub> |
+| `--replay <file>` | Play a recording back at its recorded cadence<br><sub>path</sub> |
+| `--speed <x>` | Playback multiplier; zero, negative or NaN means 1<br><sub>default `1` · number</sub> |
+| `--history <n>` | Samples kept for charts and time travel<br><sub>default `600` · 16–⁠100 000</sub> |
+| `-t`<br>`--theme <name>` | Colour theme<br><sub>default `nebula` · `nebula` `aurora` `ember` `paper`</sub> |
+| `--tree` | Start in process-tree view<br><sub>default off</sub> |
+| `--sort <key>` | Initial sort column<br><sub>default `cpu` · `cpu` `mem` `pid` `name`</sub> |
+| `--color <depth>` | Colour depth<br><sub>default `auto` · `auto` `truecolor` `256`</sub> |
+| `--export-svg <file>` | Render one frame headlessly and exit (synthetic source unless `--replay`)<br><sub>path</sub> |
+| `--frames <n>` | Samples to collect before `--export-svg` renders<br><sub>default `150`</sub> |
+| `--rewind <n>` | Samples to travel back before rendering<br><sub>default `0`</sub> |
+| `--size <COLSxROWS>` | Terminal size for `--export-svg`<br><sub>default `164x50` · ≥ `20x8`; `x`, `X` or `×`</sub> |
+| `--inspect <file>` | Print a statistical summary of a recording and exit; conflicts with `--replay`, `--record`, `--export-svg`<br><sub>path</sub> |
+| `-h` `--help`<br>`-V`<br>`--version` | Print help or the version and exit |
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Environment
 
-| Variable | Effect |
-|---|---|
-| `COLORTERM` | containing `truecolor` or `24bit` forces truecolor under `--color auto`, overriding the Apple Terminal rule below; truecolor is the default anyway |
-| `TERM_PROGRAM=Apple_Terminal` | selects the 256-colour palette under `--color auto` unless `COLORTERM` says truecolor (Terminal.app mangles 24-bit escapes) |
-| `OMNI_MONKEY_CASES` | number of random sessions in the state-machine test (default 24; CI uses 2 000) |
+None of these is required.
+
+- **`COLORTERM`**: a value containing `truecolor` or `24bit` forces 24-bit colour under `--color auto`, even in Apple Terminal; elsewhere 24-bit colour is already the default.
+- **`TERM_PROGRAM`**: the value `Apple_Terminal` selects the 256-colour palette under `--color auto`, because, as the code's comment says, Apple Terminal
+  mangles 24-bit escapes. The 24-bit support reported for Apple Terminal in macOS 26 is untested here.
+- **`OMNI_MONKEY_CASES`**: sets the number of random sessions in the state-machine test (default 24; CI uses
+  2 000).
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Keyboard and mouse
 
-<table>
-<tr>
-<td valign="top">
-
-#### Processes
+Every action has a key. The help overlay (<kbd>?</kbd>) shows the main ones (15 rows: navigation,
+search, sorting, the tree, signals, time travel, the interval and the theme); this table is complete. Keys are case
+sensitive: <kbd>t</kbd> toggles the tree and <kbd>Shift</kbd>⁠+⁠<kbd>T</kbd> changes the theme.
 
 | Key | Action |
 |---|---|
+| **Processes** | |
 | <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>k</kbd> <kbd>j</kbd> | select |
 | <kbd>PgUp</kbd> <kbd>PgDn</kbd> | ± 10 rows |
-| <kbd>g</kbd> <kbd>G</kbd> | top / bottom |
+| <kbd>g</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>G</kbd> | top / bottom |
 | <kbd>/</kbd> | fuzzy search |
 | <kbd>s</kbd> | cycle sort |
-| <kbd>c</kbd> <kbd>m</kbd> <kbd>p</kbd> <kbd>n</kbd> | sort by cpu / mem / pid / name |
+| <kbd>c</kbd> <kbd>m</kbd> <kbd>p</kbd> <kbd>n</kbd> | sort by cpu / mem / pid / name; the active key again reverses the order |
 | <kbd>t</kbd> | process tree |
-| <kbd>x</kbd> <kbd>X</kbd> <kbd>K</kbd> <kbd>Delete</kbd> | signal prompt |
-
-</td>
-<td valign="top">
-
-#### Time travel
-
-| Key | Action |
-|---|---|
+| <kbd>x</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>X</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>K</kbd> <kbd>Delete</kbd> | signal prompt |
+| **Time travel** | |
 | <kbd>space</kbd> | pause / resume |
 | <kbd>←</kbd> <kbd>→</kbd> · <kbd>h</kbd> <kbd>l</kbd> | step one sample |
-| <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> · <kbd>H</kbd> <kbd>L</kbd> | step ten |
+| <kbd>Shift</kbd>⁠+⁠<kbd>←</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>→</kbd> · <kbd>Shift</kbd>⁠+⁠<kbd>H</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>L</kbd> | step ten |
 | <kbd>Home</kbd> | oldest sample |
 | <kbd>End</kbd> | back to live |
 | <kbd>Esc</kbd> | back to live, or clear the filter |
-
-#### View
-
-| Key | Action |
-|---|---|
+| **View** | |
 | <kbd>+</kbd> <kbd>=</kbd> · <kbd>-</kbd> <kbd>_</kbd> | interval up / down |
-| <kbd>T</kbd> | next theme |
+| <kbd>Shift</kbd>⁠+⁠<kbd>T</kbd> | next theme |
 | <kbd>?</kbd> <kbd>F1</kbd> | help |
 | <kbd>q</kbd> | quit |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | quit, from any mode |
-
-</td>
-</tr>
-</table>
-
-| In the search box | | In the signal prompt | |
-|---|---|---|---|
-| <kbd>Enter</kbd> | keep the filter | <kbd>y</kbd> <kbd>Y</kbd> <kbd>Enter</kbd> | SIGTERM |
-| <kbd>Esc</kbd> | clear it | <kbd>K</kbd> | SIGKILL |
-| <kbd>Backspace</kbd> · <kbd>Ctrl</kbd>+<kbd>W</kbd> · <kbd>Ctrl</kbd>+<kbd>U</kbd> | delete a character, word, line | <kbd>Esc</kbd> <kbd>n</kbd> <kbd>N</kbd> <kbd>q</kbd> | cancel |
-| <kbd>↑</kbd> <kbd>↓</kbd> | move the selection | | |
+| <kbd>Ctrl</kbd>⁠+⁠<kbd>C</kbd> | quit, from any mode |
+| **In the search box** | |
+| <kbd>Enter</kbd> | keep the filter |
+| <kbd>Esc</kbd> | clear it |
+| <kbd>Backspace</kbd> · <kbd>Ctrl</kbd>⁠+⁠<kbd>W</kbd> · <kbd>Ctrl</kbd>⁠+⁠<kbd>U</kbd> | delete a character, a word or the line |
+| <kbd>↑</kbd> <kbd>↓</kbd> | move the selection |
+| **In the signal prompt** | |
+| <kbd>y</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>Y</kbd> <kbd>Enter</kbd> | SIGTERM |
+| <kbd>Shift</kbd>⁠+⁠<kbd>K</kbd> | SIGKILL |
+| <kbd>Esc</kbd> <kbd>n</kbd> <kbd>Shift</kbd>⁠+⁠<kbd>N</kbd> <kbd>q</kbd> | cancel |
 
 **Mouse.** Click a process row to select it; click a chart to seek there; scroll over the table to
 move three rows; scroll over a chart to step one sample.
 
 > [!WARNING]
-> Interval keys are refused during `--replay`, which always plays at its recorded cadence (use
-> `--speed`).
+> Interval keys are refused during `--replay`; the replay keeps the recorded cadence, which only
+> `--speed` changes.
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Performance
 
+omni's cost per sample and per drawn frame: Criterion benchmarks first, then a live run measured
+with `ps`. A recording's size on disk
+is under [Where the bytes go](#where-the-bytes-go).
+
 **Environment.** Apple M4 MacBook Air (`Mac16,12`, 10 cores), macOS 26.6.2, rustc 1.87.0, Criterion
-0.5.1, `bench` profile (release with debug info), measured 2026-12-21.
+0.5.1, `bench` profile (the release settings), measured 2026-12-21.
 
 ```sh
-cargo bench --locked -p omni-core --bench core -p omni-collect --bench codec -p omni-tui --bench frame
+cargo bench --locked \
+  -p omni-core --bench core \
+  -p omni-collect --bench codec \
+  -p omni-tui --bench frame
 ```
 
 > [!WARNING]
 > Both runs below shared the machine with an unrelated process using up to six cores (load average
-> 27–73), and the two runs differ by up to 2.2×. Read them as an order of magnitude, and re-run on an
+> 27–⁠73), and the two runs differ by up to 2.2×. Read them as an order of magnitude, and re-run on an
 > idle machine before comparing.
 
-Per item, each bar runs orange up to the faster run and blue on to the slower:
+Time per item: each bar is orange up to the faster run, then pale blue on to the slower one.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"transparent","titleColor":"#707893","xAxisLabelColor":"#707893","xAxisTitleColor":"#707893","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#707893","yAxisTitleColor":"#707893","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#2563EB, #E07A06, #C2410C, #15803D, #0E7490, #B45309, #B91C1C, #9333EA"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#1C212A","titleColor":"#FFFFFF","xAxisLabelColor":"#FFFFFF","xAxisTitleColor":"#FFFFFF","xAxisTickColor":"#8B93B0","xAxisLineColor":"#8B93B0","yAxisLabelColor":"#FFFFFF","yAxisTitleColor":"#FFFFFF","yAxisTickColor":"#8B93B0","yAxisLineColor":"#8B93B0","plotColorPalette":"#BFDBFE, #FB923C, #C2410C, #4ADE80, #22D3EE, #FBBF24, #F87171, #C084FC"}},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}"}}%%
 xychart-beta horizontal
     accTitle: Benchmark results
-    accDescr: Nanoseconds per item, each bar orange to the faster run and blue on to the slower. Ring push 5.5 to 6.1. SlidingMax 6.6 to 9.3. Welford 7.6 to 13.0. P² p99 10.0 to 18.1. Braille cell 15.7 to 34.4. SpikeDetector 28.3 to 59.0. Fuzzy gchrnd 59.0 to 72.2. Fuzzy c 63.8 to 86.8.
+    accDescr: Nanoseconds per item, each bar orange to the faster run and pale blue on to the slower. Ring push 5.5 to 6.1. SlidingMax 6.6 to 9.3. Welford 7.6 to 13.0. P² p99 10.0 to 18.1. Braille cell 15.7 to 34.4. SpikeDetector 28.3 to 59.0. fuzzy gchrnd 59.0 to 72.2. fuzzy c 63.8 to 86.8.
     title "ns per item, lower is better"
     x-axis ["Ring push", "SlidingMax 600", "Welford", "P² p99", "Braille cell", "SpikeDetector", "fuzzy gchrnd", "fuzzy c"]
-    y-axis "ns" 0 --> 90
+    y-axis "ns" 0 --> 95
     bar [6.05, 9.34, 13.04, 18.06, 34.43, 58.96, 72.21, 86.83]
     bar [5.45, 6.64, 7.58, 9.98, 15.65, 28.25, 58.95, 63.80]
 ```
 
 <details>
-<summary>Static image of this chart, if your viewer cannot render xychart-beta</summary>
+<summary>Static image of the benchmark chart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/bench-ns-dark.svg">
-  <img src="docs/media/diagrams/bench-ns-light.svg" alt="Horizontal bar chart of nanoseconds per item over two runs, each bar orange up to the faster run and blue on to the slower: ring push 5.5 to 6.1, SlidingMax 6.6 to 9.3, Welford 7.6 to 13.0, P-squared 10.0 to 18.1, Braille cell 15.7 to 34.4, SpikeDetector 28.3 to 59.0, fuzzy gchrnd 59.0 to 72.2, fuzzy c 63.8 to 86.8.">
+  <img src="docs/media/diagrams/bench-ns-light.svg" alt="Horizontal bar chart of nanoseconds per item over two runs, each bar orange up to the faster run and pale blue on to the slower: Ring push 5.5 to 6.1, SlidingMax 6.6 to 9.3, Welford 7.6 to 13.0, P² p99 10.0 to 18.1, Braille cell 15.7 to 34.4, SpikeDetector 28.3 to 59.0, fuzzy gchrnd 59.0 to 72.2, fuzzy c 63.8 to 86.8.">
 </picture>
 
 </details>
 
-Every benchmark as Criterion medians; the first eight rows are the chart's:
+Criterion medians; the first eight rows are the chart's:
 
-| Benchmark | Work | Run 1 | Run 2 | Per item |
-|---|---|---:|---:|---:|
-| `Ring` push | 10 000 samples | 60.6 µs | 54.5 µs | 5.5–6.1 ns |
-| `SlidingMax`, window 600 | 10 000 samples | 66.4 µs | 93.4 µs | 6.6–9.3 ns |
-| `Welford` | 10 000 samples | 75.8 µs | 130.4 µs | 7.6–13.0 ns |
-| `P2Quantile`, p99 | 10 000 samples | 99.8 µs | 180.6 µs | 10.0–18.1 ns |
-| Braille area chart, 200 × 20 | 4 000 cells | 62.6 µs | 137.7 µs | 15.7–34.4 ns per cell |
-| `SpikeDetector` | 10 000 samples | 282.5 µs | 589.6 µs | 28.3–59.0 ns |
-| fuzzy score, needle `gchrnd` | 1 000 names | 59.0 µs | 72.2 µs | 59.0–72.2 ns per name |
-| fuzzy score, needle `c` | 1 000 names | 63.8 µs | 86.8 µs | 63.8–86.8 ns per name |
-| fuzzy score, needle `chr` | 1 000 names | 79.9 µs | 66.8 µs | 66.8–79.9 ns per name |
-| `.omni` encode | 600 frames | 1.75 ms | 1.50 ms | 2.5–2.9 µs per frame |
-| `.omni` decode + CRC check | 600 frames | 2.33 ms | 3.24 ms | 3.9–5.4 µs per frame |
-| `Model::update(Sample)` | 1 snapshot into a 600-sample history | 5.2 µs | 7.0 µs | |
-| full `view` + buffer diff, 120 × 36 | 1 frame | 0.23 ms | 0.33 ms | |
-| full `view` + buffer diff, 200 × 60 | 1 frame | 0.94 ms | 0.80 ms | |
+| Benchmark | Run 1 · run 2 | Per item |
+|---|---:|---:|
+| `Ring` push<br><sub>10 000 samples</sub> | 60.6 µs<br>54.5 µs | 6.1 ns<br>5.5 ns |
+| `SlidingMax`, window 600<br><sub>10 000 samples</sub> | 66.4 µs<br>93.4 µs | 6.6 ns<br>9.3 ns |
+| `Welford`<br><sub>10 000 samples</sub> | 75.8 µs<br>130.4 µs | 7.6 ns<br>13.0 ns |
+| `P2Quantile`, p99<br><sub>10 000 samples</sub> | 99.8 µs<br>180.6 µs | 10.0 ns<br>18.1 ns |
+| `BrailleCanvas` raster, 200 × 20<br><sub>4 000 cells, the bare canvas · per cell</sub> | 62.6 µs<br>137.7 µs | 15.7 ns<br>34.4 ns |
+| `SpikeDetector`<br><sub>10 000 samples</sub> | 282.5 µs<br>589.6 µs | 28.3 ns<br>59.0 ns |
+| fuzzy score, needle `gchrnd`<br><sub>1 000 names · per name</sub> | 59.0 µs<br>72.2 µs | 59.0 ns<br>72.2 ns |
+| fuzzy score, needle `c`<br><sub>1 000 names · per name</sub> | 63.8 µs<br>86.8 µs | 63.8 ns<br>86.8 ns |
+| fuzzy score, needle `chr`<br><sub>1 000 names · per name</sub> | 79.9 µs<br>66.8 µs | 79.9 ns<br>66.8 ns |
+| `.omni` encode<br><sub>600 frame payloads, no framing or CRC · per frame</sub> | 1.75 ms<br>1.50 ms | 2.9 µs<br>2.5 µs |
+| `.omni` read<br><sub>600 frames: framing, CRC, decode, plus a copy of the input · per frame</sub> | 2.33 ms<br>3.24 ms | 3.9 µs<br>5.4 µs |
+| `Model::update`<br><sub>one `Sample` into a 600-sample history</sub> | 5.2 µs<br>7.0 µs |  |
+| full `view` + buffer diff, 120 × 36<br><sub>1 frame of an unchanged model</sub> | 0.23 ms<br>0.33 ms |  |
+| full `view` + buffer diff, 200 × 60<br><sub>1 frame of an unchanged model</sub> | 0.94 ms<br>0.80 ms |  |
 
-**The budget.** At the default 1 Hz, the UI thread spends about 1 ms per second: one reducer call and
-one full 200 × 60 frame from the table above. The expensive part of a live sample is the
-operating system: refreshing ~790 processes through `sysinfo` took 96 ms of wall time on average on
-the laptop above (p50 96.5 ms, max 155 ms). That cost lands on the sampler's own thread, which is the
-reason it has one; the storage panel shows it as `collect`, and the header shows omni's own CPU,
-memory and frame-time p99 while it runs. Headless SVG renders have no terminal to time, so they leave
+**The budget.** On the synthetic workstation (33–⁠46 processes) at the default 1 Hz, the UI thread spends
+about 1 ms per second: one reducer call and one full 200 × 60 frame from the table above, drawn to a
+test buffer, so the terminal write is not included. On the Mac with about 790 processes, the recording's `collect` field gives the sampler's time
+alone. A whole live sample (processes, CPU, memory, network, disks and sensors through `sysinfo`)
+took 99 ms on average (p50 96.6 ms, max 155 ms) over the 30 samples that refreshed every process.
+The one sample after the 155 ms one reused the cached lists and took 0.9 ms. That is wall time on
+the sampler's own thread, which is why the sampler has one; what it costs in CPU is measured below.
+
+**omni's own cost, live.** On the same kind of Mac (an Apple M4 with about 850 processes, load
+average 11–⁠22), the release binary ran live at the default 1 Hz in a 200 × 60 pseudo-terminal for
+11½ minutes, past the 600 samples it keeps. Its CPU time grew by 26.7 s over 660 s: a mean of 4.0 % of one core, about 40 ms a second with the UI included (a reviewer's
+runs under heavier load measured 4.6–⁠4.9 %). Its memory footprint (macOS's
+`phys_footprint`, read with `footprint -p` every 30 s) grew by about 48 KiB per sample, from 7 MB
+after 10 s to 38 MB once the history was full, and stayed there: in line with the 56 B per process
+per retained sample under [Known limitations](#-known-limitations-and-roadmap).
+
+An earlier 12-minute run on about 830 processes (load average 3–⁠8), read with
+`ps -o %cpu=,rss=` every 10 s, averaged 3.4 % of one core in `ps`'s %cpu readings, which macOS computes as a decaying estimate
+(median 1.2 %, peak 35 %). Its resident size is no measure of the footprint on macOS, which compresses and
+pages out memory: it grew by about 50 KiB per sample to 28 MiB at about 4½ minutes, was 15.5 MiB 10 s
+later, stayed between 14 and 18 MiB until about 9 minutes and was back at 25.5 MiB at 12 minutes.
+
+The storage panel shows the sampler's time per sample as `collect`, and the header shows omni's own CPU, memory and frame-time
+p99 while it runs. Headless SVG renders have no terminal to time, so they leave
 the frame time out rather than invent one.
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Quality and correctness
 
-Four levels of tests, from unit tests up to fuzzing, and a seven-job CI.
+128 tests on three levels (117 unit, property and integration tests, plus 11 doctests; 127 on
+Windows, where the Unix-only signal test is compiled out), three fuzz
+targets above them and a seven-job CI.
 
 ```sh
-cargo test --workspace --all-targets --locked     # 117 unit, property and integration tests
-cargo test --workspace --doc --locked             # 11 doctests
-OMNI_MONKEY_CASES=2000 cargo test --profile deep -p omni-tui --test state_machine
+# 117 unit, property and
+# integration tests
+cargo test --workspace \
+  --all-targets --locked
+# 11 doctests
+cargo test --workspace --doc \
+  --locked
+# state machine, 2 000 sessions
+OMNI_MONKEY_CASES=2000 \
+  cargo test --profile deep \
+  -p omni-tui --test state_machine
 ```
 
 Many small tests at the base, fewer and broader ones above, generated inputs at the top:
@@ -1995,8 +2292,8 @@ block-beta
     columns 9
     space:3 fz["fuzz · 3 targets<br/>60 s each in CI"]:3 space:3
     space:2 e2e["end to end · 6<br/>CLI 4 · replay 1 · state machine 1,<br/>itself the 18th property test"]:5 space:2
-    space prop["property · 17 in-crate<br/>each against an oracle"]:7 space
-    unit["unit · 94 · and 11 doctests<br/>hand-picked examples, one function at a time"]:9
+    space prop["property · 17 in-crate<br/>each against an oracle<br/>or an invariant"]:7 space
+    unit["unit · 94, plus 11 doctests<br/>hand-picked examples, one function at a time"]:9
     class fz collect
     class e2e io
     class prop core
@@ -2009,76 +2306,98 @@ block-beta
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
+<sub>Here the hues are test levels, not crates: green unit tests, purple property tests, orange end to end
+and teal fuzzing.</sub>
+
 <details>
-<summary>Static image of this diagram, if your viewer cannot render block-beta</summary>
+<summary>Static image of the test pyramid, described in its alt text</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/test-pyramid-dark.svg">
-  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid. Bottom, widest: 94 unit tests and 11 doctests. Above: 17 in-crate property tests. Above: 6 end-to-end tests, 4 CLI, 1 replay equivalence and 1 state machine. Top: 3 fuzz targets run for 60 seconds each in CI.">
+  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid. Bottom, widest: 94 unit tests and 11 doctests. Above: 17 in-crate property tests, each against an oracle or an invariant. Above: 6 end-to-end tests: 4 CLI, 1 replay equivalence and 1 state machine, itself the 18th property test. Top: 3 fuzz targets run for 60 seconds each in CI.">
 </picture>
 
 </details>
 
 ### Property tests and their oracles
 
-Each property pits an algorithm against a naive oracle or an invariant, explained with its algorithm; proptest shrinks any failure
-to a minimal case, whose seed is then committed.
+Every property below pits an algorithm against a naive oracle or an invariant. A line gives the
+module, its properties and, after the arrow, the oracle or the deep dive that explains it. When a property fails, `proptest` shrinks the input to a
+minimal case and saves it in `proptest-regressions/`.
 
-| Module | Property | Oracle or invariant, or where it is explained |
-|---|---|---|
-| [`ring`](crates/omni-core/src/ring.rs) | `behaves_like_bounded_deque` | [Rings and sliding windows](#rings-and-sliding-windows) |
-| [`window`](crates/omni-core/src/window.rs) | `matches_brute_force` | [Rings and sliding windows](#rings-and-sliding-windows) |
-| [`stats`](crates/omni-core/src/stats.rs) | `welford_matches_two_pass` · `merge_is_equivalent_to_concatenation` · `ewma_stays_within_observed_range` | [Moments](#moments-without-storage) |
-| [`quantile`](crates/omni-core/src/quantile.rs) | `estimate_is_bounded_by_extremes` · `markers_stay_sorted` | [Quantiles](#quantiles-without-samples) |
-| [`fuzzy`](crates/omni-core/src/fuzzy.rs) | `positions_spell_the_needle` · `non_subsequences_never_match` | [Fuzzy search](#fuzzy-search) |
-| [`braille`](crates/omni-core/src/braille.rs) | `line_lights_both_endpoints_and_is_connected` | [Braille charts](#braille-charts) |
-| [`math`](crates/omni-core/src/math.rs) | `sqrt_is_correctly_rounded` · `abs_matches_std` | [sqrt](#a-correctly-rounded-square-root-without-std); `f64::abs` |
-| [`codec`](crates/omni-core/src/codec.rs) | `uvarint_roundtrip` · `mixed_stream_roundtrip` · `decoder_never_panics` | identity; no panic |
-| [`recording`](crates/omni-collect/src/recording.rs) | `arbitrary_sessions_roundtrip` · `garbage_never_panics` (128 cases each) | `decode(encode(s)) == s` over whole sessions; no panic |
-| [`state_machine`](crates/omni-tui/tests/state_machine.rs) | `random_sessions_preserve_every_invariant` | the invariants below |
+- [`ring`](crates/omni-core/src/ring.rs): `behaves_like_bounded_deque` → [Rings and sliding windows](#rings-and-sliding-windows)
+- [`window`](crates/omni-core/src/window.rs): `matches_brute_force` → [Rings and sliding windows](#rings-and-sliding-windows)
+- [`stats`](crates/omni-core/src/stats.rs): `welford_matches_two_pass` · `merge_is_equivalent_to_concatenation` · `ewma_stays_within_observed_range` → [Moments](#moments-without-storage)
+- [`quantile`](crates/omni-core/src/quantile.rs): `estimate_is_bounded_by_extremes` · `markers_stay_sorted` → [Quantiles](#quantiles-without-samples)
+- [`fuzzy`](crates/omni-core/src/fuzzy.rs): `positions_spell_the_needle` · `non_subsequences_never_match` → [Fuzzy search](#fuzzy-search)
+- [`braille`](crates/omni-core/src/braille.rs): `line_lights_both_endpoints_and_is_connected` → [Braille charts](#braille-charts)
+- [`math`](crates/omni-core/src/math.rs): `sqrt_is_correctly_rounded` · `abs_matches_std` → [sqrt](#a-correctly-rounded-square-root-without-std); `f64::abs`
+- [`codec`](crates/omni-core/src/codec.rs): `uvarint_roundtrip` · `mixed_stream_roundtrip` · `decoder_never_panics` → identity; no panic
+- [`recording`](crates/omni-collect/src/recording.rs): `arbitrary_sessions_roundtrip` · `garbage_never_panics` (128 cases each) → `decode(encode(s)) == s` over whole sessions; no panic
+- [`state_machine`](crates/omni-tui/tests/state_machine.rs): `random_sessions_preserve_every_invariant` → the invariants below
 
 <a name="the-reducer-under-random-abuse"></a>**The reducer under random abuse.** The state-machine test drives the model with long random
-interleavings of keystrokes, clicks and scrolls (routed through the real hit map of the last rendered
-frame), samples, ticks, source exhaustion and terminal resizes, renders after every step, and checks:
-the cursor never dangles; the selected row *is* the selected process; the theme index stays in range;
-history never exceeds its capacity; a synthetic machine is never signalled and its confirm prompt
-never opens; and only <kbd>q</kbd> quits (the generated actions never include <kbd>Ctrl</kbd>+<kbd>C</kbd>). On its first run it found a real bug
+interleavings of keystrokes, clicks, scrolls, samples, ticks, source exhaustion and terminal resizes.
+Clicks and scrolls go through the real hit map of the last rendered frame. After every step it checks that:
+
+- the cursor never dangles;
+- the selected row *is* the selected process;
+- the theme index stays in range;
+- history never exceeds its capacity;
+- the synthetic workstation is never signalled and its signal prompt never opens;
+- only <kbd>q</kbd> quits (the generated actions never include <kbd>Ctrl</kbd>⁠+⁠<kbd>C</kbd>).
+
+Then it draws the frame, so a panic while drawing fails the test too.
+
+On its first run it found a real bug
 ([`ca268a8`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/ca268a8)): `bool::then_some`
-evaluates its argument eagerly, so `rows.len() - 1` underflowed whenever the table was empty, which
-meant a search with no matches crashed debug builds. It is now a committed regression seed, and the
-`deep` profile exists so that long randomised runs are fast *and* still trap on overflow.
+evaluates its argument eagerly, so `rows.len() - 1` underflowed whenever the table was empty: pressing `j` before the first sample, or a search with no
+matches, panicked debug builds; release builds, which do not check for
+overflow, wrapped and then discarded the value. The failing case is now a committed regression seed
+(`state_machine.proptest-regressions`).
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### Fuzzing
 
-| Target | Input | Must hold |
-|---|---|---|
-| [`decode_recording`](fuzz/fuzz_targets/decode_recording.rs) | arbitrary bytes; half of the inputs get a valid signature so the fuzzer reaches frame decoding | never panic, hang or over-allocate |
-| [`fuzzy_match`](fuzz/fuzz_targets/fuzzy_match.rs) | a needle (≤ 16 chars) and a haystack (≤ 256) | match iff a naive folded subsequence test matches; positions strictly increase and spell the needle |
-| [`varint`](fuzz/fuzz_targets/varint.rs) | arbitrary bytes | every decoded varint re-encodes to the same length and value, signed and unsigned; string decoding never panics |
+Fuzzing feeds arbitrary bytes to the parsers and the matcher through three libFuzzer targets. CI
+starts each from an empty corpus (the corpus is git-ignored), so a passing job means 60 seconds
+without a failure, not broad coverage.
+
+- [`decode_recording`](fuzz/fuzz_targets/decode_recording.rs). *Input:* arbitrary bytes; half of the inputs get a valid signature so the fuzzer reaches frame decoding. *Must hold:* never panic, hang or over-allocate.
+- [`fuzzy_match`](fuzz/fuzz_targets/fuzzy_match.rs). *Input:* a needle (≤ 16 characters) and a haystack (≤ 256). *Must hold:* match iff a naive folded subsequence test matches; positions strictly increase and spell the needle.
+- [`varint`](fuzz/fuzz_targets/varint.rs). *Input:* arbitrary bytes. *Must hold:* every unsigned varint decoded from the input re-encodes in the byte count `uvarint_len` predicts and decodes to the same value; that value survives a zig-zag round trip as a signed integer; string decoding never panics. Overlong encodings are accepted, not rejected.
 
 ```sh
-rustup toolchain install nightly && cargo install cargo-fuzz
-cd fuzz && cargo +nightly fuzz run decode_recording -- -max_total_time=60 -max_len=8192
+rustup toolchain install nightly
+cargo install cargo-fuzz
+cd fuzz
+cargo +nightly fuzz run \
+  decode_recording -- \
+  -max_total_time=60 \
+  -max_len=8192
 ```
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ### End-to-end equivalence
 
 [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs) records a demo session through
-the real sampler thread, replays the file through a second sampler, and requires the two sessions to
+the real sampler thread, replays the file through a second sampler and requires the two sessions to
 agree. The replay may stop one frame short, so everything is compared over the frames both have.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart TB
     accTitle: The replay equivalence test
-    accDescr: A synthetic source feeds a sampler with a recorder into model A and session.omni. A replay source reads the file through a second sampler into model B. The test requires the same host header, bit-identical snapshots, the same mean, p95 and peak of CPU, memory and download, the same anomaly titles and process panel, and a file under 400 bytes per frame.
+    accDescr: A synthetic source feeds a sampler with a recorder into model A and session.omni. A replay source reads the file through a second sampler into model B. The test requires the same host header, equal snapshots, the same mean, p95 and peak of CPU, memory and download, the same anomaly titles, the same rendered text below the header and a file under 400 bytes per frame.
     syn["SyntheticSource"] --> s1["Sampler + recorder"]
     s1 --> m1["Model A"]
     s1 --> f[("session.omni")]:::io
     f --> rp["ReplaySource"] --> s2["Sampler"] --> m2["Model B"]
     m1 --> cmp{{"compare"}}
     m2 --> cmp
-    cmp --> eq["same host header<br/>same snapshots, bit for bit<br/>same mean, p95, peak<br/>(CPU, memory, download)<br/>same anomaly titles<br/>same process panel<br/>file < 400 B per frame"]:::tui
+    cmp --> eq["same host header<br/>same snapshots (==)<br/>same mean, p95, peak<br/>(CPU, memory, download)<br/>same anomaly titles<br/>same screen text below the header<br/>file < 400 B per frame"]:::tui
     class syn,s1,rp,s2 collect
     class m1,m2 tui
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
@@ -2089,25 +2408,29 @@ flowchart TB
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
+<sub>Teal is `omni-collect` (the sources and samplers); green is `omni-tui` (both models and the checks).</sub>
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
 ### Continuous integration
 
-Seven jobs run on every push to `main` and every pull request ([`ci.yml`](.github/workflows/ci.yml)),
-with `RUSTFLAGS=-D warnings` and `RUSTDOCFLAGS=-D warnings`.
+Every push to `main` and every pull request starts seven jobs ([`ci.yml`](.github/workflows/ci.yml));
+the OS and fuzz-target matrices expand them to 11 runs. They build with `RUSTFLAGS=-D warnings`
+and `RUSTDOCFLAGS=-D warnings`; the nightly fuzz build clears `RUSTFLAGS`.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.edgeLabel p{padding:1px 6px !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
 flowchart LR
     accTitle: CI jobs
-    accDescr: A push to main or a pull request starts seven jobs: lint, drawn red because it fails, tests on Ubuntu, macOS and Windows, the state machine with 2000 sessions under the deep profile, an MSRV check on 1.87, a no_std build of omni-core for thumbv7em-none-eabihf, 60 seconds of fuzzing for each of three targets on nightly, and benchmark compilation.
+    accDescr: A push to main or a pull request starts seven jobs, 11 runs with the matrices. One is lint, which fails on every run so far. Tests on Ubuntu, macOS and Windows. The state machine with 2 000 sessions under the deep profile. An MSRV check on 1.87. A no_std build of omni-core for thumbv7em-none-eabihf. Benchmark compilation. Sixty seconds of fuzzing for each of three targets on nightly.
     push(["push to main<br/>pull request"]) --> lint & test & monkey & msrv & nostd & fuzz & bench
-    lint["lint · fmt, clippy pedantic, doc"]
-    test["test · ubuntu, macOS, windows<br/>all targets + doctests"]
+    lint["lint ✗ · fmt, Clippy pedantic, doc"]
+    test["test · Ubuntu, macOS, Windows<br/>all targets + doctests"]
     monkey["state machine · 2 000 sessions, --profile deep"]
     msrv["MSRV · cargo check on 1.87"]
     nostd["no_std · omni-core for thumbv7em-none-eabihf"]
     fuzz["fuzz · nightly, 60 s each<br/>decode_recording, fuzzy_match, varint"]
     bench["bench · every suite compiles"]
-    class test,monkey,msrv,nostd,fuzz,bench tui
     class lint bad
     classDef tui fill:#047857,stroke:#4ADE80,color:#FFFFFF
     classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
@@ -2117,109 +2440,126 @@ flowchart LR
     classDef ext fill:#3A4260,stroke:#5B6482,color:#FFFFFF,stroke-dasharray:4 3
 ```
 
-Run [50771616667](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/runs/50771616667)
-(commit `5add7fa`, UTC), laid out in time. The three later runs on `main`, up to `574c800`, ended the
-same way:
+<sub>Red, marked ✗, is the job that fails; the slate jobs pass (the Gantt below draws them green).</sub>
+
+Run [50771616667](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/runs/50771616667) on
+commit `5add7fa`, laid out in minutes past 09:00 UTC; green jobs passed and the red one, marked ✗, failed:
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","sectionBkgColor":"#8B93B01F","altSectionBkgColor":"#8B93B00A","sectionBkgColor2":"#8B93B01F","taskBkgColor":"#0E7490","taskBorderColor":"#5EE7FF","taskTextColor":"#FFFFFF","taskTextLightColor":"#FFFFFF","taskTextDarkColor":"#FFFFFF","taskTextOutsideColor":"#707893","taskTextClickableColor":"#FFFFFF","activeTaskBkgColor":"#0E7490","activeTaskBorderColor":"#5EE7FF","doneTaskBkgColor":"#047857","doneTaskBorderColor":"#4ADE80","critBkgColor":"#BE123C","critBorderColor":"#FF4D6D","gridColor":"#8B93B055","todayLineColor":"transparent"},"gantt":{"fontSize":15,"sectionFontSize":15,"barHeight":26,"barGap":6,"leftPadding":70},"themeCSS":".tick text{font-size:14px !important;fill:#707893 !important}"}}%%
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","sectionBkgColor":"#8B93B01F","altSectionBkgColor":"#8B93B00A","sectionBkgColor2":"#8B93B01F","taskBkgColor":"#0E7490","taskBorderColor":"#5EE7FF","taskTextColor":"#FFFFFF","taskTextLightColor":"#FFFFFF","taskTextDarkColor":"#FFFFFF","taskTextOutsideColor":"#707893","taskTextClickableColor":"#FFFFFF","activeTaskBkgColor":"#0E7490","activeTaskBorderColor":"#5EE7FF","doneTaskBkgColor":"#047857","doneTaskBorderColor":"#4ADE80","critBkgColor":"#BE123C","critBorderColor":"#FF4D6D","gridColor":"#8B93B055","todayLineColor":"transparent"},"gantt":{"fontSize":15,"sectionFontSize":15,"barHeight":26,"barGap":6,"leftPadding":100},"themeCSS":".grid .tick line{stroke:#8B93B0 !important;stroke-opacity:.35 !important}.grid path{stroke-width:0 !important}.tick text,.titleText,.taskTextOutsideRight,.taskTextOutsideLeft,.sectionTitle{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}"}}%%
 gantt
     accTitle: Timing of one CI run
     accDescr: no_std, MSRV, Ubuntu and lint finish within half a minute, lint failing. The state machine, bench and Windows take one to two minutes. macOS starts five minutes late and takes one minute. The three fuzz targets run about two minutes each.
-    title CI run 50771616667 on 5add7fa (UTC, mm:ss past 09:00)
     dateFormat HH:mm:ss
-    axisFormat %M:%S
+    axisFormat %M
+    tickInterval 2minute
     section quick
     no_std            :done, 09:36:58, 09:37:08
     MSRV              :done, 09:36:59, 09:37:16
-    ubuntu            :done, 09:36:58, 09:37:26
+    Ubuntu            :done, 09:36:58, 09:37:26
     lint ✗            :crit, 09:36:59, 09:37:27
     section heavier
     state machine     :done, 09:37:09, 09:38:13
     bench             :done, 09:36:58, 09:38:25
-    windows           :done, 09:36:54, 09:38:32
+    Windows           :done, 09:36:54, 09:38:32
     macOS             :done, 09:41:55, 09:42:55
     section fuzz
-    decode_recording  :done, 09:36:57, 09:38:44
-    fuzzy_match       :done, 09:37:10, 09:39:18
+    decode            :done, 09:36:57, 09:38:44
+    fuzzy             :done, 09:37:10, 09:39:18
     varint            :done, 09:36:58, 09:39:16
 ```
 
 > [!WARNING]
-> In that run every job passed except **lint**: a newer stable Clippy reports
-> `clippy::needless_range_loop` at
-> [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256), and `-D warnings` turns it into a
-> failure. Live status:
+> No run on `main` has passed yet: every one so far has failed **lint**. The first four, from
+> `d8bb3be` to `0639112`, stopped on Clippy lints in `omni-core` that
+> [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; the five
+> since stopped on the one under [Known limitations](#-known-limitations-and-roadmap). In the first run
+> macOS was also cancelled; in every run since, all the other jobs passed. Live status:
 > [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
-There is no Miri job: the three omni crates forbid `unsafe`, so their own code has no undefined
-behaviour for it to find ([`282db5d`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/282db5d)).
+There is no Miri job: the three omni crates forbid `unsafe`, so Miri would only exercise the
+`unsafe` code inside their dependencies ([`282db5d`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/282db5d)).
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Accessibility
 
-What omni does for people who can't rely on colour, a mouse or a large screen, and what it does not
+What omni does for people who cannot rely on colour, a mouse or a large screen, and what it does not
 do yet.
 
-| Need | What omni does |
+| Need | What omni, or this page, does |
 |---|---|
-| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are `▾` marks; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). |
-| Light backgrounds | The `paper` theme is designed for light terminals; `T` switches theme live. |
+| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are marked on the CPU chart with `▾`; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). |
+| Light backgrounds | The `paper` theme is designed for light terminals; <kbd>Shift</kbd>+<kbd>T</kbd> switches theme live. |
 | Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback); every RGB value is quantised in one post-pass. |
-| No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> lists every binding. |
+| No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> shows the main keys, and [Keys](#keyboard-and-mouse) lists all of them. |
 | Small terminals | A [compact layout](#rendering-and-svg-export) and a clear message, not a garbled screen, when the terminal is too small. |
-| Motion | The terminal UI moves only when data does. The README banner's animation stops under `prefers-reduced-motion`, and the demo's key moments (pause, time travel, search, every theme, the tree) also appear as stills in the [Gallery](#-gallery). The demo animation itself has no pause control on GitHub; the stills are the alternative. |
-| Images on this page | Every informative image has alt text; decorative icons and dividers have an empty one. The banner, stat cards, divider and diagram fallbacks come in light and dark variants; screenshots show the terminal as it is. |
-| Diagrams | 28 of the 34 carry an accessible title and description. Mermaid has no syntax for them in mindmap, block and sankey diagrams, so those six are introduced by the sentence above them and each has a static image with alt text. Matched letters in the fuzzy-search diagram carry a ✓, the failing CI job is red *and* labelled, and every two-run chart has a table beside it with both numbers. |
-| Contrast | Text inside diagram nodes and on pie slices is white on fills of 5.0:1 or better. Text drawn on the page background is #707893: 4.38:1 on white and 4.32:1 on GitHub's dark background, the most one colour can reach on both (4.5:1 on both is impossible), so it falls a little short of WCAG AA for body text. Sankey labels are bold 19 px on bands faint enough to keep 3.1:1 on both, which meets AA for large text. |
+| Reduced motion | The terminal UI moves only when data does. Under `prefers-reduced-motion` the README banner stops and the demo animation is replaced by a still of the same screen; the demo's key moments (pause, time travel, search, every theme, the tree) are also stills in the [Gallery](#-gallery). Without that setting the animation has no pause control on GitHub. |
+| Reading this page | Every informative image has alt text or a text description; diagram text meets WCAG contrast on both GitHub themes at desktop width (4.5:1, or 3:1 for large text); on a phone the diagrams scale down with the column, and the grey labels drawn on the page fall below large-text size. Details in the fold below. |
 
 > [!NOTE]
-> Not supported yet: the `NO_COLOR` convention, and screen readers (a full-screen terminal UI redraws
-> cells rather than emitting text a screen reader can follow). `omni --inspect` prints plain text and
+> Not supported yet: the `NO_COLOR` convention and screen readers (a full-screen terminal UI redraws
+> cells rather than emitting text a screen reader can follow). omni's secondary text uses each theme's
+> muted colour: 2.1–⁠2.6:1 against its panels and the screen background, and 1.7–⁠2.0:1 on the selected
+> row, below WCAG's 4.5:1. That covers omni's own CPU, memory and frame time in the header, the footer's
+> sample counter, the storage panel's `collect` line, network scales, chart scales, the stat keys under
+> the CPU chart, the window length, unsorted column headers, tree guides, process ages, idle CPU%,
+> inspector field names, core numbers, event times and the empty-state messages. Events after the time cursor fade
+> further in the dark themes. `omni --inspect` prints plain text and
 > is the accessible way to read a recording.
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<details>
+<summary>How this page is made accessible</summary>
+
+| Item | What this page does |
+|---|---|
+| Images | Every informative image has alt text; decorative icons and the divider have an empty one. The banner, stat cards, divider and diagram fallbacks come in light and dark variants, and the banner, stat cards and demo also in a narrow one for phones; screenshots show the terminal as it is. |
+| Diagrams | 28 of the 35 carry an accessible title and description that reaches screen readers. Mermaid has no syntax for them in mind maps, block diagrams and Sankey diagrams, and its timeline renderer drops them, so each of those seven has a text-description fold under it; the six with a static image use the description as their alt text. Matched letters in the fuzzy-search diagram carry a ✓, and every two-run chart has a table beside it with both numbers. |
+| Contrast | Text inside diagram nodes and on pie slices is white on fills of 5.0:1 or better. No one text colour reaches 4.5:1 on both white and GitHub's dark background (the best grey manages about 4.3:1). So charts and the messages of both sequence diagrams sit on a dark card of their own, with light text at 13:1 or better. All other text drawn straight on the page (pie legends, Sankey labels, Gantt labels and the packet title) is large text (20 px bold, or 21 px in the Sankey, at desktop width) in a mid grey: 4.3:1 on either page, 3.7:1 on the Gantt's section bands and at least 3.1:1 over the Sankey's translucent bands, where large text needs 3:1. On a phone the diagrams scale down with the column and these labels fall below large-text size; each diagram's description or text fold carries the same content. Subgraph titles are white on a `#4B5580` label (7.2:1). Message labels in the sequence diagrams carry an outline in the card's own colour, so a lifeline stops short of the text instead of crossing it. |
+
+</details>
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Design decisions
 
-| Decision | Why | Cost accepted | Held by |
-|---|---|---|---|
-| Algorithms in a `no_std`, dependency-free crate | testable in isolation, portable, no supply chain | `sqrt` and `abs` written by hand | CI `no-std` job; `sqrt` property test |
-| Sampling on its own thread | a slow `sysinfo` refresh never blocks a key | a second thread and two channels | `drop_never_deadlocks_even_when_the_ui_stops_reading` |
-| Quantise at the source | recordings are exactly lossless; replay equals live | values stored to 0.01 % and 0.1 °C | `arbitrary_sessions_roundtrip`, replay equivalence |
-| The cursor is a sequence number | survives eviction and new samples | a clamp on every eviction | `evicted_cursor_is_clamped`, state machine |
-| Score before learning | a spike can't hide in its own baseline | one extra comparison | `sustained_burst_reports_once` |
-| Delta frames instead of a general compressor | no dependency, frame-by-frame streaming, crash-safe tail | no random access: a reader decodes from the start | `delta_frames_are_small`, `truncated_recording_recovers_intact_frames` |
-| One `write_all` and flush per frame | a crash leaves at most one partial frame | a syscall per sample | `truncated_recording_recovers_intact_frames` |
-| Hand-written widgets | Braille crests, merged heatmaps, word-wise degradation | more code than a widget library | widget unit tests, SVG determinism |
-| Identity is `(pid, start_time)` | PID reuse can't redirect a signal or the selection | a start-time lookup before signalling | `only_signals_the_original_process` |
-| `deep` profile instead of Miri | see [the state-machine test](#the-reducer-under-random-abuse) and [CI](#continuous-integration) | a third build profile | CI state-machine job |
+- **Algorithms in a `no_std`, dependency-free crate.** *Why:* testable in isolation, portable, no supply chain. *Cost:* `sqrt` and `abs` written by hand. *Held by:* CI `no-std` job; `sqrt` property test.
+- **Sampling on its own thread.** *Why:* a slow `sysinfo` refresh never blocks a key. *Cost:* a second thread and two channels. *Held by:* `drop_never_deadlocks_even_when_the_ui_stops_reading`.
+- **Quantisation at the source.** *Why:* recordings are lossless; replay equals live. *Cost:* values stored to 0.01 % and 0.1 °C. *Held by:* `arbitrary_sessions_roundtrip`, replay equivalence.
+- **A sequence number as the cursor.** *Why:* survives eviction and new samples. *Cost:* a clamp on every eviction. *Held by:* `evicted_cursor_is_clamped`, state machine.
+- **Scoring before learning.** *Why:* a spike cannot hide in its own baseline. *Cost:* one extra comparison. *Held by:* `drops_need_bidirectional_mode` (the reported baseline is the value before the spike).
+- **Delta frames instead of a general compressor.** *Why:* no dependency, frame-by-frame streaming, crash-safe tail. *Cost:* no random access (a reader decodes from the start), a damaged frame ends the readable stream (no resynchronisation) and the file is still compressible: `gzip -9` halves the synthetic hour (1 279 255 to 646 101 bytes) and `xz -9` takes it to 487 220. *Held by:* `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
+- **One `write_all` and flush per frame.** *Why:* if omni crashes, at most one partial frame is left; omni does not `fsync`, so a power loss or
+kernel panic can lose what the OS had not yet written. *Cost:* a syscall per sample. *Held by:* `truncated_recording_recovers_intact_frames`.
+- **Hand-written widgets.** *Why:* Braille crests, merged heatmaps, layouts that drop whole pieces. *Cost:* more code than a widget library. *Held by:* widget unit tests, SVG determinism.
+- **`(pid, start_time)` as identity.** *Why:* a re-sort or a new process cannot redirect a signal or the selection, and PID reuse is caught
+unless it happens within the same second ([the limit](#signals-that-guard-against-pid-reuse)). *Cost:* a start-time lookup before signalling. *Held by:* `only_signals_the_original_process`.
+- **A `deep` profile, and no Miri.** *Why:* release-speed runs that still trap on overflow and debug assertions; Miri checks for undefined behaviour, which forbidden `unsafe` rules out in omni's own code ([Continuous integration](#continuous-integration)). *Cost:* a third build profile. *Held by:* the CI [state-machine job](#the-reducer-under-random-abuse).
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Lineage
 
-omni stands on published work; each algorithm's module documentation names its source, and so does
-this list.
+omni stands on published work. The module documentation of most algorithms names its source; this
+table names all of them.
 
-| Used in | Idea | Source |
-|---|---|---|
-| `stats::Welford` | one-pass mean and variance | Welford, 1962<sup>[1](#ref-welford)</sup> |
-| `stats::Welford::merge` | parallel combination of moments | Chan, Golub and LeVeque, 1979<sup>[2](#ref-chan)</sup> |
-| `stats::EwmStats` | incremental weighted variance | West, 1979<sup>[3](#ref-west)</sup> |
-| `quantile::P2Quantile` | quantiles without storing observations | Jain and Chlamtac, 1985<sup>[4](#ref-p2)</sup> |
-| `fuzzy::FuzzyMatcher` | optimal fuzzy alignment and its bonuses | fzy, John Hawthorn<sup>[5](#ref-fzy)</sup> |
-| `ui::theme` gradients | a perceptual colour space | Ottosson, 2020<sup>[6](#ref-oklab)</sup> |
-| `rng::Pcg32` | permuted congruential generator | O'Neill, 2014<sup>[7](#ref-pcg)</sup> |
-| `rng` bounded integers | multiply-shift with rejection | Lemire, 2019<sup>[8](#ref-lemire)</sup> |
-| `rng::mix64` | SplitMix64 finaliser | Steele, Lea and Flood, 2014<sup>[9](#ref-splitmix)</sup> |
-| `braille` lines | integer line rasterisation | Bresenham, 1965<sup>[10](#ref-bresenham)</sup> |
-| `ui::theme::to_ansi256` | low-cost weighted colour distance ("redmean") | Riemersma, CompuPhase<sup>[11](#ref-redmean)</sup> |
-| `codec` | LEB128 varints; zig-zag signed coding; reflected CRC-32 (0xEDB88320) | DWARF; Protocol Buffers; IEEE 802.3 |
-| `recording::MAGIC` | the `0x89` high-bit signature byte | the PNG specification<sup>[12](#ref-png)</sup> |
-| `app` | Model · update · view | The Elm Architecture<sup>[13](#ref-elm)</sup> |
-| `synthetic` load averages | 1-, 5- and 15-minute exponential decay | the Linux scheduler's load average |
+| Idea, and where omni uses it | Source |
+|---|---|
+| one-pass mean and variance<br>`Welford` | Welford, 1962<sup>[1](#ref-welford)</sup> |
+| parallel combination of moments<br>`Welford::merge` | Chan, Golub and LeVeque, 1979<sup>[2](#ref-chan)</sup> |
+| incremental weighted variance<br>`EwmStats` | West, 1979<sup>[3](#ref-west)</sup>; Finch, 2009<sup>[14](#ref-finch)</sup> |
+| quantiles without storing observations<br>`P2Quantile` | Jain and Chlamtac, 1985<sup>[4](#ref-p2)</sup> |
+| optimal fuzzy alignment and its bonuses<br>`FuzzyMatcher` | fzy, John Hawthorn<sup>[5](#ref-fzy)</sup> |
+| a perceptual colour space<br>`ui::theme` gradients | Ottosson, 2020<sup>[6](#ref-oklab)</sup> |
+| permuted congruential generator<br>`rng::Pcg32` | O'Neill, 2014<sup>[7](#ref-pcg)</sup> |
+| multiply-shift with rejection<br>`rng` bounded integers | Lemire, 2019<sup>[8](#ref-lemire)</sup> |
+| SplitMix64 finaliser<br>`rng::mix64` | Steele, Lea and Flood, 2014<sup>[9](#ref-splitmix)</sup> |
+| integer line rasterisation<br>`braille` lines | Bresenham, 1965<sup>[10](#ref-bresenham)</sup> |
+| low-cost weighted colour distance ("redmean")<br>`theme::to_ansi256` | Riemersma, CompuPhase<sup>[11](#ref-redmean)</sup> |
+| LEB128 varints; zig-zag signed coding; reflected CRC-32 (0xEDB88320)<br>`codec` | DWARF; Protocol Buffers; IEEE 802.3 |
+| the `0x89` high-bit signature byte<br>`recording::MAGIC` | the PNG specification<sup>[12](#ref-png)</sup> |
+| Model · update · view<br>`app` | The Elm Architecture<sup>[13](#ref-elm)</sup> |
+| 1-, 5- and 15-minute exponential decay<br>`synthetic` load averages | the Linux scheduler's load average |
 
 ### References
 
@@ -2236,40 +2576,45 @@ this list.
 11. <a name="ref-redmean"></a>Thiadmer Riemersma, "Colour metric", CompuPhase, <https://www.compuphase.com/cmetric.htm>.
 12. <a name="ref-png"></a>W3C, *Portable Network Graphics (PNG) Specification*, section "PNG signature".
 13. <a name="ref-elm"></a>Evan Czaplicki, The Elm Architecture, <https://guide.elm-lang.org/architecture/>.
+14. <a name="ref-finch"></a>Tony Finch, "Incremental calculation of weighted mean and variance", University of Cambridge Computing Service, 2009.
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Codebase
 
-45 Rust files; about a quarter of the code is tests.
+The three crates and the fuzz targets hold 45 Rust files (the capture tool under `docs/media/tools`
+is not counted); about a quarter of their code lines (1 831 of 7 687, blanks and comments aside) are
+tests. No line is `unsafe`: each library crate declares `#![forbid(unsafe_code)]`, and the workspace's lint
+table forbids it everywhere, the binary included. `omni-core` has no dependencies
+outside its tests.
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","pie1":"#2563EB","pie2":"#7C3AED","pie3":"#C2410C","pie4":"#15803D","pie5":"#0E7490","pieTitleTextColor":"#707893","pieSectionTextColor":"#FFFFFF","pieLegendTextColor":"#707893","pieStrokeColor":"#0D1117","pieStrokeWidth":"1px","pieOuterStrokeColor":"#8B93B0","pieOuterStrokeWidth":"1px","pieOpacity":"1"}}}%%
-pie showData
+%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","pie1":"#1D4ED8","pie2":"#C2410C","pie3":"#6D28D9","pie4":"#047857","pie5":"#0E7490","pieTitleTextColor":"#707893","pieSectionTextColor":"#FFFFFF","pieLegendTextColor":"#707893","pieStrokeColor":"#8B93B0","pieStrokeWidth":"1px","pieOuterStrokeColor":"#8B93B0","pieOuterStrokeWidth":"1px","pieOpacity":"1"},"themeCSS":".legend text,.pieTitleText{font-size:20px !important;font-weight:700 !important}"}}%%
+pie
     accTitle: Lines of Rust by kind
-    accDescr: Of 9909 lines, 5615 are library and binary code, 1831 test code, 1361 comments, 861 blank and 241 benches, the synth example and fuzz targets.
+    accDescr: Of 9 909 lines, 5 615 are library and binary code, 1 831 test code, 1 361 comments and 861 blank lines. The benches, the synth example and the fuzz targets hold the other 241.
     title The 9 909 lines of Rust, by kind
-    "library and binary code" : 5615
-    "test code" : 1831
-    "comments" : 1361
-    "blank" : 861
-    "benches, example, fuzz" : 241
+    "library and binary code · 5 615" : 5615
+    "test code · 1 831" : 1831
+    "comments · 1 361" : 1361
+    "blank · 861" : 861
+    "benches, example, fuzz · 241" : 241
 ```
 
 | Part | Files | Code |
 |---|---:|---:|
-| `omni-core` source | 12 | 1 243 |
+| `omni-core` source | 12 | 1 243 |
 | `omni-core` tests (inline) |  | 552 |
-| `omni-collect` source | 9 | 1 411 |
+| `omni-collect` source | 9 | 1 411 |
 | `omni-collect` tests (inline) |  | 342 |
-| `omni-tui` source | 14 | 2 961 |
+| `omni-tui` source | 14 | 2 961 |
 | `omni-tui` tests (3 files + inline) | 3 | 937 |
 | benches (3) and the `synth` example | 4 | 181 |
 | fuzz targets | 3 | 60 |
-| **total** | **45** | **7 687** |
+| **total** | **45** | **7 687** |
 
 <sub>Counted by a small script: a line is test code if it is in `tests/` or at or after a top-level
-`#[cfg(test)]` in a source file (every test module here is the last item of its file); a line whose
+`#[cfg(test)]` or `#[cfg(all(test, …))]` in a source file (every test module here is the last item of its file); a line whose
 trimmed text starts with `//` is a comment.</sub>
 
 <details>
@@ -2282,7 +2627,7 @@ crates/
 │   ├── src/ring.rs        290  Ring<T> with lifetime sequence numbers
 │   ├── src/window.rs      153  SlidingMax / SlidingMin (monotonic deque)
 │   ├── src/stats.rs       328  Welford, Chan merge, Ewma, EwmStats (West)
-│   ├── src/quantile.rs    242  P2Quantile (Jain & Chlamtac)
+│   ├── src/quantile.rs    242  P2Quantile (Jain and Chlamtac)
 │   ├── src/anomaly.rs     171  SpikeDetector
 │   ├── src/fuzzy.rs       298  FuzzyMatcher (fzy)
 │   ├── src/braille.rs     225  BrailleCanvas, Bresenham
@@ -2322,6 +2667,7 @@ crates/
     ├── tests/cli.rs        84  the built binary
     ├── tests/replay_equivalence.rs 100
     ├── tests/state_machine.rs      139
+    ├── tests/state_machine.proptest-regressions
     └── benches/frame.rs    40
 fuzz/fuzz_targets/              decode_recording · fuzzy_match · varint
 docs/media/                     README images and the tools that make them
@@ -2329,44 +2675,88 @@ docs/media/                     README images and the tools that make them
 
 </details>
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Development
 
-The commands CI runs, so a change can be checked locally before it is pushed.
+The commands CI runs, so a change can be checked locally before it is pushed. CI lints with the
+latest stable toolchain (Clippy 1.100 at the last run), which flags more than 1.87 does: run
+`rustup update stable` and add `+stable` to the Clippy and rustdoc lines to see what CI will see.
 
 ```sh
 cargo fmt --all --check
-RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-cargo test --workspace --all-targets --locked && cargo test --workspace --doc --locked
-OMNI_MONKEY_CASES=2000 cargo test --profile deep -p omni-tui --test state_machine
-cargo +1.87 check --workspace --all-targets --locked                  # MSRV
-rustup target add thumbv7em-none-eabihf
-cargo build -p omni-core --target thumbv7em-none-eabihf --release --locked   # no_std
-cargo bench --workspace --no-run --locked
+# Clippy and rustdoc,
+# warnings as errors
+RUSTFLAGS="-D warnings" \
+  cargo clippy --workspace \
+  --all-targets --locked
+RUSTDOCFLAGS="-D warnings" \
+  cargo doc --workspace \
+  --no-deps --locked
+# tests and doctests
+cargo test --workspace \
+  --all-targets --locked
+cargo test --workspace --doc \
+  --locked
+# the state-machine test
+OMNI_MONKEY_CASES=2000 \
+  cargo test --profile deep \
+  -p omni-tui \
+  --test state_machine --locked
+# MSRV
+cargo +1.87 check --workspace \
+  --all-targets --locked
+# no_std
+rustup target add \
+  thumbv7em-none-eabihf
+cargo build -p omni-core \
+  --release --locked \
+  --target thumbv7em-none-eabihf
+# benchmarks compile
+cargo bench --workspace \
+  --no-run --locked
 ```
 
 | Profile | Settings | Used for |
 |---|---|---|
 | `release` | fat LTO, 1 codegen unit, stripped | the binary |
-| `bench` | release + debug info | Criterion, profilers |
+| `bench` | release with `debug = true` (stripped again: see [Known limitations](#-known-limitations-and-roadmap)) | Criterion |
 | `deep` | release without LTO, 16 codegen units, overflow checks and debug assertions on | long randomised test runs |
+
+The `release` binary is 1 554 048 bytes (1.5 MiB) on macOS arm64 (`cargo build --release --locked`,
+rustc 1.87).
 
 The workspace warns on `missing_docs`, `unreachable_pub` and
 `rust_2018_idioms`, and enables Clippy's `pedantic` group ([`Cargo.toml`](Cargo.toml)).
 
 ### Regenerating the images
 
-Every image on this page can be rebuilt from the repository. The SVG screenshots need only omni:
+Every image on this page can be rebuilt from the repository, with the commands below.
+
+<details>
+<summary>The commands for the screenshots, the demo, the diagrams and the artwork</summary>
+
+The SVG screenshots need only omni:
 
 ```sh
 cargo build --release --locked
-O=./target/release/omni S=docs/media/screens
-for t in nebula aurora ember paper; do $O --demo --frames 192 --theme $t --export-svg $S/theme-$t.svg; done
-$O --demo --frames 192 --tree --export-svg $S/tree.svg
-$O --demo --frames 220 --rewind 25 --theme aurora --tree --export-svg $S/time-travel.svg
-$O --demo --frames 192 --size 100x32 --export-svg $S/compact.svg
+O=./target/release/omni
+S=docs/media/screens
+for t in nebula aurora \
+  ember paper; do
+  $O --demo --frames 192 \
+    --theme $t \
+    --export-svg $S/theme-$t.svg
+done
+$O --demo --frames 192 --tree \
+  --export-svg $S/tree.svg
+$O --demo --frames 220 \
+  --rewind 25 --theme aurora \
+  --tree \
+  --export-svg $S/time-travel.svg
+$O --demo --frames 192 \
+  --size 100x32 \
+  --export-svg $S/compact.svg
 ```
 
 The search, help and 256-colour shots, the demo frames, the byte measurements and the banner's data
@@ -2374,88 +2764,122 @@ come from the capture tool, which sits outside the workspace:
 
 ```sh
 cd docs/media/tools/capture
-cargo run --release -- shot ../../screens/search.svg search
-cargo run --release -- shot ../../screens/help.svg help nebula 120x36
-cargo run --release -- shot ../../screens/ansi256.svg ansi256
-cargo run --release -- frames /tmp/omni-frames          # 63 SVG frames + frames.txt
-cargo run --release -- series /tmp/series.json 240      # CPU history and detector marks
+cargo run -r -- shot \
+  ../../screens/search.svg search
+cargo run -r -- shot \
+  ../../screens/help.svg \
+  help nebula 120x36
+cargo run -r -- shot \
+  ../../screens/ansi256.svg ansi256
+# 63 SVG frames + frames.txt
+cargo run -r -- frames \
+  /tmp/omni-frames
+# the same tour for narrow screens
+cargo run -r -- frames \
+  /tmp/omni-frames-compact 100x32
+# CPU history and detector marks
+cargo run -r -- series \
+  /tmp/series.json 240
+# the P² chart's data and
+# its error bound
+cargo run -r -- p2lag 240
+```
+
+The static fallbacks of the diagrams are mermaid-cli renders of the blocks on this page, on white and
+on GitHub's dark background ([`diagrams.py`](docs/media/tools/diagrams.py), Node.js 22.13 or newer):
+
+```sh
+python3 \
+  docs/media/tools/diagrams.py
 ```
 
 The banner, stat cards, divider, icons and social preview are drawn by
 [`gen_assets.py`](docs/media/tools/gen_assets.py) with glyph outlines from JetBrains Mono (OFL), so no
-font is needed to view them. The chart data is computed, not drawn:
+font is needed to view them. The data behind the charts is computed, not typed in:
 
-- The EWMA weights are $\alpha(1-\alpha)^k$ with $\alpha = 2/(n+1)$, for spans 45 and 8.
+- The EWMA weights are $`\alpha(1-\alpha)^k`$ with $`\alpha = 2/(N+1)`$, for spans $`N`$ = 45 and 8.
 - The OKLab series mixes the gradient's two end colours in sRGB and in OKLab and converts each mix to
-  $L$ with Ottosson's matrices.
+  $`L`$ with Ottosson's matrices.
 - The demo-CPU chart is the `series` output.
-- The P² chart feeds that output's `total` array, one sample at a time, to
-  `omni_core::quantile::P2Quantile::new(0.95)`, and compares it with the nearest-rank p95 of the
-  samples so far.
-- Samples are counted from 0 throughout.
+- The P² chart is the `p2lag` output: the same CPU history fed one sample at a time to
+  `omni_core::quantile::P2Quantile::new(0.95)` and compared with the nearest-rank p95 of the samples
+  so far.
 - The benchmark bars are the medians of the two Criterion runs.
 
-The demo frames are rasterised by headless Chrome
+Samples are counted from 0 throughout.
+
+The demo is `demo.webp`: 63 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
+real model and view through the capture tool, 33&nbsp;seconds and 2.9&nbsp;MiB; and, for narrow screens, `demo-compact.webp`, the same tour in
+the 100&nbsp;×&nbsp;32 compact layout (1.6&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](docs/media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](docs/media/tools/make_demo.py)).
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+</details>
+
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ History
 
-From a single-crate prototype to three crates, as `git log` tells it.
+**omni in git history**, from a single-crate prototype (on tokio, parking_lot and chrono until
+[`122ad36`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/122ad36) dropped them on
+2026-12-16) to three crates with no async runtime. The prototype, `system_monitor_core`, took the
+initial commit (LICENSE only) and 32 more on 2025-12-19, then 5 on 2026-01-05 and 2 on 2026-12-16; the three-crate rewrite took 20 commits on
+2026-12-18, and fixes for a newer Clippy and Cargo and this README 8 on 2026-12-21 and 1 on
+2026-12-22. Many commits are titled only "-", so the table below says what the main ones add.
 
-```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8B93B0","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8B93B0","edgeLabelBackground":"#5B6482","cScale0":"#1D4ED8","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8B93B0","cScale1":"#6D28D9","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8B93B0","cScale2":"#047857","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8B93B0","cScale3":"#C2410C","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8B93B0","cScale4":"#854D0E","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8B93B0","cScale5":"#0E7490","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8B93B0","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8B93B0","cScale7":"#5B4BA8","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8B93B0","cScale8":"#1D4ED8","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8B93B0","cScale9":"#6D28D9","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8B93B0","cScale10":"#047857","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8B93B0","cScale11":"#C2410C","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8B93B0"},"themeCSS":".lineWrapper line{stroke:#8B93B0 !important}line[stroke-dasharray]{stroke:#8B93B0 !important}marker path{fill:#8B93B0 !important;stroke:#8B93B0 !important}"}}%%
-timeline
-    accTitle: The project's history
-    accDescr: 2025-12-19, the initial commit and 32 more commits of a single-crate prototype. 2026-01-05 and 2026-12-16, 5 and 2 more. 2026-12-18, the three-crate rewrite in 20 commits. 2026-12-21, lints from a newer Clippy and this README.
-    title omni in git history
-    2025-12-19 : Initial commit, LICENSE only : 32 more commits, a single-crate prototype, system_monitor_core
-    2026-01-05 and 12-16 : 5 and 2 commits
-    2026-12-18 : the three-crate rewrite, 20 commits
-    2026-12-21 : lints from a newer Clippy : this README
-```
+| Commit | What changed |
+|---|---|
+| [`17cb99f`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17cb99f)<br>[`5df2467`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/5df2467)<br><sub>2026‑12‑18</sub> | the `no_std` crate begins: rings, maths, moments, quantiles, windows and anomaly detection (both titled "-") |
+| [`24f0a30`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/24f0a30)<br><sub>2026‑12‑18</sub> | Braille, the varint codec, formatting, fuzzy search and the RNG; the `omni-collect` model and live source (titled "-") |
+| [`9f79241`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/9f79241)<br><sub>2026‑12‑18</sub> | `feat(collect)`: sources, sampler thread and the `.omni` codec |
+| [`f966645`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/f966645)<br><sub>2026‑12‑18</sub> | history, the process table and the themes in `omni-tui` (titled "-") |
+| [`17f4f38`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17f4f38)<br><sub>2026‑12‑18</sub> | `feat(tui)`: the Elm-architecture terminal observatory |
+| [`82c78fc`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/82c78fc)<br><sub>2026‑12‑18</sub> | replay equivalence, CLI tests and libFuzzer targets |
+| [`7a839f6`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7a839f6)<br><sub>2026‑12‑18</sub> | the single-crate prototype removed |
+| [`ca268a8`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/ca268a8)<br><sub>2026‑12‑18</sub> | the state-machine test; the eager-evaluation underflow fixed |
+| [`cace3ad`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/cace3ad)<br><sub>2026‑12‑18</sub> | the `deep` profile and its CI job |
+| [`d8bb3be`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/d8bb3be)<br><sub>2026‑12‑18</sub> | recording size measured on a real machine |
+| [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622)<br><sub>2026‑12‑21</sub> | fixes for a newer Clippy and Cargo: `midpoint` and a range loop in `omni-core`; `is_multiple_of`, `checked_div` and a counter loop in `omni-tui`; test assertions; an unused manifest field |
 
-| Commit | Date | What changed |
-|---|---|---|
-| [`03169ca`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/03169ca) | 2026-12-18 | `feat(core)`: the `no_std` streaming algorithm crate |
-| [`9f79241`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/9f79241) | 2026-12-18 | `feat(collect)`: sources, sampler thread and the `.omni` codec |
-| [`17f4f38`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17f4f38) | 2026-12-18 | `feat(tui)`: the Elm-architecture terminal observatory |
-| [`82c78fc`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/82c78fc) | 2026-12-18 | replay equivalence, CLI tests and libFuzzer targets |
-| [`7a839f6`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7a839f6) | 2026-12-18 | the single-crate prototype removed |
-| [`ca268a8`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/ca268a8) | 2026-12-18 | state-machine property test; the eager-evaluation underflow fixed |
-| [`cace3ad`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/cace3ad) | 2026-12-18 | the `deep` profile and its CI job |
-| [`d8bb3be`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/d8bb3be) | 2026-12-18 | recording size measured on a real machine |
-| [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) | 2026-12-21 | lints from a newer Clippy |
-
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Known limitations and roadmap
 
-What omni does not do today. Every planned fix below is unimplemented; each comes from a limitation
-found in the code, not from a promise.
+Each row names the file it lives in. A planned fix is not yet implemented; "none planned"
+is a decision.
 
-| Limitation | Where | Planned fix (not implemented) |
-|---|---|---|
-| The `lint` CI job fails: a newer Clippy reports `needless_range_loop` | [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop |
-| `--inspect` and `--replay` read the whole recording into memory (the statistics themselves are streaming) | [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
-| `--inspect` counts anomalies through a 256-event journal, so a recording with more events under-reports the total | [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly, and print the busiest minute it already computes |
-| A CRC-valid frame that fails a length check is reported as `Truncated`, not `Corrupt` | [`recording.rs`](crates/omni-collect/src/recording.rs) | report it as `Corrupt` |
-| `NO_COLOR` is not honoured | [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | honour it |
-| A `.omni` file has no index: reading starts from the first frame | [`recording.rs`](crates/omni-collect/src/recording.rs) | |
-| Time travel reaches back `--history` samples; per-process traces keep 90 | [`history.rs`](crates/omni-tui/src/app/history.rs) | |
-| Windows has no SIGTERM, so "terminate" is a hard kill there | [`signal.rs`](crates/omni-collect/src/signal.rs) | |
-| No prebuilt binaries; installing needs a Rust toolchain | | |
+| Limitation, and where it lives | Planned fix |
+|---|---|
+| The `lint` CI job fails: Clippy 1.100 (CI's unpinned `stable`) reports `needless_range_loop` and `-D warnings` makes it an error. The job stops there, so whether Clippy 1.100 accepts `omni-tui` and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87) · [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop |
+| The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary · [`Cargo.toml`](Cargo.toml) | set `strip = false` for the bench profile |
+| Memory grows with `--history` × processes (about 56 B per process per retained sample), so the allowed maximum of 100 000 samples would need gigabytes on a busy machine · [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned; keep `--history` modest there |
+| The event loop itself (batching, one draw per burst, effects) has no test of its own; the state machine drives the same reducer and view one message at a time · [`runtime.rs`](crates/omni-tui/src/runtime.rs) | none planned |
+| Each deadline is set from the moment the last sample started, so each sleep's wake-up latency carries over: samples came 1.010 s apart at the default interval in the Mac recording · [`sampler.rs`](crates/omni-collect/src/sampler.rs) | pace from the previous deadline |
+| When more than 256 messages are waiting (moving the mouse can do it), the event loop discards the one it took off a channel at the end of the batch: a key, a click or, rarely, a sample that the recording still has, so live and replay then differ by one sample · [`runtime.rs`](crates/omni-tui/src/runtime.rs#L79-L120) | carry it into the next batch |
+| `--inspect` and `--replay` read the whole recording into memory (the statistics themselves are streaming) · [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
+| `--inspect` keeps only the last 256 events, so for a longer recording it under-reports the total and its event list does not start at the beginning · [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly, and print the busiest minute it already computes |
+| A damaged frame length (the CRC covers only the payload), or a CRC-valid frame that fails a length check, is reported as `Truncated`, not `Corrupt` · [`recording.rs`](crates/omni-collect/src/recording.rs) | report it as `Corrupt` |
+| `NO_COLOR` is not honoured · [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | honour it |
+| A `.omni` file has no index: reading starts from the first frame · [`recording.rs`](crates/omni-collect/src/recording.rs) | none planned: each delta frame needs the one before it |
+| Time travel reaches back `--history` samples; per-process traces keep 90 · [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned: `--history` sets the reach |
+| Windows has no SIGTERM, so "terminate" is a hard kill there · [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
+| No prebuilt binaries; installing needs a Rust toolchain | none planned |
+| No handler for SIGTERM or SIGHUP: a killed omni, or a closed terminal window, leaves the terminal in raw mode ([FAQ](#-faq-and-troubleshooting)) · [`terminal.rs`](crates/omni-tui/src/terminal.rs) | restore the terminal on those signals |
+| The CPU-surge event names the busiest single process, so a spike made by many small processes (the demo's `rustc` jobs) is put on the largest one instead (rust-analyzer in the demo) · [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
+| PID reuse within the same second as the original start, or between the start-time check and the signal, is not caught; the guard's test runs on Unix only · [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
+| A UI stall pauses sampling; the gap does not show on the sample-indexed charts ([the sampler thread](#the-sampler-thread)) · [`sampler.rs`](crates/omni-collect/src/sampler.rs) | none planned |
+| No screen-reader output, and secondary text at 1.7–⁠2.6:1 ([Accessibility](#-accessibility)) · [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | none planned for the live view; `--inspect` prints plain text |
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ FAQ and troubleshooting
 
 <details>
-<summary>Why is nothing flagged during the first minute?</summary>
+<summary>Why is no spike flagged at first?</summary>
 
-Every detector waits out a warm-up first; [Anomaly detection](#anomaly-detection) explains it.
+Each spike detector must see 30–⁠60 samples (half a minute to a minute at the default interval)
+before it may raise an alert; memory pressure needs no warm-up. [Anomaly detection](#anomaly-detection)
+explains it.
 
 </details>
 
@@ -2463,50 +2887,57 @@ Every detector waits out a warm-up first; [Anomaly detection](#anomaly-detection
 <summary>The footer said "permission denied" after a signal.</summary>
 
 The process exists and has the same start time, but the operating system refused the signal, usually
-because it belongs to another user. omni does not escalate privileges.
+because the process belongs to another user. omni does not escalate privileges
+([Signals that guard against PID reuse](#signals-that-guard-against-pid-reuse)).
 
 </details>
 
 <details>
 <summary>Colours look wrong or flicker.</summary>
 
-Your terminal probably can't show 24-bit colour. Run with `--color 256`.
+Your terminal probably cannot show 24-bit colour. Run with `--color 256`
+([Colour](#colour-oklab-gradients-and-256-colour-fallback)).
 
 </details>
 
 <details>
 <summary>The screen says "omni needs 60×16".</summary>
 
-The terminal is smaller than the minimum layout. Enlarge the window; omni redraws on resize.
+The terminal is smaller than the minimum layout. Enlarge the window; omni redraws on resize
+([Rendering](#rendering-and-svg-export)).
 
 </details>
 
 <details>
 <summary>My recording was cut short by a crash. Is it lost?</summary>
 
-No. Every intact frame is recovered, and `omni --inspect` says how the file ends:
+No, if omni itself crashed: every intact frame is recovered, and `omni --inspect` says how the file
+ends (after a power loss, only what the OS had written to disk is there):
 
 ```text
   integrity  truncated final frame (recovered every intact frame)
 ```
 
-`--replay` plays everything up to the damaged frame.
+`--replay` plays everything up to the damaged frame ([Reading a damaged file](#reading-a-damaged-file)).
 
 </details>
 
 <details>
 <summary>"not an omni recording (bad magic)" or "unsupported recording version".</summary>
 
-The file doesn't start with the `.omni` signature, or was written by a different format version than
-this build reads (version 1). Both exit with status 1 and never decode further.
+The file does not start with the `.omni` signature, or it was written in a format version other than
+this build reads (version 1). In both cases omni exits with status 1 without decoding further
+([The header, byte by byte](#the-header-byte-by-byte)).
 
 </details>
 
 <details>
 <summary>Can I replay a recording on another operating system?</summary>
 
-Yes. The format is made of varints, UTF-8 strings and little-endian CRCs, with no platform-dependent
-layout, so a recording made on macOS replays on Linux or Windows.
+It should. The format is made of varints, UTF-8 strings and little-endian CRCs, with no
+platform-dependent layout, so nothing in a recording depends on the OS that made it; CI round-trips
+recordings on each OS but does not replay one made on another
+([The `.omni` session format](#-the-omni-session-format)).
 
 </details>
 
@@ -2514,19 +2945,20 @@ layout, so a recording made on macOS replays on Linux or Windows.
 <summary>How big does a recording get?</summary>
 
 It grows with the number of processes; [Where the bytes go](#where-the-bytes-go) has the measured
-breakdown for a real laptop and for the demo.
+breakdown for the Mac recording and for the synthetic hour.
 
 </details>
 
 <details>
 <summary>The terminal is garbled after omni was killed.</summary>
 
-omni restores the terminal when it exits normally and when it panics, but nothing can run after
-`kill -9`. Type `reset` and press <kbd>Enter</kbd>.
+omni restores the terminal when it exits normally and when it panics. It installs no handler for SIGTERM or SIGHUP, so `kill` or closing the terminal window ends it without that
+step; `kill -9` cannot be caught by any program. Type `reset`
+and press <kbd>Enter</kbd>. This is listed under [Known limitations](#-known-limitations-and-roadmap).
 
 </details>
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Glossary
 
@@ -2539,70 +2971,64 @@ The terms this page uses, in the sense the code uses them.
 | **Ring** | a fixed-capacity buffer that evicts its oldest item on push |
 | **EWMA** | exponentially weighted moving average ([formula](#moments-without-storage)) |
 | **Span** | the number of samples an EWMA roughly averages over |
+| **Half-life** | the number of samples after which an EWMA's weight on a value has halved |
 | **z-score** | distance from the baseline in standard deviations |
-| **Noise floor** | the smallest σ a detector will divide by |
+| **Noise floor** (σ floor) | the smallest σ a detector will divide by |
 | **Refractory period** | samples a detector stays silent after an alert |
 | **Warm-up** | samples a detector must see before it may alert |
+| **Hysteresis** | raising an alarm at one level and clearing it at a lower one, so a value near the line does not flicker |
 | **P²** | the five-marker streaming quantile estimator |
+| **Nearest-rank** | the percentile that is the ⌈p·n⌉-th smallest of n samples, with no interpolation |
+| **Frame** | in a recording, one encoded snapshot; on screen, one drawn picture of the terminal |
 | **Delta frame** | a frame that stores changes against the previous frame |
 | **Context-free** | encoded with no previous frame and no string table |
 | **LEB128 varint** | 7 bits per byte, high bit set on every byte but the last |
 | **Zig-zag** | maps signed to unsigned so small negatives stay small: 0, −1, 1, −2 → 0, 1, 2, 3 |
 | **Tail** | how a recording ends: clean, truncated or corrupt |
+| **Signature** | the 8 bytes `OMNI 0x89 REC` that open every recording (`recording::MAGIC`; the error message calls it "magic") |
+| **no_std** | a crate built without the standard library: omni-core uses only `core` and `alloc`, so it compiles for a microcontroller that has no operating system |
+| **MSRV** | minimum supported Rust version: 1.87, checked by a CI job |
+| **Oracle** | a slow, obviously correct implementation that a property test checks the real one against |
+| **ulp** | unit in the last place: the gap between a float and the next one |
 | **ProcessKey** | `(pid, start_time)`, a process identity that survives PID reuse |
 | **OKLab** | a perceptual colour space; gradients are interpolated in it |
 | **Redmean** | a weighted RGB distance used for the 256-colour fallback |
-| **TEA** | The Elm Architecture: model, update, view |
+| **The Elm Architecture** | model, update, view: state changes only in `update`, and `view` only reads it |
+| **Reducer** | `Model::update`, the one function that turns a message into the next state |
+| **Hit map** | the screen areas the last frame drew, so a click becomes the message for what is under it |
+| **Compile storm** | the synthetic workstation's burst of `rustc` jobs, every 75 s |
 
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ The Mk series
 
-omni is the third of three projects, each built to show one kind of engineering end to end.
+omni is the third of three projects by the same author, each in a different stack; the
+taglines below are quoted from their READMEs.
 
-<table>
-<tr>
-<td valign="top" width="33%">
+- **Mk.01** · [SvelteKit WebStudio](https://github.com/667700996/Mk.01-SvelteKit-WebStudio)<br>
+  <sub>SvelteKit</sub><br>
+  "A design engineering portfolio whose every lab runs on an engine written from scratch."
+- **Mk.02** · [React WebStudio](https://github.com/667700996/Mk.02-React-WebStudio)<br>
+  <sub>Next.js · React · WebGPU</sub><br>
+  "A design-engineering portfolio built with Next.js 15 and React 19. Its hero is a 65,536-particle
+  GPU simulation, and its claims link to the code behind them."
+- **Mk.03** · [Rust SystemMonitor](https://github.com/667700996/Mk.03-Rust-SystemMonitor)<br>
+  ◆&nbsp;**you&nbsp;are&nbsp;here**<br>
+  <sub>Rust · terminal</sub><br>
+  "A real-time system observatory for the terminal, with a memory."
 
-**Mk.01**<br>
-[SvelteKit WebStudio](https://github.com/667700996/Mk.01-SvelteKit-WebStudio)
+<p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
-<sub>"A design engineering portfolio in which every interactive piece runs on an engine written for it."</sub>
+## ◆ Licence and credits
 
-</td>
-<td valign="top" width="33%">
-
-**Mk.02**<br>
-[React WebStudio](https://github.com/667700996/Mk.02-React-WebStudio)
-
-<sub>"A design-engineering portfolio that proves every claim it makes — in code the site typesets itself."</sub>
-
-</td>
-<td valign="top" width="33%">
-
-**Mk.03**<br>
-[Rust SystemMonitor](https://github.com/667700996/Mk.03-Rust-SystemMonitor)
-
-<sub>"A real-time system observatory for the terminal, with a memory."</sub>
-
-◆ **you are here**
-
-</td>
-</tr>
-</table>
-
-<p align="right"><sub><a href="#omni">↑ Back to top</a></sub></p>
-
-## ◆ License and credits
-
-omni is released under the [MIT License](LICENSE), © Hwan.
+omni is released under the [MIT License](LICENSE), ©&nbsp;2025&nbsp;Hwan
+([github.com/667700996](https://github.com/667700996)).
 
 It is built on [ratatui](https://crates.io/crates/ratatui) and
 [crossterm](https://crates.io/crates/crossterm) for the terminal,
 [sysinfo](https://crates.io/crates/sysinfo) for the operating system,
 [crossbeam-channel](https://crates.io/crates/crossbeam-channel) for the threads,
-[clap](https://crates.io/crates/clap) and [anyhow](https://crates.io/crates/anyhow) for the command
-line, and tested with [proptest](https://crates.io/crates/proptest),
+[clap](https://crates.io/crates/clap) for the command line and [anyhow](https://crates.io/crates/anyhow) for errors, and tested with [proptest](https://crates.io/crates/proptest),
 [Criterion](https://crates.io/crates/criterion) and
 [cargo-fuzz](https://crates.io/crates/cargo-fuzz). The README artwork uses glyph outlines from
 [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font License 1.1).
@@ -2616,6 +3042,7 @@ line, and tested with [proptest](https://crates.io/crates/proptest),
   <img src="docs/media/divider-light.svg" width="100%" alt="">
 </picture>
 
-<sub>◆ omni · Mk.03 · <a href="#omni">↑ Back to top</a></sub>
+<sub>◆ omni · Mk.03 Rust SystemMonitor · Mk&nbsp;series&nbsp;№&nbsp;3&nbsp;of&nbsp;3&nbsp;·&nbsp;MIT</sub><br>
+<sub><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></sub>
 
 </div>

@@ -3,7 +3,7 @@
     OMNI_FONT_DIR=…/JetBrainsMono-2.304/fonts/ttf python3 gen_assets.py <series.json> <out-dir>
 
 `series.json` comes from `cargo run --release -- series series.json 240` in tools/capture: the CPU
-history of the deterministic demo machine (seed 42) and the samples its real anomaly detector
+history of the deterministic synthetic workstation (seed 42) and the samples its real anomaly detector
 flagged. The banner draws those numbers; nothing in it is made up.
 """
 
@@ -17,10 +17,10 @@ from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
 
 # Every figure on the stat cards, with the measurement it comes from (see README_FACTS.md).
 STATS = [
-    ("6.1×", "smaller recordings than", "context-free encoding", "~790-process Mac, live"),
+    ("6.1×", "smaller frames than with", "each frame encoded alone", "steady state, ~790-process Mac"),
     ("4.1 B", "per process per frame", "in a delta-coded .omni file", "same recording"),
-    ("< 1 ms", "to lay out and diff a full", "200×60 frame, every widget", "Criterion median, M4"),
-    ("1.5 MB", "stripped release binary:", "fat LTO, one codegen unit", "target/release/omni"),
+    ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "Criterion median, M4"),
+    ("1.5 MiB", "stripped release binary:", "fat LTO, one codegen unit", "macOS arm64 build"),
     ("128", "tests: unit, property,", "integration and doctests", "cargo test --workspace"),
     ("3", "libFuzzer targets on", "decoder, varints and search", "fuzz/fuzz_targets"),
     ("0", "lines of unsafe Rust:", "forbidden in the omni crates", "#![forbid(unsafe_code)]"),
@@ -107,7 +107,8 @@ def chart(p: dict, mode: str, data: dict, x0: float, y0: float, w: float, h: flo
         i = seq - first_seq
         if 0 <= i < cols:
             x, y = crest[i]
-            out.append(diamond(x, y - 14, 6, p["crit"], 'class="mark"'))
+            # a downward triangle, as omni draws the mark (ui/widgets.rs: ▾)
+            out.append(f'<path d="M{x - 6:.1f} {y - 20:.1f}h12l-6 10z" fill="{p["crit"]}" class="mark"/>')
     # The time-travel cursor.
     cx = x0 + w * 0.18
     cursor = (
@@ -140,14 +141,14 @@ def backdrop(p: dict, mode: str, w: int, h: int) -> str:
     )
 
 
-def chips(p: dict, labels: list[str], x: float, y: float, size: float = 13) -> str:
+def chips(p: dict, labels: list[str], x: float, y: float, size: float = 13, gap: float = 10) -> str:
     out = []
     for label in labels:
         wdt = advance(label, size, "Medium") + 26
         out.append(f'<rect x="{x:.1f}" y="{y - 19:.1f}" width="{wdt:.1f}" height="28" rx="14" fill="{p["surface"]}" '
                    f'stroke="{p["border"]}"/>')
         out.append(text(label, x + 13, y, size, p["dim"], "Medium"))
-        x += wdt + 10
+        x += wdt + gap
     return "".join(out)
 
 
@@ -163,18 +164,44 @@ def banner(mode: str, data: dict) -> str:
         + text("MK.03", 104, 102, 16, p["accent"], "Bold", tracking=2.5)
         + text("·  SYSTEM OBSERVATORY", 104 + advance("MK.03", 16, "Bold", 2.5) + 12, 102, 16, p["dim"], "SemiBold", tracking=2.5)
         + mark
-        + text("A real-time system observatory for the terminal,", 80, 306, 19, p["text"], "Medium")
-        + text("with a memory.", 80, 332, 19, p["text"], "Medium")
-        + chips(p, ["no_std core", "P² · Welford · EWMA", "time travel", "lossless replay"], 80, 372)
+        + text("A real-time system observatory for the terminal,", 80, 300, 19, p["text"], "Medium")
+        + text("with a memory.", 80, 326, 19, p["text"], "Medium")
+        + chips(p, ["time travel", "anomaly journal", "lossless replay"], 80, 362, 17, gap=10)
         + f'<rect x="652" y="48" width="568" height="316" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
         + text("CPU", 676, 78, 13, p["accent"], "Bold", tracking=1)
-        + text("demo seed 42 · last 120 samples", 714, 78, 13, p["dim"])
-        + text("12 CORES", 676, 248, 10.5, p["dim"], "Bold", tracking=1)
+        + text("demo seed 42 · last 120 samples", 722, 78, 17, p["dim"])
+        + text("12 CORES", 676, 248, 13, p["dim"], "Bold", tracking=1)
         + chart(p, mode, data, 676, 96, 520, 226, 120)
     )
     return svg(w, h, body, "omni — a real-time system observatory for the terminal, with a memory",
-               "The omni wordmark beside a Braille-style area chart of the demo machine's CPU history, "
+               "The omni wordmark beside a Braille-style area chart of the synthetic workstation's CPU history, "
                "per-core heat rows below it, anomaly markers, and a time-travel cursor sweeping across.", MOTION)
+
+
+def banner_narrow(mode: str) -> str:
+    """The banner for phones: wordmark and tagline only, so the tagline is about 14 px at 324 px."""
+    p = DARK if mode == "dark" else LIGHT
+    w, h = 640, 330
+    wm_grad = [p["ice"], p["accent"], p["accent2"]] if mode == "dark" else [p["text"], p["accent"], p["accent2"]]
+    mark, mw = wordmark(48, 190, 1.1, f"url(#wmn-{mode})", p["accent"], 17)
+    body = (
+        backdrop(p, mode, w, h)
+        + f"<defs>{gradient_def(f'wmn-{mode}', wm_grad, 40, 0, 48 + mw, 0, 'userSpaceOnUse')}</defs>"
+        + diamond(56, 58, 7, p["accent"])
+        + text("MK.03", 72, 64, 16, p["accent"], "Bold", tracking=2.5)
+        + text("·  SYSTEM OBSERVATORY", 72 + advance("MK.03", 16, "Bold", 2.5) + 12, 64, 16, p["dim"], "SemiBold", tracking=2.5)
+        + mark
+        + text("A real-time system observatory", 48, 250, 27, p["text"], "Medium")
+        + text("for the terminal, with a memory.", 48, 288, 27, p["text"], "Medium")
+    )
+    return svg(w, h, body, "omni — a real-time system observatory for the terminal, with a memory",
+               "The omni wordmark above the tagline.", MOTION)
+
+
+def fit(value: str, size: float, room: float) -> float:
+    """The largest size up to `size` at which the longest value fits in `room` px (JetBrains Mono:
+    0.6 em a glyph), so every card draws its value at one size."""
+    return min(size, room / (0.6 * max(len(v) for v, *_ in STATS)))
 
 
 def stats(mode: str) -> str:
@@ -183,18 +210,39 @@ def stats(mode: str) -> str:
     w, cols, tw, th, gap = 880, 2, 431, 104, 8
     surface = p["surface"] if mode == "dark" else "#F7F8FB"
     border = p["border"] if mode == "dark" else "#CDD1DE"
-    accents = [p["accent"], p["accent2"], p["hot"], p["ok"], p["warn"], p["accent"], p["crit"], p["accent2"]]
+    accents = [p["accent"]] * len(STATS)  # one accent: the cards are results, not outcomes or crates
     out = []
     for i, (value, l1, l2, src) in enumerate(STATS):
         x = (i % cols) * (tw + gap) + 5
         y = (i // cols) * (th + gap) + 5
         out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
         out.append(f'<rect x="{x + 22}" y="{y + 16}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
-        out.append(text(value, x + 22, y + 66, 34, p["text"], "ExtraBold"))
+        out.append(text(value, x + 22, y + 66, fit(value, 34, 158 - 22 - 14), p["text"], "ExtraBold"))
         out.append(text(l1, x + 158, y + 32, 15, p["dim"]))
         out.append(text(l2, x + 158, y + 54, 15, p["dim"]))
         out.append(text(src, x + 158, y + 82, 14, p["dim"]))
     h = (len(STATS) // cols) * (th + gap) - gap + 10
+    desc = "; ".join(f"{v} {a} {b} ({s})" for v, a, b, s in STATS)
+    return svg(w, h, "".join(out), "omni in eight numbers", desc)
+
+
+def stats_narrow(mode: str) -> str:
+    """The same eight cards in one column, for phones: at a 324 px column the captions are 12 px."""
+    p = DARK if mode == "dark" else LIGHT
+    w, tw, th, gap = 420, 410, 92, 8
+    surface = p["surface"] if mode == "dark" else "#F7F8FB"
+    border = p["border"] if mode == "dark" else "#CDD1DE"
+    accents = [p["accent"]] * len(STATS)  # one accent: the cards are results, not outcomes or crates
+    out = []
+    for i, (value, l1, l2, src) in enumerate(STATS):
+        x, y = 5, i * (th + gap) + 5
+        out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
+        out.append(f'<rect x="{x + 18}" y="{y + 14}" width="24" height="4" rx="2" fill="{accents[i]}"/>')
+        out.append(text(value, x + 18, y + 60, fit(value, 30, 138 - 18 - 12), p["text"], "ExtraBold"))
+        out.append(text(l1, x + 138, y + 28, 15, p["dim"]))
+        out.append(text(l2, x + 138, y + 50, 15, p["dim"]))
+        out.append(text(src, x + 138, y + 74, 14, p["dim"]))
+    h = len(STATS) * (th + gap) - gap + 10
     desc = "; ".join(f"{v} {a} {b} ({s})" for v, a, b, s in STATS)
     return svg(w, h, "".join(out), "omni in eight numbers", desc)
 
@@ -279,6 +327,8 @@ def main() -> None:
     for mode in ("dark", "light"):
         (out / f"banner-{mode}.svg").write_text(banner(mode, data))
         (out / f"stats-{mode}.svg").write_text(stats(mode))
+        (out / f"stats-narrow-{mode}.svg").write_text(stats_narrow(mode))
+        (out / f"banner-narrow-{mode}.svg").write_text(banner_narrow(mode))
         (out / f"divider-{mode}.svg").write_text(divider(mode))
     for name in ICONS:
         (out / "icons" / f"{name}.svg").write_text(icon(name))
