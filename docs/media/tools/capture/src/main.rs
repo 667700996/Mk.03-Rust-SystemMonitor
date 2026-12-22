@@ -10,6 +10,8 @@
 //! cargo run --release -- frames <out-dir> [COLSxROWS]
 //! cargo run --release -- measure <recording.omni>
 //! cargo run --release -- series <out.json> [samples]
+//! cargo run --release -- events <recording.omni>
+//! cargo run --release -- p2lag [samples]
 //! ```
 
 use omni_collect::recording::{Encoder, RecordingReader};
@@ -309,6 +311,57 @@ fn p2lag(samples: usize) {
     println!("# samples 40..{samples}: max |P2 - exact| = {max_err:.3}, mean = {:.3}", sum_err / n_err as f64);
 }
 
+/// Feeds a recording through omni's own event journal and counts the anomalies by kind.
+/// This is how the README's detector figures (surges, runaway cores, downloads, 90 % onsets)
+/// are reproduced: `cargo run --release -- events hour.omni`.
+fn events(path: &Path) {
+    let bytes = std::fs::read(path).expect("read recording");
+    let mut reader = RecordingReader::new(bytes).expect("open recording");
+    let mut log = omni_tui::app::events::EventLog::new();
+    // A second copy of the journal's CPU detector (events.rs), only to read each surge's exact z.
+    let mut cpu = omni_core::anomaly::SpikeDetector::new(45, 3.5).with_noise_floor(4.0).with_refractory(20);
+    let mut zs: Vec<(u64, f64)> = Vec::new();
+    let (mut n, mut above, mut onsets) = (0u64, false, Vec::new());
+    while let Some(s) = reader.next_frame() {
+        let over = s.cpu.total > 90.0;
+        if over && !above {
+            onsets.push(n);
+        }
+        above = over;
+        if let Some(a) = cpu.observe(f64::from(s.cpu.total)) {
+            zs.push((n, a.z));
+        }
+        log.observe(n, &s);
+        n += 1;
+    }
+    let (mut surges, mut cores, mut multi, mut downloads, mut other) = (Vec::new(), 0, 0, 0, 0);
+    let kept = log.events().len();
+    if kept >= 256 {
+        eprintln!("warning: the journal is full (it keeps the last 256 events), so the event counts may be short");
+    }
+    for e in log.events().iter() {
+        if e.title.starts_with("CPU surge") {
+            surges.push(e.seq);
+        } else if e.title.starts_with("Core") {
+            cores += 1;
+        } else if e.title.contains("cores spiked") {
+            multi += 1;
+        } else if e.title.starts_with("Download") {
+            downloads += 1;
+        } else {
+            other += 1;
+        }
+    }
+    let on_onset = surges.iter().filter(|s| onsets.contains(s)).count();
+    println!("{n} frames, {} events: {} CPU surges ({on_onset} on the first sample above 90 %), {cores} runaway cores, {multi} multi-core spikes, {downloads} download bursts, {other} other", kept, surges.len());
+    println!("{} onsets above 90 % total CPU (a plain 90 % alarm)", onsets.len());
+    let z: Vec<f64> = zs.iter().filter(|(seq, _)| surges.contains(seq)).map(|&(_, z)| z).collect();
+    assert_eq!(z.len(), surges.len(), "the detector copy has drifted from events.rs");
+    if let (Some(lo), Some(hi)) = (z.iter().copied().reduce(f64::min), z.iter().copied().reduce(f64::max)) {
+        println!("CPU surge z from {lo:.2} to {hi:.2}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -316,7 +369,8 @@ fn main() {
         Some("frames") => frames(Path::new(&args[1]), parse_size(args.get(2), (150, 45))),
         Some("measure") => measure(Path::new(&args[1])),
         Some("series") => series(Path::new(&args[1]), args.get(2).map_or(240, |s| s.parse().unwrap())),
+        Some("events") => events(Path::new(&args[1])),
         Some("p2lag") => p2lag(args.get(1).map_or(240, |s| s.parse().unwrap())),
-        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | p2lag [n]"),
+        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | events <file.omni> | p2lag [n]"),
     }
 }

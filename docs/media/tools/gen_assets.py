@@ -17,8 +17,8 @@ from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
 
 # Every figure on the stat cards, with the measurement it comes from (see .readme-work/FACTS.md).
 STATS = [
-    ("6.1×", "smaller recorded frames", "than frames encoded alone", "31 Mac frames, ~790 processes"),
-    ("4.0 %", "of one core: omni itself,", "live at 1 Hz, UI included", "11½ min, ~850 processes"),
+    ("6.1×", "smaller recorded frames", "than frames encoded alone", "31 Mac frames, ≈790 processes"),
+    ("≈4 %", "of one core: omni itself,", "live at 1 Hz, UI included", "11.5 min, ≈850 processes"),
     ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "--demo frame, Criterion, M4"),
     ("1.5 MiB", "stripped release binary:", "fat LTO, one codegen unit", "macOS arm64 build"),
     ("128", "tests: unit, property,", "end-to-end and doctests", "cargo test --workspace"),
@@ -157,26 +157,28 @@ def banner(mode: str, data: dict) -> str:
     p = DARK if mode == "dark" else LIGHT
     w, h = 1280, 400
     wm_grad = [p["ice"], p["accent"], p["accent2"]] if mode == "dark" else [p["text"], p["accent"], p["accent2"]]
-    mark, mw = wordmark(80, 262, 1.18, f"url(#wm-{mode})", p["accent"], 17)
+    mark, mw = wordmark(80, 222, 1.18, f"url(#wm-{mode})", p["accent"], 17)
     body = (
         backdrop(p, mode, w, h)
         + f"<defs>{gradient_def(f'wm-{mode}', wm_grad, 72, 0, 80 + mw, 0, 'userSpaceOnUse')}</defs>"
-        + diamond(88, 96, 7, p["accent"])
-        + text("MK.03", 104, 102, 16, p["accent"], "Bold", tracking=2.5)
-        + text("·  SYSTEM OBSERVATORY", 104 + advance("MK.03", 16, "Bold", 2.5) + 12, 102, 16, p["dim"], "SemiBold", tracking=2.5)
+        + diamond(88, 72, 7, p["accent"])
+        + text("MK.03", 104, 78, 16, p["accent"], "Bold", tracking=2.5)
+        + text("·", 104 + advance("MK.03", 16, "Bold", 2.5) + 12, 78, 16, p["dim"], "SemiBold", tracking=2.5)
+        + text("RUST SYSTEMMONITOR", 104 + advance("MK.03", 16, "Bold", 2.5) + 12 + advance("·", 16, "SemiBold", 2.5) + 12, 78, 16, p["dim"], "SemiBold", tracking=2.5)
         + mark
-        + text("A real-time system observatory for the terminal,", 80, 300, 19, p["text"], "Medium")
-        + text("with a memory.", 80, 326, 19, p["text"], "Medium")
-        + chips(p, ["time travel", "event journal", "lossless replay"], 80, 362, 17, gap=10)
+        + text("A real-time system observatory", 80, 270, 21, p["text"], "Medium")
+        + text("for the terminal, with a memory.", 80, 298, 21, p["text"], "Medium")
+        + chips(p, ["time travel", "event journal", "session replay"], 80, 342, 17, gap=10)
         + f'<rect x="652" y="48" width="568" height="316" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
         + text("CPU", 676, 78, 13, p["accent"], "Bold", tracking=1)
         + text("demo seed 42 · last 120 samples", 722, 78, 17, p["dim"])
         + text("12 CORES", 676, 248, 13, p["dim"], "Bold", tracking=1)
         + chart(p, mode, data, 676, 96, 520, 226, 120)
     )
-    return svg(w, h, body, "omni — a real-time system observatory for the terminal, with a memory",
-               "The omni wordmark beside a Braille-style area chart of the synthetic workstation's CPU history, "
-               "per-core heat rows below it, anomaly markers, and a time-travel cursor sweeping across.", MOTION)
+    return svg(w, h, body, "omni · Mk.03 Rust SystemMonitor. A real-time system observatory for the terminal, with a memory.",
+               "The kicker MK.03 · RUST SYSTEMMONITOR above the omni wordmark, the tagline and three chips (time travel, "
+               "event journal, session replay), beside a Braille-style area chart of the synthetic workstation's CPU "
+               "history, per-core heat rows below it, an anomaly marker and a time-travel cursor sweeping across.", MOTION)
 
 
 def banner_narrow(mode: str) -> str:
@@ -184,19 +186,20 @@ def banner_narrow(mode: str) -> str:
     p = DARK if mode == "dark" else LIGHT
     w, h = 640, 330
     wm_grad = [p["ice"], p["accent"], p["accent2"]] if mode == "dark" else [p["text"], p["accent"], p["accent2"]]
-    mark, mw = wordmark(48, 190, 1.1, f"url(#wmn-{mode})", p["accent"], 17)
+    mark, mw = wordmark(48, 204, 1.1, f"url(#wmn-{mode})", p["accent"], 17)
     body = (
         backdrop(p, mode, w, h)
         + f"<defs>{gradient_def(f'wmn-{mode}', wm_grad, 40, 0, 48 + mw, 0, 'userSpaceOnUse')}</defs>"
-        + diamond(56, 58, 7, p["accent"])
-        + text("MK.03", 72, 64, 16, p["accent"], "Bold", tracking=2.5)
-        + text("·  SYSTEM OBSERVATORY", 72 + advance("MK.03", 16, "Bold", 2.5) + 12, 64, 16, p["dim"], "SemiBold", tracking=2.5)
+        + diamond(57, 46, 9, p["accent"])
+        + text("MK.03", 76, 54, 22, p["accent"], "Bold", tracking=3)
+        + text("·", 76 + advance("MK.03", 22, "Bold", 3) + 14, 54, 22, p["dim"], "SemiBold", tracking=3)
+        + text("RUST SYSTEMMONITOR", 76 + advance("MK.03", 22, "Bold", 3) + 14 + advance("·", 22, "SemiBold", 3) + 14, 54, 22, p["dim"], "SemiBold", tracking=3)
         + mark
-        + text("A real-time system observatory", 48, 250, 27, p["text"], "Medium")
-        + text("for the terminal, with a memory.", 48, 288, 27, p["text"], "Medium")
+        + text("A real-time system observatory", 48, 258, 27, p["text"], "Medium")
+        + text("for the terminal, with a memory.", 48, 294, 27, p["text"], "Medium")
     )
-    return svg(w, h, body, "omni — a real-time system observatory for the terminal, with a memory",
-               "The omni wordmark above the tagline.", MOTION)
+    return svg(w, h, body, "omni · Mk.03 Rust SystemMonitor. A real-time system observatory for the terminal, with a memory.",
+               "The kicker MK.03 · RUST SYSTEMMONITOR above the omni wordmark and the tagline.", MOTION)
 
 
 def fit(value: str, size: float, room: float) -> float:
@@ -306,19 +309,23 @@ def social(data: dict) -> str:
         + f"<defs>{gradient_def('wm-s', [p['ice'], p['accent'], p['accent2']], 86, 0, 96 + mw, 0, 'userSpaceOnUse')}</defs>"
         + diamond(104, 112, 9, p["accent"])
         + text("MK.03", 124, 120, 22, p["accent"], "Bold", tracking=3)
-        + text("·  SYSTEM OBSERVATORY", 124 + advance("MK.03", 22, "Bold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
+        + text("·", 124 + advance("MK.03", 22, "Bold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
+        + text("RUST SYSTEMMONITOR", 124 + advance("MK.03", 22, "Bold", 3) + 14 + advance("·", 22, "SemiBold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
         + mark
         + text("A real-time system observatory", 96, 380, 26, p["text"], "Medium")
         + text("for the terminal, with a memory.", 96, 416, 26, p["text"], "Medium")
-        + chips(p, ["P² quantiles", "EWMA anomaly detection", "fzy fuzzy search", "OKLab gradients",
-                    "lossless .omni replay"], 96, 496, 15)
+        + chips(p, ["time travel", "event journal", "session replay"], 96, 496, 17)
         + text("github.com/667700996/Mk.03-Rust-SystemMonitor", 96, 586, 18, p["dim"], "Medium")
-        + f'<rect x="720" y="150" width="480" height="290" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
-        + text("CPU", 744, 182, 14, p["accent"], "Bold", tracking=1)
-        + text("demo seed 42", 784, 182, 14, p["dim"])
-        + chart(p, "dark", data, 744, 200, 432, 196, 108)
+        + f'<rect x="720" y="215" width="480" height="290" rx="14" fill="{p["surface"]}" stroke="{p["border"]}"/>'
+        + text("CPU", 744, 247, 14, p["accent"], "Bold", tracking=1)
+        + text("demo seed 42", 784, 247, 14, p["dim"])
+        + chart(p, "dark", data, 744, 265, 432, 196, 108)
     )
-    return svg(w, h, body, "omni social preview")
+    return svg(w, h, body, "omni · Mk.03 Rust SystemMonitor. A real-time system observatory for the terminal, with a memory.",
+               "The kicker MK.03 · RUST SYSTEMMONITOR above the omni wordmark, the tagline, three chips (time travel, "
+               "event journal, session replay) and the repository URL, beside a Braille-style area chart of the "
+               "synthetic workstation's CPU history, per-core heat rows below it, an anomaly marker and a "
+               "time-travel cursor.")
 
 
 def main() -> None:
