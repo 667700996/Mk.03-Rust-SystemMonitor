@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draw the blue → yellow gradient of the README's colour deep dive twice: mixed in sRGB and in OKLab.
 
-    python3 docs/media/tools/gradient_strip.py
+    OMNI_FONT_DIR=…/JetBrainsMono-2.304/fonts/ttf python3 docs/media/tools/gradient_strip.py
 
 writes docs/media/diagrams/oklab-strip-{light,dark}.svg. The OKLab conversion is Björn Ottosson's, the
 same one `omni-tui/src/ui/theme.rs` uses; the endpoints are the ones the test `oklab_midpoint_is_not_muddy`
@@ -12,7 +12,7 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parents[1] / "diagrams"
 BLUE, YELLOW = (0, 0, 255), (255, 255, 0)
 STEPS = 64
-W, ROW, GAP, LABEL = 760, 34, 10, 108
+W = 520
 
 
 def lin(c):
@@ -58,23 +58,30 @@ def mix_oklab(t):
     return from_oklab(tuple(x + (y - x) * t for x, y in zip(a, b)))
 
 
-def svg(ink):
-    h = 2 * ROW + GAP
-    cell = (W - LABEL) / STEPS
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}" '
-           f'font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">']
-    for row, (name, mix) in enumerate((("sRGB mix", mix_srgb), ("OKLab mix", mix_oklab))):
-        y = row * (ROW + GAP)
-        out.append(f'<text x="0" y="{y + ROW / 2 + 5}" fill="{ink}" font-weight="700">{name}</text>')
+def svg(ink, theme):
+    """Two labelled rows; each is one rect filled with a many-stop linear gradient (no seams when scaled)."""
+    from svgkit import text  # JetBrains Mono outlines, like the rest of the artwork (needs OMNI_FONT_DIR)
+    lab, row, gap = 17, 40, 14
+    h = 2 * (lab + 6 + row) + gap
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}">', "<defs>"]
+    for name, mix in (("srgb", mix_srgb), ("oklab", mix_oklab)):
+        out.append(f'<linearGradient id="{name}-{theme}" x1="0" x2="1" y1="0" y2="0">')
         for i in range(STEPS):
             t = i / (STEPS - 1)
-            x = LABEL + i * cell
-            out.append(f'<rect x="{x:.2f}" y="{y}" width="{cell + 0.6:.2f}" height="{ROW}" fill="{hexc(mix(t))}"/>')
+            out.append(f'<stop offset="{t:.4f}" stop-color="{hexc(mix(t))}"/>')
+        out.append("</linearGradient>")
+    out.append("</defs>")
+    y = 0
+    for name, label in (("srgb", "sRGB mix"), ("oklab", "OKLab mix")):
+        out.append(text(label, 0, y + lab - 4, lab, ink, weight="Bold"))
+        y += lab + 6
+        out.append(f'<rect x="0" y="{y}" width="{W}" height="{row}" rx="4" fill="url(#{name}-{theme})"/>')
+        y += row + gap
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
 
 if __name__ == "__main__":
     for theme, ink in (("light", "#1F2328"), ("dark", "#E6EDF3")):
-        (OUT / f"oklab-strip-{theme}.svg").write_text(svg(ink))
+        (OUT / f"oklab-strip-{theme}.svg").write_text(svg(ink, theme))
     print("midpoint sRGB", hexc(mix_srgb(0.5)), "OKLab", hexc(mix_oklab(0.5)))

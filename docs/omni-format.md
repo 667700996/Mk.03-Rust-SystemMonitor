@@ -84,7 +84,8 @@ name and value and is about four times larger.
    * every count must be plausible for the bytes that remain;
    * every string must be UTF-8;
    * a string id may be at most the table's length;
-   * every delta must land in range (`checked_` arithmetic);
+   * a delta into a narrower type (per-core and process CPU, PIDs) must land in range (`checked_`
+     arithmetic), while 64-bit counters wrap exactly as the encoder wrapped them;
    * the payload must end exactly after its last field.
 
    Any failure here is `Corrupt(Decode)`, except that running out of bytes is reported as

@@ -17,9 +17,9 @@ from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
 
 # Every figure on the stat cards, with the measurement it comes from (see .readme-work/FACTS.md).
 STATS = [
-    ("6.1×", "smaller recorded frames", "than frames encoded alone", "Mac, about 790 processes"),
-    ("4.1 B", "per process per frame", "in a delta-coded .omni file", "same recording"),
-    ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "demo machine, Criterion, M4"),
+    ("6.1×", "smaller recorded frames", "than frames encoded alone", "31 Mac frames, ~790 processes"),
+    ("4.0 %", "of one core: omni itself,", "live at 1 Hz, UI included", "11½ min, ~850 processes"),
+    ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "--demo frame, Criterion, M4"),
     ("1.5 MiB", "stripped release binary:", "fat LTO, one codegen unit", "macOS arm64 build"),
     ("128", "tests: unit, property,", "end-to-end and doctests", "cargo test --workspace"),
     ("3", "libFuzzer targets on", "decoder, varints and search", "fuzz/fuzz_targets"),
@@ -108,7 +108,8 @@ def chart(p: dict, mode: str, data: dict, x0: float, y0: float, w: float, h: flo
         if 0 <= i < cols:
             x, y = crest[i]
             # a downward triangle, as omni draws the mark (ui/widgets.rs: ▾)
-            out.append(f'<path d="M{x - 6:.1f} {y - 20:.1f}h12l-6 10z" fill="{p["crit"]}" class="mark"/>')
+            top = max(y - 20, y0 + 2)  # never above the chart, so never into the label row
+            out.append(f'<path d="M{x - 6:.1f} {top:.1f}h12l-6 10z" fill="{p["crit"]}" class="mark"/>')
     # The time-travel cursor.
     cx = x0 + w * 0.18
     cursor = (
@@ -207,13 +208,13 @@ def fit(value: str, size: float, room: float) -> float:
 def stats(mode: str) -> str:
     """Eight stat cards in two columns, drawn at GitHub's column width so no text is scaled down."""
     p = DARK if mode == "dark" else LIGHT
-    w, cols, tw, th, gap = 880, 2, 431, 104, 8
+    w, cols, tw, th, gap = 880, 2, 435.5, 104, 8  # cards run edge to edge, like the banner
     surface = p["surface"] if mode == "dark" else "#F7F8FB"
     border = p["border"] if mode == "dark" else "#CDD1DE"
     accents = [p["accent"]] * len(STATS)  # one accent: the cards are results, not outcomes or crates
     out = []
     for i, (value, l1, l2, src) in enumerate(STATS):
-        x = (i % cols) * (tw + gap) + 5
+        x = (i % cols) * (tw + gap) + 0.5
         y = (i // cols) * (th + gap) + 5
         out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
         out.append(f'<rect x="{x + 22}" y="{y + 16}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
@@ -229,13 +230,13 @@ def stats(mode: str) -> str:
 def stats_narrow(mode: str) -> str:
     """The same eight cards in one column, for phones: at a 324 px column the captions are 12 px."""
     p = DARK if mode == "dark" else LIGHT
-    w, tw, th, gap = 420, 410, 92, 8
+    w, tw, th, gap = 420, 419, 92, 8
     surface = p["surface"] if mode == "dark" else "#F7F8FB"
     border = p["border"] if mode == "dark" else "#CDD1DE"
     accents = [p["accent"]] * len(STATS)  # one accent: the cards are results, not outcomes or crates
     out = []
     for i, (value, l1, l2, src) in enumerate(STATS):
-        x, y = 5, i * (th + gap) + 5
+        x, y = 0.5, i * (th + gap) + 5
         out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
         out.append(f'<rect x="{x + 18}" y="{y + 14}" width="24" height="4" rx="2" fill="{accents[i]}"/>')
         out.append(text(value, x + 18, y + 60, fit(value, 30, 138 - 18 - 12), p["text"], "ExtraBold"))
@@ -305,7 +306,7 @@ def social(data: dict) -> str:
         + f"<defs>{gradient_def('wm-s', [p['ice'], p['accent'], p['accent2']], 86, 0, 96 + mw, 0, 'userSpaceOnUse')}</defs>"
         + diamond(104, 112, 9, p["accent"])
         + text("MK.03", 124, 120, 22, p["accent"], "Bold", tracking=3)
-        + text("·  RUST SYSTEM OBSERVATORY", 124 + advance("MK.03", 22, "Bold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
+        + text("·  SYSTEM OBSERVATORY", 124 + advance("MK.03", 22, "Bold", 3) + 14, 120, 22, p["dim"], "SemiBold", tracking=3)
         + mark
         + text("A real-time system observatory", 96, 380, 26, p["text"], "Medium")
         + text("for the terminal, with a memory.", 96, 416, 26, p["text"], "Medium")
