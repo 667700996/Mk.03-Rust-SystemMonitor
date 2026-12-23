@@ -38,7 +38,7 @@ cd Mk.03-Rust-SystemMonitor
 cargo run -r --locked -- --demo
 ```
 
-<sub>Needs Rust 1.87 or newer from [rustup.rs](https://rustup.rs) and your platform's C linker, and
+<sub>Needs Rust 1.87 or newer from [rustup.rs](https://rustup.rs), your platform's C linker and
 a terminal of at least 120 × 34 for the full layout; [Quick start](#-quick-start) says which linker
 to install and how long the first build takes.</sub>
 
@@ -60,8 +60,9 @@ to install and how long the first build takes.</sub>
   <img src="docs/media/demo.webp" width="100%" alt="omni --demo, the synthetic workstation during a compile storm: CPU, memory, network and the process table. Where motion is allowed, an animated tour: live charts scroll; the view pauses and steps back through a compile storm one sample and then ten samples at a time, with the moment marked by a faint tinted column on the CPU, memory and network charts and, in the full layout, a faint line through the core heatmap (narrow screens get the compact layout, which has no heatmap); a fuzzy search for rust narrows the process table to rust-analyzer; the tour returns to live and the search is cleared; it then cycles through the aurora, ember and paper themes and back to nebula; finally the process tree view.">
 </picture>
 
-<sub>The tour: live, then pause, step back 16 samples and then 30 more, search for `rust`, return to
-live, clear the search, cycle the four themes, open the tree. The keys are in the
+<sub>The tour, starting two minutes into `--demo`: live, then pause, step back 16 samples and then 30 more, search for `rust`, return to
+live, clear the search, cycle the four themes, open the tree. In it, the header's `self` readout is scripted, not omni's
+own cost. The keys are in the
 [Quick start](#-quick-start) tour; how it was made is under
 [Regenerating the images](#regenerating-the-images).</sub>
 
@@ -112,9 +113,9 @@ live, clear the search, cycle the four themes, open the tree. The keys are in th
 
 Seven capabilities, each with a way to try it, the section that explains it and the file that holds
 it. The commands assume `omni` is [installed](#-installation);
-[Usage](#-usage-from-first-run-to-forensics) says how to run them from a clone. The event journal and
-the busiest-process names need the full layout; about 142 × 37 shows three events and the busiest process's whole name;
-[Quick start](#-quick-start) step 4 says when the demo's first events appear.
+[Usage](#-usage-from-first-run-to-forensics) says how to run them from a clone. The event journal, where the busiest
+process is named, needs the full layout; [Quick start](#-quick-start) gives the sizes and, in
+step 4, when the demo's first events appear.
 
 | Capability | Try it&nbsp;· read about it&nbsp;· source |
 |---|---|
@@ -316,19 +317,21 @@ cargo run -r --locked -- --demo
 On an Apple M4, a first build (fat LTO, one codegen unit) from a fresh clone took 21 seconds,
 including the download of 69 crates.
 
-In the running demo, try this short tour in a terminal of at least 120 × 34 (about 142 × 37 shows three events and the busiest process's whole name). A smaller one, such as
+In the running demo, try this short tour in a terminal of at least 120 × 34. A smaller one, such as
 the 80 × 24 that Apple Terminal opens with, gets the [compact layout](#rendering-and-svg-export),
-which drops the core heatmap, the storage and sensors panel, the inspector and the event journal:
+which drops the core heatmap, the storage and sensors panel, the inspector and the event journal. At
+142 × 37 or more the journal shows the demo's first three events, cut at the panel's edge, with the
+whole name `rust-analyzer` in step 4's CPU-surge event. The tour:
 
 1. Press <kbd>space</kbd> to pause, then <kbd>←</kbd> a few times and <kbd>Shift+←</kbd> to jump ten samples: a cursor steps back across the
       charts, and the panels show the moment under it.
 2. Press <kbd>End</kbd> to return to live, then <kbd>/</kbd> and type `rust`: the table narrows to
-      rust-analyzer, and to the `rustc` jobs too while a compile storm runs. <kbd>Enter</kbd> keeps the
+      `rust-analyzer`, and to the `rustc` jobs too while a compile storm runs. <kbd>Enter</kbd> keeps the
       filter and leaves the search box; <kbd>Esc</kbd> then clears it.
 3. Press <kbd>Shift+T</kbd> to cycle the four themes and <kbd>t</kbd> for the process tree.
 4. Watch the event journal: a download burst appears about a minute after launch and a pinned core
-      at about 1½ minutes; at sample 106, about 1¾ minutes after launch, the first CPU surge puts a ▾
-      on the CPU chart and names the busiest process.
+      at about 1½ minutes. At about 1¾ minutes (sample 106), the first CPU surge puts a ▾ on the CPU
+      chart, and its event names the busiest process.
 5. Press <kbd>?</kbd> for the main keys, and <kbd>q</kbd> to quit.
 6. Drop `--demo` to observe your own machine: `cargo run -r --locked`.
 
@@ -644,16 +647,15 @@ statistic once (unless the event loop drops it, a [rare exception](#replay-excep
 sequenceDiagram
     accTitle: The life of one sample
     accDescr: The sampler waits for its deadline, takes an already quantised Snapshot from the Source, writes a delta frame with a CRC when recording and sends the snapshot to the main thread. The runtime calls update, which pushes the history, runs the detectors and, when the view is live, rebuilds the process rows. The runtime then handles whatever is already waiting, draws once and feeds the frame time back to the P² estimators.
-    autonumber
     participant Src as Source
     participant S as Sampler thread
     participant R as Runtime, main thread
     participant M as Model
     participant V as view
     rect rgb(28, 33, 42)
-        S->>S: wait for the deadline (select! on control)
+        S->>S: select! on control until the deadline
         S->>Src: sample()
-        Src-->>S: Snapshot, already quantised
+        Src-->>S: quantised Snapshot
         opt with -r
             Note over S: the recorder writes a delta frame + CRC-32
         end
@@ -663,7 +665,7 @@ sequenceDiagram
         R->>R: handle what is already waiting
         R->>V: draw once
         V-->>R: ratatui writes only changed cells
-        R->>M: Msg::Rendered(frame time) → P²
+        R->>M: Msg::Rendered(frame time) → P² estimators
     end
 ```
 
@@ -930,13 +932,13 @@ them only on disk would hand replay slightly different numbers from the ones liv
 `Snapshot` ([`model.rs`](crates/omni-collect/src/model.rs)): CPU percentages and load averages to
 0.01 and temperatures to 0.1 °C. CPU and load are also clamped to 0–⁠10⁷ % and 0–⁠10⁶, so the stored
 integer fits a `u32`; a non-finite reading is stored as 0. Memory, swap and
-network values are byte counts and rates, integers already. With a scale $`s`$ (100 for CPU and load, 10 for temperatures), the recorder stores the integer $`n = \operatorname{round}(s\,q)`$ and
+network values are byte counts and rates, integers already. With a scale $`s`$ (100 for CPU and load, 10 for temperatures), the recorder stores the integer $`n = \mathrm{round}(s\,q)`$ and
 the reader rebuilds $`n / s`$ in `f32`:
 
 ```math
 \begin{aligned}
-q &= \frac{\operatorname{round}(s\,v)}{s} \\
-\operatorname{decode}(\operatorname{encode}(q)) &= q \quad (0 \le q < 2^{16})
+q &= \frac{\mathrm{round}(s\,v)}{s} \\
+\mathrm{decode}(\mathrm{encode}(q)) &= q \quad (0 \le q < 2^{16})
 \end{aligned}
 ```
 
@@ -1049,7 +1051,8 @@ history already holds. What a seek really costs is one rebuild of the process ro
 
 **Tests.** `time_travel_pins_a_moment_while_data_keeps_flowing` and `evicted_cursor_is_clamped` in
 [`app/mod.rs`](crates/omni-tui/src/app/mod.rs); the state machine asserts after every random step
-that the cursor never dangles.
+that the cursor never dangles, including while paused mid-history as samples are evicted. It does not
+check that a paused cursor stays put, so one that slid with each eviction would still pass.
 
 <p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -1293,7 +1296,7 @@ journal, since that summary leaves them out.
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","cScale0":"#4B5580","cScaleLabel0":"#FFFFFF","cScalePeer0":"#8088A6","cScale1":"#4B5580","cScaleLabel1":"#FFFFFF","cScalePeer1":"#8088A6","cScale2":"#4B5580","cScaleLabel2":"#FFFFFF","cScalePeer2":"#8088A6","cScale3":"#4B5580","cScaleLabel3":"#FFFFFF","cScalePeer3":"#8088A6","cScale4":"#4B5580","cScaleLabel4":"#FFFFFF","cScalePeer4":"#8088A6","cScale5":"#4B5580","cScaleLabel5":"#FFFFFF","cScalePeer5":"#8088A6","cScale6":"#4B5580","cScaleLabel6":"#FFFFFF","cScalePeer6":"#8088A6","cScale7":"#4B5580","cScaleLabel7":"#FFFFFF","cScalePeer7":"#8088A6","cScale8":"#4B5580","cScaleLabel8":"#FFFFFF","cScalePeer8":"#8088A6","cScale9":"#4B5580","cScaleLabel9":"#FFFFFF","cScalePeer9":"#8088A6","cScale10":"#4B5580","cScaleLabel10":"#FFFFFF","cScalePeer10":"#8088A6","cScale11":"#4B5580","cScaleLabel11":"#FFFFFF","cScalePeer11":"#8088A6","cScale12":"#4B5580","cScaleLabel12":"#FFFFFF","cScalePeer12":"#8088A6","cScale13":"#4B5580","cScaleLabel13":"#FFFFFF","cScalePeer13":"#8088A6"},"themeCSS":"[class*=node-line]{display:none !important}.eventWrapper{filter:none !important}.eventWrapper text{font-size:16px !important}text[font-size=\"4ex\"]{fill:#707893 !important;stroke:none !important;font-size:20px !important;font-weight:700 !important}text[font-size=\"4ex\"]{text-anchor:middle !important}.lineWrapper line{stroke:#8088A6 !important}line[stroke-dasharray]{stroke:#8088A6 !important}marker path{fill:#8088A6 !important;stroke:#8088A6 !important}"}}%%
 timeline
     accTitle: Anomalies in a synthetic hour
-    accDescr: Minutes 0 to 1, a download burst at +57s and a CPU surge at +1m 46s. Minutes 2 to 3, a download burst and a CPU surge. Minutes 4 to 5, a download burst, a CPU surge, core 8 pinned at 100 per cent, another CPU surge and another download burst. Every CPU surge names rust-analyzer as the busiest single process, though the storm itself is the rustc jobs together.
+    accDescr: Minutes 0 to 1, a download burst at +57s and a CPU surge at +1m 46s. Minutes 2 to 3, a download burst and a CPU surge. Minutes 4 to 5, a download burst, a CPU surge, core 8 pinned at 100 per cent, another CPU surge and another download burst. Every CPU surge in these six minutes names rust-analyzer as the busiest single process, though the storm itself is the rustc jobs together.
     minutes 0–1 : +57s • Download burst 11.8 MiB/s, 628× baseline : +1m 46s ◆ CPU surge 92% (+4.0σ), top rust-analyzer
     minutes 2–3 : +2m 34s • Download burst 12.6 MiB/s, 675× baseline : +3m 01s ◆ CPU surge 92% (+3.9σ), top rust-analyzer
     minutes 4–5 : +4m 11s • Download burst 13.2 MiB/s, 747× baseline : +4m 16s ◆ CPU surge 92% (+3.9σ), top rust-analyzer : +5m 29s ▲ Core 8 pinned at 100%, likely rustc : +5m 31s ◆ CPU surge 97% (+4.0σ), top rust-analyzer : +5m 48s • Download burst 12.8 MiB/s, 731× baseline
@@ -1302,8 +1305,8 @@ timeline
 <details>
 <summary>The anomaly timeline as text</summary>
 
-Every CPU surge names rust-analyzer as the busiest single
-process, though the storm itself is the rustc jobs together.
+Every CPU surge in these six minutes names `rust-analyzer` as the busiest single
+process, though the storm itself is the `rustc` jobs together.
 
 - +57s • Download burst 11.8 MiB/s, 628× baseline
 - +1m 46s ◆ CPU surge 92% (+4.0σ), top rust-analyzer
@@ -1323,7 +1326,7 @@ process, though the storm itself is the rustc jobs together.
 > their plateaus; the climb begins two samples earlier, at 104 and 179.
 >
 > On this source the CPU-surge detector does no better than a fixed 90 % alarm would. Feeding the
-> seed-1 hour through omni's own event journal (`events` in the capture tool, under
+> seed‑1 hour through omni's own event journal (`events` in the capture tool, under
 > [Regenerating the images](#regenerating-the-images)) gives 47 surges, each on the first sample above
 > 90 % (z 3.75–⁠4.03, also printed by `events`, just over the 3.5 threshold). With the 17 runaway-core
 > warnings, they are the "64 warnings or worse" in the inspect summary of `hour.omni`. The hour has 48 storms: the first falls inside the warm-up and every later
@@ -1337,12 +1340,15 @@ process, though the storm itself is the rustc jobs together.
 **Cost.** One update of the weighted mean and variance (`EwmStats`), one square root and one
 comparison per sample.
 
-**Tests.** The detector stays silent during warm-up, reports a sustained burst once, flags drops only
+**Tests.** Four unit tests check that the detector is silent on the second sample of its warm-up (the
+only warm-up sample tested), reports a sustained burst once, flags drops only
 in bidirectional mode and ignores noise; the `SpikeDetector` doctest flags a 50-point jump that learning it first would hide. In `events.rs` only the CPU surge and memory pressure have
-tests of their own. Runaway core, download burst and thermal rise have none: the replay test's
+tests of their own, but no test checks which process the CPU surge names. Runaway core, download burst and thermal rise have none: the replay test's
 180-sample session raises only two download bursts and one CPU surge, and the test checks that a
 replayed session produces the same event titles, not that they are right. No test raises a runaway
-core or a thermal rise, and the synthetic hours on this page never raise a thermal rise.
+core or a thermal rise, and the synthetic hours on this page never raise a thermal rise. Nothing holds
+either the warm-up's length or the σ floor alone: cutting every warm-up to 2 samples, or removing the
+floor, passes the suite; doing both fails three tests (all three show with `--no-fail-fast`).
 
 <p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -1406,7 +1412,8 @@ for an n-character needle and an m-character name; scoring 1 000 names
 takes 59.0–⁠86.8 µs across the three benchmarked needles ([Performance](#-performance)). Haystacks are capped at `MAX_LEN` = 256
 characters, and the matcher reuses its matrices, so once they have grown, scoring allocates nothing.
 
-**Tests.** Property tests check that matched
+**Tests.** Unit tests and the doctest check that an exact match wins and that consecutive letters
+and word starts score higher; property tests check that matched
 positions spell the needle and that non-subsequences never match; the `fuzzy_match` fuzz target
 compares the matcher with a naive oracle.
 
@@ -1475,8 +1482,10 @@ lookup table. The two gradients from blue to yellow, sRGB on top and OKLab below
 </picture>
 </p>
 
-The chart plots $`L`$ along the same gradient, the case the test `oklab_midpoint_is_not_muddy` checks:
-the OKLab midpoint must be lighter than the sRGB midpoint, grey (127, 127, 127). Bars are the sRGB
+The chart plots $`L`$ along the same gradient, the case the test `oklab_midpoint_is_not_muddy` checks
+for `Rgb::mix`: the OKLab midpoint must be lighter than grey (127, 127, 127). That bar is low: a
+rounded sRGB mix also clears it, and nothing tests the theme gradients' interpolation
+([Untested decisions](#untested-decisions)). Bars are the sRGB
 mix; the line is the OKLab mix:
 
 ```mermaid
@@ -1515,7 +1524,7 @@ nearest colour of the 6 × 6 × 6 cube and a step of the 24-step grey ramp, 
 Widgets never know which depth they are drawing for.
 
 **Cost.** Looking up a gradient colour is one index into its 256-entry table. The 256-colour pass rounds each channel to
-the nearest cube level, picks the grey step at or below the channel mean and compares only those two candidates: a few integer
+the nearest cube level, picks the grey step at or below the channel mean (the darkest, 8, for a lower mean) and compares only those two candidates: a few integer
 operations per colour.
 
 **Tests.** Sample colours (black, white, mid-grey, two theme colours and one arbitrary colour) round-trip through OKLab
@@ -1575,12 +1584,13 @@ and `TestBackend`); orange is output.</sub>
 - **SVG export.** It places every run with an explicit `textLength` on an 8.4 × 18 px cell grid and draws
   full, half and eighth blocks, and the `▖` quadrant, as `<rect>`s, so fills tile without seams at any zoom.
 
-**Cost.** Hand-drawn panels to maintain instead of a library's charts: about 240 lines of widget code
-([`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) without its tests, comments and blank lines) and about 730 lines of panel drawing and layout (`view` and the `draw_*` functions) in
+**Cost.** Hand-drawn panels to maintain instead of a library's charts: about 235 lines of widget code
+([`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) without its tests, comments and blank lines) and about 720 lines of panel drawing and layout (`view` and the `draw_*` functions) in
 [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs).
 
 **Tests.** `exports_a_deterministic_svg` in [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) renders the
-same SVG twice and compares bytes; widget tests read cells back out of a `Buffer`, and the layout tests out of a `TestBackend`.
+same SVG twice and compares bytes; two tests in `svg.rs` check escaping, `textLength` and the rectangles
+that block characters become; widget tests read cells back out of a `Buffer`, and the layout tests out of a `TestBackend`.
 
 <p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -1614,12 +1624,12 @@ sequenceDiagram
         R->>K: terminate(key, how)
         K->>OS: refresh pid 4242,<br/>read its start time
         alt same start time
-            K->>OS: SIGTERM (SIGKILL for Shift+K)
+            K->>OS: SIGTERM (SIGKILL for Shift+K)
             K-->>R: Delivered or Denied
         else gone or reused
             K-->>R: Gone, nothing sent
         end
-        R->>M: Msg::Signalled(outcome) → footer message
+        R->>M: Msg::Signalled(outcome) for the footer
     end
 ```
 
@@ -1632,7 +1642,8 @@ resolution, and the comparison and the signal are two system calls apart.
 
 **Tests.** `only_signals_the_original_process` (Unix) spawns a child and checks that an impostor key
 with the same PID but another start time gets `Gone`; `kill_flow_targets_the_process_chosen_before_the_resort`
-and `signals_are_refused_outside_live_mode` cover the reducer.
+and `signals_are_refused_outside_live_mode`, which tries only replay mode, cover the reducer. No test opens the prompt
+while time travelling: removing that refusal passes the suite.
 
 <p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -1692,8 +1703,8 @@ mean and the maximum, and three `P2Quantile`s for p50, p95 and p99 (see the deep
 journal would show. `inspect` then prints the host, the frame count and duration, the size per frame, how
 the file ends (clean, truncated or corrupt, from the reader's `Tail`) and the statistics table. The
 events come last: the oldest 12 that its 256-event journal still holds, which are the first 12 of the
-recording unless it raised more than 256 events; then the list starts later and the anomaly count is
-too low ([Known limitations](#-known-limitations-and-roadmap)).
+recording unless it raised more than 256 events; then the list starts later and both counts on the summary's anomalies line stop at
+256 ([Known limitations](#-known-limitations-and-roadmap)).
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
@@ -1739,8 +1750,8 @@ children under `cargo`. From sample 41 on it also plants a rare single-core runa
 chance of 1 in 53 per sample; one random core pinned for 3–⁠6 samples) for the per-core detector to
 find.
 
-The detector reports 17 of the 63 planted in the seed-1 hour and 17 of 64 for seed 42, about a
-quarter. It reports only while the total is under 60 %, and 12 of the seed-1 runaways (8 for seed 42) never
+The detector reports 17 of the 63 planted in the seed‑1 hour and 17 of 64 for seed 42, about a
+quarter. It reports only while the total is under 60 %, and 12 of the seed‑1 runaways (8 for seed 42) never
 see such a sample. Of the remaining 51 and 56 it reports 17 each, about a third. Timed at their first
 sample under 60 %, 71 of the 73 misses fall 19–⁠56 s into the 75 s storm cycle, when every core's learned spread is still wide from the storm. The 17 reported for each seed can be counted with
 the capture tool's `events`; the planted counts, the 60 % split and the miss timings come from a copy
@@ -2024,7 +2035,7 @@ All integers except the version byte, the tag bytes and the CRCs are LEB128 vari
 unsigned; `ivarint` is zig-zag signed,
 $`z = (v \ll 1) \oplus (v \gg 63)`$. A `string` written with `put_str` is `uvarint length ‖ UTF-8`.
 An interned `string` is `uvarint id`, followed by a `put_str` only when the id equals the table's
-current length. Percentages are stored as integers in hundredths ($`n = \operatorname{round}(100\,q)`$),
+current length. Percentages are stored as integers in hundredths ($`n = \mathrm{round}(100\,q)`$),
 temperatures in tenths, load averages in hundredths ([Quantised at the source](#quantised-at-the-source)).
 
 #### File
@@ -2105,7 +2116,7 @@ flowchart TB
     hdr -->|"ok"| next{"bytes left?"}
     next -->|"none"| clean["Tail::Clean"]:::outcome
     next -->|"yes"| frame["len ‖ payload ‖ crc"]
-    frame -->|"out of<br/>bytes ¹"| trunc["Tail::Truncated<br/>last frame cut short"]:::io
+    frame -->|"out of<br/>bytes ¹"| trunc["Tail::Truncated"]:::io
     frame -->|"CRC<br/>mismatch"| crc["Tail::Corrupt<br/>(Checksum)"]:::bad
     frame -->|"invalid value or<br/>trailing bytes"| dec["Tail::Corrupt<br/>(Decode)"]:::bad
     frame -->|"ok"| yield["yield Snapshot"]:::outcome
@@ -2249,7 +2260,8 @@ None of these is required.
 
 Every action has a key. The help overlay (<kbd>?</kbd>) shows the main ones (15 rows: navigation,
 search, sorting, the tree, signals, time travel, the interval and the theme); this table is complete. In the overlay any key closes it, and <kbd>q</kbd> also quits. Keys are
-case-sensitive: <kbd>t</kbd> toggles the tree and <kbd>Shift+T</kbd> changes the theme.
+case-sensitive (<kbd>t</kbd> toggles the tree, <kbd>Shift+T</kbd> changes the theme), and omni reads the letter the
+terminal sends, so Caps Lock changes what a key does.
 
 | Key | Action |
 |---|---|
@@ -2285,12 +2297,18 @@ case-sensitive: <kbd>t</kbd> toggles the tree and <kbd>Shift+T</kbd> changes the
 | <kbd>Shift+K</kbd> | SIGKILL |
 | <kbd>Esc</kbd> <kbd>n</kbd> <kbd>Shift+N</kbd> <kbd>q</kbd> | cancel |
 
+> [!WARNING]
+> <kbd>Shift+K</kbd> both opens the prompt and means SIGKILL inside it, so pressing it twice, or
+> holding it until the key repeats, kills the selected process. With Caps Lock on, or Shift latched by
+> Sticky Keys, so does pressing <kbd>k</kbd> twice or holding it to scroll up, because omni cannot tell
+> those letters from shifted ones. Open the prompt
+> with <kbd>x</kbd> when you mean to stop a process gently (on Windows every signal is a hard kill).
+
 **Mouse.** Click a process row to select it; click a chart to seek there; scroll over the table to
 move three rows; scroll over a chart to step one sample.
 
-> [!WARNING]
-> Interval keys are refused during `--replay`. Only `--speed` changes a replay's cadence, which
-> otherwise stays as recorded.
+> [!NOTE]
+> `--replay` refuses the interval keys: a replay keeps its recorded cadence unless `--speed` changes it.
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -2367,8 +2385,8 @@ took 99.0 ms on average (p50 96.6 ms, max 155 ms) over the 30 samples that re
 The sample after the 155 ms one reused the cached lists and took 0.9 ms. That is wall time on
 the sampler's own thread, which is why the sampler has one; what it costs in CPU is measured below.
 
-<a name="omnis-own-cost"></a>**omni's own cost, live.** Two runs on the same Mac measured it. In the second, the *Mac self-cost
-run* that later sections cite (about 850 processes), the release binary ran live at the default 1 Hz in a 200 × 60 pseudo-terminal for
+<a name="omnis-own-cost"></a>**omni's own cost, live.** Several runs on the same Mac measured it; two are described here. The later of them, on about
+850 processes, is the *Mac self-cost run* that later sections cite. In it, the release binary ran live at the default 1 Hz in a 200 × 60 pseudo-terminal for
 11.5 minutes, past the 600 samples it keeps. Between the readings at 10 s and 670 s its CPU time (read every 30 s as the `time` field of `ps` by a
 script that is not in the repository)
 grew by 26.7 s: a mean of 4.0 % of one core, about 40 ms a second with the UI included. The rate
@@ -2381,11 +2399,11 @@ the history was full; the last two readings, 30 s apart, were both 38 MiB. A s
 readings from 40 s to 610 s rises about 50 KiB per sample, in line with the 56 B per process per retained sample of
 [What the model is made of](#what-the-model-is-made-of).
 
-The earlier run, 12 minutes on about 830 processes (1-minute load average 3–⁠8), read with
-`ps -o %cpu=,rss=` every 10 s, averaged 3.4 % of one core in `ps`'s %cpu readings (median 1.2 %, peak 35 %), which macOS
+The earlier run lasted 12 minutes on about 830 processes (1-minute load average 3–⁠8) and was read
+every 10 s from the `%cpu` and `rss` fields of `ps`. It averaged 3.4 % of one core in those `%cpu` readings (median 1.2 %, peak 35 %), which macOS
 computes as a decaying estimate. Its resident set size (RSS) is no measure of the footprint, because macOS compresses and pages out memory.
-RSS moved both ways: it grew by about 50 KiB per sample to 28 MiB at about 4½ minutes, fell to 15.5 MiB 10 s later,
-stayed between 13.6 and 18.4 MiB until about 10 minutes and was 25.5 MiB at 12 minutes.
+RSS moved both ways: it grew by about 50 KiB per sample to 28 MiB at 280 s, fell to 15.5 MiB 10 s later,
+stayed between 13.6 and 18.4 MiB until 610 s and was 25.5 MiB at 720 s.
 
 The storage and sensors panel shows the source's time per sample as `collect` (scripted for the
 synthetic source: 0.64–⁠1.06 ms). The header shows the frame time and p99 while omni runs in a
@@ -2486,8 +2504,8 @@ Clicks and scrolls go through the real hit map of the last rendered frame. After
 - only <kbd>q</kbd> quits (the generated actions never include <kbd>Ctrl+C</kbd>).
 
 Then it draws the frame, so a panic while drawing fails the test too. It always runs on the
-synthetic source and draws in 256 colours, so the live-only signal prompt and kill flow, and the
-24-bit colour path, get no random testing.
+synthetic source and draws in 256 colours, checking only that drawing does not panic, so the live-only
+signal prompt and kill flow, and the 24-bit colour path, get no random testing.
 
 On its first run it found a real bug
 ([`ca268a8`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/ca268a8)): `bool::then_some`
@@ -2620,8 +2638,9 @@ gantt
 > `d8bb3be` to `0639112`, stopped on Clippy lints in `omni-core` that
 > [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; every
 > later run stopped on the `needless_range_loop` lint under
-> [Known limitations](#-known-limitations-and-roadmap). `test (macos-latest)` never started in
-> three runs (`d8bb3be`, `d02bd26` and `8c597c9`): it waited 15 minutes for a runner and was cancelled
+> [Known limitations](#-known-limitations-and-roadmap).
+>
+> `test (macos-latest)` never started in three runs (`d8bb3be`, `d02bd26` and `8c597c9`): it waited 15 minutes for a runner and was cancelled
 > with no step run. In every other run, all jobs but lint passed. Live status:
 > [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
@@ -2637,13 +2656,14 @@ and what it does not do.
 
 | Need | What omni, or this page, does |
 |---|---|
-| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are marked on the CPU chart with `▾`; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). Two exceptions: the per-core heatmap shows load by colour alone (in `nebula` a pegged core is darker than a half-loaded one), and the time cursor is only faint: a background tint on the area charts (1.2–⁠1.6:1 against the panel, and hidden under the charts' filled blocks) and a line through the core heatmap (figures in the fold below). |
+| Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical); anomalies are marked on the CPU chart with `▾`; the selected row has a bar in the left margin; sort direction is an arrow (`↓CPU%`). |
+| Where colour is the only cue | The per-core heatmap and the time cursor. The heatmap shows load by colour, and only in `ember` does a busier core always look lighter (each theme in the fold below). The panel title's "hottest" readout gives the busiest core and its load in text, in the low-contrast secondary grey, and only when the panel title has room for it (in the demo, from a terminal 131 to 136 columns wide, depending on the core number and load; 136 always shows it); when the heatmap has fewer rows than cores, it has no core numbers to match it against. The time cursor is only faint: a background tint on the area charts (1.2–⁠1.6:1 against the panel, and hidden under the charts' filled blocks) and a line through the core heatmap (figures in the fold below). |
 | Light backgrounds | The `paper` theme is meant for light terminals, though its CPU% and temperature colours are low-contrast (note below); <kbd>Shift+T</kbd> switches theme live. |
 | Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback); every RGB value is quantised in one post-pass. |
-| No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> shows the main keys, and [Keys](#keyboard-and-mouse) lists all of them. |
+| No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> shows the main keys, and [Keys](#keyboard-and-mouse) lists all of them. A repeated or locked Shift can send SIGKILL: see the warning under [Keys](#keyboard-and-mouse). |
 | Small terminals | A [compact layout](#rendering-and-svg-export) below 120 × 34 and a clear message, not a garbled screen, when the terminal is too small. The compact layout drops the core heatmap, the storage and sensors panel, the inspector and the event journal, so a reader who enlarges the font also loses the journal's severity glyphs. |
 | Timing | Footer messages disappear after about 4 s (8 ticks of the 500 ms ticker). The result of a refused or late signal ("permission denied", "had already exited") and a recording stopped by a write error ("recording stopped: …") appear only there; neither is written to the event journal, whose only entry about the recording stays "Recording session". |
-| Reduced motion | The terminal UI moves only when data does. Under `prefers-reduced-motion` the README banner stops and the demo animation is replaced by a still of the same screen; the demo's key moments (pause, time travel, search, every theme, the tree) are also stills in the [Gallery](#-gallery). Without that setting, the demo animation and the banner's sweep repeat endlessly, with no pause control on GitHub. |
+| Reduced motion | The terminal UI moves only when data does.<br>`prefers-reduced-motion` stops the README banner and replaces the demo animation with a still of the same screen; the demo's key moments (pause, time travel, search, every theme, the tree) are also stills in the [Gallery](#-gallery). Without that setting, the demo animation and the banner's sweep repeat endlessly, with no pause control on GitHub. While recording, the header's REC dot alternates on every sample (five blinks a second at the fastest, 100 ms interval) and cannot be turned off. |
 | Reading this page | Every informative image has alt text or a text description; diagram text meets WCAG contrast on both GitHub themes at desktop width (4.5:1, or 3:1 for large text), though not on a phone; the fold *How this page is made accessible*, below, has the details. |
 
 > [!NOTE]
@@ -2652,10 +2672,12 @@ and what it does not do.
 > can follow. Some of omni's own text is below WCAG's
 > 4.5:1: its grey secondary text everywhere, its CPU% and temperature colours in places and,
 > after the time cursor, the faded events (their times as low as 1.1:1). The fold below lists each
-> case, 256-colour mode included. `omni --inspect` prints plain text and is the accessible way to read a
-> recording. Its event list shows 12 events without their severity: the first 12 or, past 256 events,
-> the oldest 12 its 256-event journal still holds, when the counts also stop at 256 (12 of 101 for the
-> synthetic hour). The summary gives severity only as a count of warnings or worse.
+> case, 256-colour mode included.
+>
+> `omni --inspect` prints plain text and is the accessible way to read a recording. Its event list shows 12 events without their severity (12 of 101 for the synthetic hour); the
+> summary gives severity only as a count of warnings or worse. The 12 are the first unless the
+> recording raised more than 256 events; then they are the oldest 12 its 256-event journal still holds,
+> and both the anomaly count and the count of warnings or worse stop at 256.
 
 <details>
 <summary>Where omni's own text falls below 4.5:1</summary>
@@ -2668,7 +2690,7 @@ and what it does not do.
 | Temperatures (drawn only on the storage and sensors panel) | `paper` 2.1–⁠4.6:1, passing from about 99 °C; at or below 25 °C, 2.8:1 in `nebula`, 3.4:1 in `aurora` and 3.8:1 in `ember`, passing from about 36, 32 or 44 °C |
 | State letters and the search's highlighted letters in `paper` | 3.9–⁠4.4:1 on striped and selected rows |
 | Events after the time cursor, dark themes | titles 3.3–⁠3.4:1, details 1.9–⁠2.0:1, times 1.1:1, the severity glyph 1.7–⁠3.2:1 (`◆` 1.7–⁠1.8:1) |
-| The time cursor's line through the core heatmap (a `┃` in the text colour on a cell shaded towards it; not text; 24-bit colour) | Below 3:1 against its cell (the minimum for a non-text mark) on any core above about a quarter load in the dark themes (23 % in `nebula` and `aurora`, 29 % in `ember`), and in `paper` from 36 % to about 53 % and again from about 82 % (in between, the cell passes through the gradient's bright amber stop and the line reaches 3.0–⁠3.7:1). Above half load: 1.2–⁠1.8:1 in `nebula`, 1.7:1 in `aurora`, 1.0–⁠1.7:1 in `ember` and 2.1–⁠3.7:1 in `paper`. With more cores than the panel has rows there is no line, only the shaded column: above half load 1.0–⁠1.5:1 against its neighbours in the dark themes and 1.6–⁠2.0:1 in `paper`, and up to about 2.7:1 on idle cores |
+| The time cursor's line through the core heatmap (a `┃` in the text colour on a cell shaded towards it: a non-text mark; figures for 24‑bit colour) | Below 3:1 against its cell (the minimum for a non-text mark) on any core above about a quarter load in the dark themes (23 % in `nebula` and `aurora`, 29 % in `ember`), and in `paper` from 36 % to about 53 % and again from about 82 % (in between, the cell passes through the gradient's bright amber stop and the line reaches 3.0–⁠3.7:1). Above half load: 1.2–⁠1.8:1 in `nebula`, 1.7:1 in `aurora`, 1.0–⁠1.7:1 in `ember` and 2.1–⁠3.7:1 in `paper`. With more cores than the panel has rows there is no line, only the shaded column: above half load 1.0–⁠1.5:1 against its neighbours in the dark themes and 1.6–⁠2.0:1 in `paper`, and up to about 2.7:1 on idle cores |
 | `--color 256`, the 256-colour mode `auto` also picks in Apple Terminal | the colours snap to the xterm palette: secondary text falls to 1.55:1 on the selected row, `paper` CPU% to 1.3:1 and its state letters to 3.25:1, `paper` PID and memory on the selected row to 4.37:1; `nebula`'s selected-row CPU% fails from 88 %; the heatmap's cursor line falls below 3:1 from 16 % load in `nebula`; `ember`'s row striping disappears. `paper`'s ● LIVE badge (4.56:1 in 24-bit colour) falls to 3.91:1 and its ⏸︎ paused badge (4.57:1) to 4.06:1, so they pass only in 24-bit colour. Text that already fails falls further: `ember`'s secondary text on the panels to 1.92:1, `aurora`'s on striped rows to 2.05:1 and `paper` temperatures to 1.82:1 |
 
 The secondary text, by place:
@@ -2682,6 +2704,10 @@ The secondary text, by place:
 - **Elsewhere:** the help overlay's notes, inspector field names and its "peak" label, the search's
   match count, event times, the footer's sample counter, the empty-state messages.
 
+**Heatmap lightness by theme.** In `nebula` a pegged core is darker than a half-loaded one, in `aurora`
+lightness barely changes above half load and in `paper` a core darkens up to about 40 % load, lightens
+up to about 70 % and darkens again; only in `ember` does a busier core always look lighter.
+
 </details>
 
 <details>
@@ -2693,7 +2719,7 @@ The secondary text, by place:
 | Diagrams | 28 of the 35 carry an accessible title and description that reaches screen readers. Mermaid has no syntax for them in mind maps, block diagrams and Sankey diagrams, and its timeline renderer drops them, so each of those seven has a text-description fold under it; the six with a static image use the description as their alt text. Matched letters in the fuzzy-search diagram carry a ✓, and the two-run benchmark chart has a table below it with both numbers. |
 | Contrast: in diagrams | Text inside diagram nodes and on pie slices is white on fills of 5.0:1 or better. No one text colour reaches 4.5:1 on both white and GitHub's dark background (the best grey manages about 4.3:1). So charts and the messages of both sequence diagrams sit on a dark card of their own, with light text at 13:1 or better. |
 | Contrast: on the page | All other text drawn straight on the page (pie legends, Sankey labels, Gantt labels and the packet title) is large text (20 px bold, or 21 px in the Sankey, at desktop width) in a mid grey: 4.3:1 on either page. It is 3.7:1 on the Gantt's section bands and at least 3.1:1 over the Sankey's translucent bands, where large text needs 3:1. |
-| Contrast: on a phone | On a phone the diagrams scale down with the column: these labels fall below large-text size, and at a width of 390 px the node text of the widest diagrams falls below 5 px. Screen readers still get each diagram's description. Sighted readers find much of that content elsewhere: the mind map's in the At a glance table, the crates' in the Codebase tree, the ring's and the damaged-file flow's in their captions, the timeline's in its fold, the header's in the hex dump and the session format's in the field tables; the model's class diagram and the two sequence diagrams rely on the prose around them. The Sankey's numbers are in the table below it, and the static images in the folds shrink like the diagrams. Zoom in, or open a diagram full screen, to read them. |
+| Contrast: on a phone | On a phone the diagrams scale down with the column: these labels fall below large-text size, and at a width of 390 px the node text of the widest diagrams falls below 5 px. Screen readers still get each diagram's description. Sighted readers find much of that content elsewhere: the mind map's in the At a glance table, the crate diagram's in the list below it and the Codebase tree, and that diagram's outside crates in Licence and credits; the ring's, the model's and the damaged-file flow's in their captions; the timeline's in its fold, the header's in the hex dump and the snapshot diagram's in the field tables; the two sequence diagrams, whose labels stay just above 5 px, rely on the prose around them. The Sankey's numbers are in the table below it, and the static images in the folds shrink like the diagrams. Zoom in, or open a diagram full screen, to read them. |
 | Contrast: labels and lifelines | Subgraph titles are white on a `#4B5580` label (7.2:1). Message labels in the sequence diagrams carry an outline in the card's own colour, so a lifeline drawn beneath a label stops short of it; the `alt` branch labels of the signal diagram are drawn beneath their lifelines, which still cross them. |
 
 </details>
@@ -2702,7 +2728,7 @@ The secondary text, by place:
 
 ## ◆ Design decisions
 
-- **Algorithms in a `no_std`, dependency-free crate.** *Why:* testable in isolation, portable, no supply chain. *Cost:* `sqrt` and `floor` written by hand (`core` lacks them; omni's own `abs` and `clamp`, which maps NaN to the lower bound, are choices, not costs). *Held by:* CI's no_std job (for `no_std`; nothing automated checks that the crate has no dependencies); `sqrt` property test.
+- **Algorithms in a `no_std`, dependency-free crate.** *Why:* testable in isolation, portable, no supply chain. *Cost:* `sqrt` and `floor` written by hand (`core` lacks them; omni's own `abs` and `clamp`, which maps NaN to the lower bound, are choices, not costs). *Held by:* CI's no_std job and the `sqrt` property test; nothing automated checks that the crate has no dependencies.
 - **No async runtime.** *Why:* one sampler thread and one UI loop waiting in `select!` need no
 executor, so the prototype's tokio went (see [History](#-history)). *Cost:* each new input needs its
 own thread or channel. *Held by:* nothing automated; `Cargo.lock` lists no tokio.
@@ -2711,16 +2737,16 @@ own thread or channel. *Held by:* nothing automated; `Cargo.lock` lists no tokio
 - **Sampling on its own thread.** *Why:* a slow `sysinfo` refresh never blocks a key. *Cost:* a second thread and two channels; the events channel holds two snapshots, so a stalled UI
 pauses sampling and recording ([the sampler thread](#the-sampler-thread)). *Held by:* the structure of [`runtime.rs`](crates/omni-tui/src/runtime.rs) (the main loop only waits on channels, apart from one process's start-time check before a signal); `drop_never_deadlocks_even_when_the_ui_stops_reading` holds the shutdown side (a regression hangs it rather than failing it). No test times a slow refresh against a key.
 - **Quantisation at the source.** *Why:* recordings are lossless for every integer field and for every percentage, load average and temperature below 65 536 ([Quantised at the source](#quantised-at-the-source)); replay equals live, with rare exceptions ([Known limitations](#replay-exceptions)). *Cost:* values stored to 0.01 % and 0.1 °C. *Held by:* replay equivalence, `roundtrip_is_bit_exact`, `records_what_it_emits` and `replays_frames_with_recorded_cadence`, which all fail if `quantize_pct` stops rounding; `arbitrary_sessions_roundtrip` holds the codec's losslessness on values that are already quantised.
-- **A sequence number as the cursor.** *Why:* survives eviction and new samples. *Cost:* a clamp on every eviction. *Held by:* `evicted_cursor_is_clamped` and the state machine hold the clamp; nothing holds the pin under eviction: that test pauses on the oldest sample, and a cursor made to slide with each eviction passes every test.
+- **A sequence number as the cursor.** *Why:* survives eviction and new samples. *Cost:* a clamp on every read of the shown sample, and a re-seek when the cursor's own sample is evicted. *Held by:* `evicted_cursor_is_clamped` and the state machine, for the clamp; nothing holds a paused cursor in place under eviction (see [Untested decisions](#untested-decisions)).
 - **Whole snapshots in the history.** *Why:* any retained moment is drawn straight from its own snapshot, with nothing to decode, so the past and the present go through the same view code. *Cost:* about 56 B per process per retained sample, against about 4 B in a delta-coded frame: the Mac self-cost run's footprint grew by 31 MiB, from 6.9 to 38 MiB, while 600 samples of about 850 processes filled the history; this model accounts for about 27 MiB of it. *Held by:* the history's type (`Ring<Arc<Snapshot>>`, [`history.rs`](crates/omni-tui/src/app/history.rs#L109)); `time_travel_pins_a_moment_while_data_keeps_flowing` checks the behaviour, not the representation.
-- **Scoring before learning.** *Why:* a spike cannot hide in its own baseline. *Cost:* every sample is learned, the flagged one included. A burst is flagged once and its remaining samples arrive in the refractory period, so a level that stays high becomes the new baseline, and a compile storm widens each core's spread for tens of samples. That is the main reason the runaway-core detector misses about two thirds of the planted runaways it is allowed to report. In experiments outside the repository, skipping just the flagged sample when learning changed nothing. Not learning any value above the threshold caught 44 of the 51 seed-1 runaways it is allowed to report, but a lasting change of level was then never learned and was reported again after every refractory period. *Held by:* the `SpikeDetector` doctest (a 50-point jump after calm samples is flagged, which it would not be if the jump were learned first) and `drops_need_bidirectional_mode`; `detects_cpu_surge_once_and_marks_chart` passes in either order. Nothing holds learning every sample: the suite also passes when values above the threshold are not learned ([Known limitations](#-known-limitations-and-roadmap)).
+- **Scoring before learning.** *Why:* a spike cannot hide in its own baseline. *Cost:* every sample is learned, the flagged one included. A burst is flagged once and its remaining samples arrive in the refractory period, so a level that stays high becomes the new baseline, and a compile storm widens each core's spread for tens of samples. That is the main reason the runaway-core detector misses about two thirds of the 51 seed‑1 runaways it is allowed to report. In experiments outside the repository, skipping just the flagged sample when learning changed nothing. Not learning any value above the threshold caught 44 of those 51, but a lasting change of level was then never learned and was reported again after every refractory period. *Held by:* the `SpikeDetector` doctest (a 50-point jump after calm samples is flagged, which it would not be if the jump were learned first) and `drops_need_bidirectional_mode`; `detects_cpu_surge_once_and_marks_chart` passes in either order. Nothing holds learning every sample: the suite also passes when values above the threshold are not learned ([Untested decisions](#untested-decisions)).
 - **Delta frames instead of a general compressor.** *Why:* no dependency, frame-by-frame streaming, crash-safe tail. *Cost:* no random access (a reader decodes from the start), a damaged frame ends the readable stream (no resynchronisation) and the file is still compressible: `gzip -9` halves the synthetic hour (1 279 255 to 646 101 bytes) and `xz -9` takes it to 487 220 (the Mac recording was not compressed). *Held by:* `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
 - **One `write_all` and flush per frame.** *Why:* if omni crashes, at most one partial frame is left. *Cost:* a syscall per sample. omni does
 not `fsync`, so a power loss or kernel panic can lose what the OS had not yet written. *Held by:* no test directly; `truncated_recording_recovers_intact_frames` checks only the reader side, on a file cut short in memory.
-- **Hand-written widgets.** *Why:* ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. *Cost:* about 340 lines of code without tests, comments and blank lines (`widgets.rs` 235, `omni-core`'s `braille.rs` 104), plus about 730 lines of panel drawing and layout (`view` and the `draw_*` functions) in `ui/mod.rs`. *Held by:* 7 widget and 5 view unit tests (none holds the merge by maximum: merging by minimum passes the suite); SVG export is checked for determinism only, not against a
-stored image.
+- **Hand-written widgets.** *Why:* ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. *Cost:* about 340 lines of code without tests, comments and blank lines (`widgets.rs` 235, `omni-core`'s `braille.rs` 104), plus about 720 lines of panel drawing and layout (`view` and the `draw_*` functions) in `ui/mod.rs`. *Held by:* 7 widget and 5 view unit tests (none holds the merge by maximum: merging by minimum passes the suite); SVG export is checked for determinism and, in two `svg.rs` tests, for escaping, text runs and block
+rectangles, but not against a stored image.
 - **`(pid, start_time)` as identity.** *Why:* a re-sort or a new process cannot redirect a signal or the selection, and PID reuse is caught
-unless it happens within the same second ([the PID-reuse limit](#signals-that-guard-against-pid-reuse)). *Cost:* a start-time lookup before signalling. *Held by:* `only_signals_the_original_process` for signals; nothing holds the selection half.
+unless it happens within the same second ([the PID-reuse limit](#signals-that-guard-against-pid-reuse)). *Cost:* a start-time lookup before signalling. *Held by:* `only_signals_the_original_process` for signals and `selection_follows_identity_across_resorts` for a re-sorted selection; nothing holds the selection against a reused PID.
 - **A `deep` profile, and no Miri.** *Why:* release-speed runs that still trap on overflow and debug assertions; Miri checks for undefined behaviour, which forbidden `unsafe` rules out in omni's own code ([Continuous integration](#continuous-integration)). *Cost:* a third build profile. *Held by:* the CI [state-machine job](#the-reducer-under-random-abuse), which runs under it; nothing checks the profile's settings.
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
@@ -3024,18 +3050,18 @@ the 100&nbsp;×&nbsp;32 compact layout (1.6&nbsp;MiB). The frames of both are ra
 ## ◆ History
 
 **omni's git history** runs from a single-crate prototype on tokio, parking_lot and chrono to three
-crates with no async runtime.
-[`122ad36`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/122ad36) dropped those three
-direct dependencies on 2026‑12‑16; parking_lot is still in the lockfile, through crossterm. The prototype, `system_monitor_core`, took the
-initial commit (LICENSE only) and 32 more on 2025‑12‑19, then 5 on 2026‑01‑05 and 2 on 2026‑12‑16. The three-crate rewrite took 20 commits on
-2026‑12‑18. This README and fixes for a newer Clippy and Cargo followed from 2026‑12‑21. Most commits are titled only "-", and the one with a real title for the `no_std` core crate, `03169ca`, changes nothing but `Cargo.lock`. The table below therefore says what the main commits add.
+crates with no async runtime. After the initial commit (LICENSE only), the prototype,
+`system_monitor_core`, took 32 commits on 2025‑12‑19, then 5 on 2026‑01‑05 and 2 on 2026‑12‑16; the
+first of those two, [`122ad36`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/122ad36),
+dropped those three direct dependencies, though parking_lot is still in the lockfile, through crossterm. The three-crate rewrite, with a first README and CI, took 20 commits on
+2026‑12‑18. The present README and fixes for a newer Clippy and Cargo followed from 2026‑12‑21. Most commits are titled only "-⁠", and `03169ca`, titled as the `no_std` core crate, changes only `Cargo.lock`; the table below therefore says what the main commits add.
 
 | Commit | What changed |
 |---|---|
-| [`17cb99f`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17cb99f)<br>[`5df2467`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/5df2467)<br><sub>2026‑12‑18</sub> | the `no_std` crate begins: rings, maths, moments, quantiles, windows and anomaly detection (both titled "-") |
-| [`24f0a30`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/24f0a30)<br><sub>2026‑12‑18</sub> | Braille, the varint codec, formatting, fuzzy search and the RNG; the `omni-collect` model and live source (titled "-") |
+| [`17cb99f`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17cb99f)<br>[`5df2467`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/5df2467)<br><sub>2026‑12‑18</sub> | the `no_std` crate begins: rings, maths, moments, quantiles, windows and anomaly detection (both titled "-⁠") |
+| [`24f0a30`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/24f0a30)<br><sub>2026‑12‑18</sub> | Braille, the varint codec, formatting, fuzzy search and the RNG; the `omni-collect` model and live source (titled "-⁠") |
 | [`9f79241`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/9f79241)<br><sub>2026‑12‑18</sub> | `feat(collect)`: sources, sampler thread and the `.omni` codec |
-| [`f966645`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/f966645)<br><sub>2026‑12‑18</sub> | history, the process table and the themes in `omni-tui` (titled "-") |
+| [`f966645`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/f966645)<br><sub>2026‑12‑18</sub> | history, the process table and the themes in `omni-tui` (titled "-⁠") |
 | [`17f4f38`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/17f4f38)<br><sub>2026‑12‑18</sub> | `feat(tui)`: the Elm-architecture terminal observatory |
 | [`82c78fc`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/82c78fc)<br><sub>2026‑12‑18</sub> | replay equivalence, CLI tests and libFuzzer targets |
 | [`7a839f6`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7a839f6)<br><sub>2026‑12‑18</sub> | the single-crate prototype removed |
@@ -3055,7 +3081,7 @@ has been chosen yet.
 |---|---|
 | Recording replaces an existing file of the same name without asking (`File::create`)&nbsp;· [`main.rs`](crates/omni-tui/src/main.rs) | refuse an existing path unless told to overwrite |
 | Runaway core, download burst and thermal rise have no tests of their own. No test raises a runaway core or a thermal rise, and none shows the detector catching a reading a fixed threshold would miss&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a test per detector, including one below 90 % |
-| The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60 % runaway gate, the 90 % critical line, the 90/85 % memory band) are hand-set constants, not configurable, and were not tuned on real telemetry (see the note under [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the two Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
+| The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60 % runaway gate, the 90 % critical line, the 90/85 % memory band) are hand-set constants, not configurable, and were not tuned on real telemetry (see the note under [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | After a compile storm the detectors' widened spread hides smaller anomalies: the runaway-core detector catches about a third of the planted runaways it is allowed to report (those with a sample whose total is under 60 %, as [the synthetic workstation](#the-synthetic-workstation) explains)&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a recall test against the synthetic source's planted events |
 | The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: Clippy 1.100 (CI's unpinned `stable`) reports `needless_range_loop` and `-D warnings` makes it an error. The job stops there, so whether Clippy 1.100 accepts the TUI crate and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87)&nbsp;· [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop; pin the toolchain so a new Clippy cannot turn `main` red again |
 | The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary&nbsp;· [`Cargo.toml`](Cargo.toml) | set `strip = false` for the bench profile |
@@ -3066,7 +3092,7 @@ has been chosen yet.
 | <a name="replay-exceptions"></a>Replay exception 1 of 2: when 257 or more messages arrive in one batch, the event loop drops the last one it took off a channel (a key, a mouse event or a resize; rarely one of the sampler's messages: a sample, the end of a replay or a recorder failure). A dropped sample is still in the recording, so live and replay differ by one sample, and a replay can drop one too&nbsp;· [`runtime.rs`](crates/omni-tui/src/runtime.rs#L79-L120) | carry it into the next batch |
 | Replay exception 2 of 2: recorded values from 65 536.02 to 83 886.02 (a CPU% on a host with more than 655 logical cores, or such a load average on any host) can come back one 0.01 step high, from a tie between the two `f32` roundings; a value that rounds to −0.0 comes back as +0.0&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | round through `f64`, and extend the property test past 65 536 |
 | Inspecting and replaying a recording both read the whole file into memory (the statistics themselves are streaming)&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
-| Inspecting keeps only the last 256 events, so for a longer recording the inspect summary under-reports the total and its event list does not start at the beginning&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly and print the busiest minute it already computes |
+| Inspecting keeps only the last 256 events, so for a longer recording the inspect summary's counts stop at 256 and its event list does not start at the beginning&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly and print the busiest minute it already computes |
 | A damaged frame length (the CRC covers only the payload), or a CRC-valid frame that fails a length check, is reported as `Truncated`, not `Corrupt`&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | report it as `Corrupt` |
 | `NO_COLOR` is not honoured&nbsp;· [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | honour it |
 | A `.omni` file has no index: reading starts from the first frame&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | none planned: each delta frame needs the one before it |
@@ -3074,16 +3100,43 @@ has been chosen yet.
 | Windows has no SIGTERM, so "terminate" is a hard kill there&nbsp;· [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
 | No prebuilt binaries; installing needs a Rust toolchain | none planned |
 | No handler for SIGTERM or SIGHUP: a killed omni, or a closed terminal window, leaves the terminal in raw mode ([FAQ](#-faq-and-troubleshooting))&nbsp;· [`terminal.rs`](crates/omni-tui/src/terminal.rs) | restore the terminal on those signals |
-| The CPU-surge event names the busiest single process, so a spike made by many small processes (the demo's `rustc` jobs) is blamed on whichever process is busiest, often rust-analyzer, rather than on the jobs&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
+| The CPU-surge event names the busiest single process, so a spike made by many small processes (the demo's `rustc` jobs) is blamed on whichever process is busiest, often `rust-analyzer`, rather than on the jobs&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | PID reuse within the same second as the original start, or between the start-time check and the signal, is not caught; the guard's test runs on Unix only; on Linux, `pidfd_send_signal` would close the second race&nbsp;· [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
 | The replay-equivalence test's exact frame count races the sampler's writer, so it can fail on a loaded machine (2 of 86 local runs)&nbsp;· [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs) | compare the frames the test received with the file's first frames instead of requiring an equal count |
-| Test gaps: the `EwmStats` variance is tested only on constant input; the view has no golden-image test; the state-machine test never drives the signal flow or 24-bit colour; no test checks that the live source quantises its readings; no test keeps a detector's changed level past its refractory period, so the suite still passes if values above the threshold are not learned; no test checks the heatmap's merge by maximum, so merging by minimum passes too; no test pauses the cursor mid-history while samples are evicted, or checks the selection against a reused PID, or uses a colour that tells the redmean distance from plain RGB distance&nbsp;· [`tests/`](crates/omni-tui/tests) | a variance test against a two-pass reference, snapshot tests of the main screens, a live-mode strategy; none yet for the other gaps |
+| Test gaps: the `EwmStats` variance is tested only on constant input, so nothing checks that it forgets old samples; the view has no golden-image test; the state-machine test never drives the signal flow or 24-bit colour; several decisions are held by no test (see [Untested decisions](#untested-decisions) below the table)&nbsp;· [`tests/`](crates/omni-tui/tests) | a variance test against a two-pass reference, snapshot tests of the main screens, a live-mode strategy; none yet for the other gaps |
 | A tiny positive replay speed (such as `1e-20`) overflows the `Duration` of the delay before the 10 ms–10 s clamp and panics the sampler thread&nbsp;· [`replay.rs`](crates/omni-collect/src/replay.rs) | clamp the speed before dividing |
 | The CPU chart's `window` label multiplies the sample count by the sampling interval omni was started with (1 s by default), not by the recorded cadence, during replay&nbsp;· [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs) | take the span from the recorded timestamps |
 | The slow `sysinfo` refresh, the longest step in a sample, has no benchmark: its 99 ms rests on the 30 full refreshes in one 32-frame Mac recording, and the reducer and view were timed only on the synthetic workstation (33–⁠46 processes)&nbsp;· [`live.rs`](crates/omni-collect/src/live.rs) | none planned |
 | The live terminal UI has been run by hand only on macOS: CI on Linux and Windows runs the test suite, which never enters raw mode or runs the event loop, and [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) runs the binary only to print its version and help, export an SVG, reject two kinds of bad input (a file that is not a recording; demo mode combined with replay) and print an inspect summary of a clean and of a torn recording |  none planned |
 | A UI stall pauses sampling; the gap does not show on the sample-indexed charts ([the sampler thread](#the-sampler-thread))&nbsp;· [`sampler.rs`](crates/omni-collect/src/sampler.rs) | none planned |
 | No screen-reader output; secondary text and the CPU% and temperature colours as low as 1.7:1 in 24-bit colour and 1.3:1 in 256 colours, and faded future events down to 1.1:1 ([Accessibility](#-accessibility)); the inspect summary's plain text is the alternative&nbsp;· [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | none planned for the live view |
+
+<a name="untested-decisions"></a>**Untested decisions.** Each gap below was found by hand: the code was changed in a copy and the whole
+suite still passed. The list is not exhaustive, but the gaps cluster in the TUI's policy and
+presentation: detector settings, event wording, colour, view details and mode guards. The `omni-core`
+algorithms that reviewers changed, apart from the detectors' learning rules, failed tests each time
+(the P² step, the codec's size guard, the refractory period, `sqrt`'s rounding, the fuzzy bonuses).
+
+- **Detectors and events:** a detector **not** learning values above its threshold, as no test holds one
+  at a changed level past its refractory period; every detector's warm-up cut to 2 samples (on its own;
+  with the σ floor also removed, three tests fail under `--no-fail-fast`); the σ floor removed (on its own); the CPU-surge
+  event naming the least busy process instead of the busiest; every CPU surge marked critical, as the
+  one surge test peaks at 97 %.
+- **Recording and replay:** the live source not quantising its readings; a frame with bytes left over
+  after its last field accepted instead of rejected; the header frame's CRC not checked; scrubbing to
+  the newest sample resuming live after a replay has finished; the interval keys working during a
+  replay.
+- **Time travel and selection:** a paused cursor sliding with each eviction, as the state machine checks
+  only that it never dangles; the selection compared by PID alone, so a reused PID would take it over;
+  the signal prompt opening while time travelling.
+- **Colour and drawing:** the heatmap merging neighbouring cores by minimum instead of maximum; plain RGB
+  distance in place of redmean, as no test colour tells them apart; the theme gradients interpolated in
+  sRGB instead of OKLab; the 256-colour pass doing nothing, and `auto` picking 24-bit colour in Apple
+  Terminal; events after the time cursor drawn unfaded and without their `+`.
+
+`inspect_summarises_a_session` checks the anomaly line only for the word "anomalies", which the summary
+always prints, so it passes when nothing is detected. A recorder write that fails (sampling should go
+on without it) has no test.
 
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
@@ -3217,8 +3270,8 @@ The terms this page uses, in the sense the code uses them.
 
 ## ◆ The Mk series
 
-omni is the third of three projects, each built to show one kind of engineering end to end in
-a different stack; the taglines below are quoted from their READMEs.
+omni is the third of three projects, each built in a different stack to show one kind of engineering end to
+end; the taglines below are quoted from their READMEs.
 
 - **Mk.01** · [SvelteKit WebStudio](https://github.com/667700996/Mk.01-SvelteKit-WebStudio)<br>
   <sub>SvelteKit&nbsp;2 · Svelte&nbsp;5 · WebGL2</sub><br>
@@ -3228,7 +3281,7 @@ a different stack; the taglines below are quoted from their READMEs.
   "A design-engineering portfolio whose every claim links to its code and, where one exists, to its
   test or measurement."
 - **Mk.03** · [Rust SystemMonitor](https://github.com/667700996/Mk.03-Rust-SystemMonitor)<br>
-  <sub>Rust&nbsp;2024 · ratatui&nbsp;0.29 · crossterm&nbsp;0.28</sub><br>
+  <sub>Rust&nbsp;2024&nbsp;edition · ratatui&nbsp;0.29 (crossterm&nbsp;0.28)</sub><br>
   "A real-time system observatory for the terminal, with a memory."<br>
   ◆&nbsp;**you&nbsp;are&nbsp;here**
 

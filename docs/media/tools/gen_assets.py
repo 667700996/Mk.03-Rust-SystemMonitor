@@ -182,7 +182,7 @@ def banner(mode: str, data: dict) -> str:
 
 
 def banner_narrow(mode: str) -> str:
-    """The banner for phones: wordmark and tagline only, so the tagline is about 14 px at 324 px."""
+    """The banner for phones: kicker, wordmark and tagline only, so the tagline is about 14 px at 324 px."""
     p = DARK if mode == "dark" else LIGHT
     w, h = 640, 330
     wm_grad = [p["ice"], p["accent"], p["accent2"]] if mode == "dark" else [p["text"], p["accent"], p["accent2"]]
@@ -221,7 +221,7 @@ def stats(mode: str) -> str:
         y = (i // cols) * (th + gap) + 5
         out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
         out.append(f'<rect x="{x + 22}" y="{y + 16}" width="28" height="4" rx="2" fill="{accents[i]}"/>')
-        out.append(text(value, x + 22, y + 66, fit(value, 34, 158 - 22 - 14), p["text"], "ExtraBold"))
+        out.append(text(value, x + 22, y + 66, fit(value, 34, 158 - 22 - 22), p["text"], "ExtraBold"))
         out.append(text(l1, x + 158, y + 32, 15, p["dim"]))
         out.append(text(l2, x + 158, y + 54, 15, p["dim"]))
         out.append(text(src, x + 158, y + 82, 14, p["dim"]))
@@ -242,7 +242,7 @@ def stats_narrow(mode: str) -> str:
         x, y = 0.5, i * (th + gap) + 5
         out.append(f'<rect x="{x}" y="{y}" width="{tw}" height="{th}" rx="14" fill="{surface}" stroke="{border}"/>')
         out.append(f'<rect x="{x + 18}" y="{y + 14}" width="24" height="4" rx="2" fill="{accents[i]}"/>')
-        out.append(text(value, x + 18, y + 60, fit(value, 30, 138 - 18 - 12), p["text"], "ExtraBold"))
+        out.append(text(value, x + 18, y + 60, fit(value, 30, 138 - 18 - 18), p["text"], "ExtraBold"))
         out.append(text(l1, x + 138, y + 28, 15, p["dim"]))
         out.append(text(l2, x + 138, y + 50, 15, p["dim"]))
         out.append(text(src, x + 138, y + 74, 14, p["dim"]))
