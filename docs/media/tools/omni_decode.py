@@ -1,4 +1,4 @@
-"""An independent .omni decoder, written only from the field reference in README.md.
+"""An independent .omni decoder, written only from the field reference in docs/omni-format.md.
 
     python3 omni_decode.py recording.omni
 

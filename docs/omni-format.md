@@ -1,8 +1,72 @@
 # The `.omni` format, byte by byte
 
-This is a companion to the [format section of the README](../README.md#-the-omni-session-format),
-which has the complete field reference. Here, one real file is walked through byte by byte, and the
-decoder's validation rules are listed in the order it applies them.
+This is the specification behind the [format section of the README](../README.md#-the-omni-session-format):
+the complete [field reference](#field-reference), one real file walked through byte by byte and the
+decoder's validation rules in the order it applies them.
+
+## Field reference
+
+All integers except the version byte, the tag bytes and the CRCs are LEB128 varints: `uvarint` is
+unsigned; `ivarint` is zig-zag signed,
+$`z = (v \ll 1) \oplus (v \gg 63)`$. A `string` written with `put_str` is `uvarint length ‖ UTF-8`.
+An interned `string` is `uvarint id`, followed by a `put_str` only when the id equals the table's
+current length. Percentages are stored as integers in hundredths ($`n = \mathrm{round}(100\,q)`$),
+temperatures in tenths, load averages in hundredths ([Quantised at the source](../README.md#quantised-at-the-source)).
+
+### File
+
+| Offset (size) | Field | Value |
+|---|---|---|
+| 0 (8) | signature | `4F4D 4E49`<br>`8952 4543`<br><sub>"OMNI\x89REC"</sub> |
+| 8 (1) | version | `01` |
+| 9 (varint) | header length *L* |  |
+| … (*L*) | header payload | see below |
+| … (4) | CRC-32 of the header payload | little-endian |
+| … | frames | `uvarint len`<br>`‖ payload ‖ crc32`<br>until end of file |
+
+### Header payload
+
+| Field | Encoding |
+|---|---|
+| hostname, os, kernel, cpu_brand | `put_str` each |
+| logical_cores | uvarint |
+| physical_cores | uvarint, value + 1 (0 = unknown) |
+| total_memory | uvarint, bytes |
+| observer_pid | uvarint, value + 1 (0 = none) |
+
+### Frame payload
+
+| # | Field | Encoding |
+|---:|---|---|
+| 1 | timestamp_ms | ivarint Δ |
+| 2 | uptime | ivarint Δ |
+| 3 | collect_us | uvarint |
+| 4 | ncores | uvarint |
+| 5 | per-core CPU | ivarint per core: $`n_i - n_i^{\text{prev}}`$ if the core count is unchanged, else $`n_i`$ |
+| 6 | total CPU | uvarint $`n`$ |
+| 7 | load averages | 3 × uvarint, hundredths |
+| 8 | memory used | ivarint Δ |
+| 9 | memory total | uvarint |
+| 10 | swap used | ivarint Δ |
+| 11 | swap total | uvarint |
+| 12 | rx_rate, tx_rate | uvarint each, B/s |
+| 13 | rx_total, tx_total | ivarint Δ each |
+| 14 | disks | uvarint *n*, then per disk: interned name, interned mount, uvarint used, uvarint total |
+| 15 | sensors | uvarint *n*, then per sensor: interned label, ivarint tenths of °C |
+| 16 | processes | uvarint *n*, then per process (ascending PID): ivarint PID gap, tag byte, then the known or new record below |
+
+### Process record
+
+| Tag | Then |
+|---|---|
+| `0b1000 \| state` (known) | ivarint $`n_{\text{cpu}} - n^{\text{prev}}_{\text{cpu}}`$, ivarint Δ memory |
+| `state` (new) | uvarint parent + 1, interned name, uvarint start_time, uvarint $`n_{\text{cpu}}`$, uvarint memory |
+
+`state` is 0 Running, 1 Sleeping, 2 Idle, 3 Stopped, 4 Zombie, 5 Unknown.
+[Checking the specification](#checking-the-specification) decodes real files from these tables alone. The script does not handle a file cut
+off mid-frame; the inspect summary reports those as truncated.
+
+## The example file
 
 The file is a two-sample recording of the demo machine:
 
@@ -43,7 +107,7 @@ cargo run --release -p omni-collect --example synth -- two.omni 2 42
 | 96 | `07` | 6 physical cores, stored + 1 |
 | 97 | `80 80 80 80 80 01` | total memory 2³⁵ B = 32 GiB |
 | 103 | `86 0c` | observer PID 1541, stored + 1 |
-| 105 | `af 3b 65 c7` | CRC-32 `0xC7653BAF` of bytes 10–104, little-endian |
+| 105 | `af 3b 65 c7` | IEEE CRC-32 `0xC7653BAF` of bytes 10–104 (the 95 payload bytes), little-endian |
 | 109 | `93 08` | frame 0 payload length, 1 043 |
 
 ## Frame 1, the first delta frame
@@ -76,7 +140,7 @@ name and value and is about four times larger.
 
 1. The file is at least 9 bytes long and starts with the magic; otherwise `NotARecording`.
 2. The version byte is 1; otherwise `UnsupportedVersion`.
-3. The header frame's length fits in the file, its CRC matches, and it decodes; otherwise `Header`.
+3. The header frame's length fits in the file, its CRC matches and it decodes; otherwise `Header`.
 4. For each frame: a length varint, that many payload bytes and four CRC bytes must be present
    (otherwise the tail is `Truncated`), and the CRC must match (otherwise `Corrupt(Checksum)`).
 5. Inside the payload:
@@ -84,18 +148,20 @@ name and value and is about four times larger.
    * every count must be plausible for the bytes that remain;
    * every string must be UTF-8;
    * a string id may be at most the table's length;
+   * the process state must be 0 to 5, and a known record must refer to a PID of the previous frame;
+   * `collect_us`, PIDs and parents must fit 32 bits;
    * a delta into a narrower type (per-core and process CPU, PIDs) must land in range (`checked_`
      arithmetic), while 64-bit counters wrap exactly as the encoder wrapped them;
    * the payload must end exactly after its last field.
 
    Any failure here is `Corrupt(Decode)`, except that running out of bytes is reported as
-   `Truncated` (see the known limitations in the README).
+   `Truncated` (see [Known limitations](../README.md#-known-limitations-and-roadmap)).
 6. Every frame before the first failure has already been yielded.
 
 ## Checking the specification
 
-[`tools/omni_decode.py`](media/tools/omni_decode.py) is a decoder written only from the README's
-field reference, sharing no code with omni. It decodes the file above, a 3 600-frame demo hour and a
+[`tools/omni_decode.py`](media/tools/omni_decode.py) is a decoder written only from the
+[field reference](#field-reference), sharing no code with omni. It decodes the file above, a 3 600-frame demo hour and a
 real 32-frame macOS recording to their last byte, with every CRC matching:
 
 ```text

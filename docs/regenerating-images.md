@@ -1,0 +1,92 @@
+# Regenerating the images
+
+This page says how each image in the [README](../README.md) is made. The screenshots, the diagram fallbacks and the chart data have their commands below; the
+artwork and the demo are drawn by the scripts named further down, whose headers give their invocation. Run the commands from the
+repository root unless a block changes directory.
+
+The SVG screenshots need only omni:
+
+```sh
+cargo build --release --locked
+O=./target/release/omni
+S=docs/media/screens
+for t in nebula aurora \
+  ember paper; do
+  $O --demo --frames 192 \
+    --theme $t \
+    --export-svg $S/theme-$t.svg
+done
+$O --demo --frames 192 --tree \
+  --export-svg $S/tree.svg
+$O --demo --frames 220 \
+  --rewind 25 --theme aurora \
+  --tree \
+  --export-svg $S/time-travel.svg
+$O --demo --frames 192 \
+  --size 100x32 \
+  --export-svg $S/compact.svg
+```
+
+The search, help and 256-colour shots, the demo frames, the byte measurements and the banner's data
+come from the capture tool, which sits outside the workspace. Its `main` shot is byte-identical to the
+nebula still the CLI exports (checked with `cmp` on 2026‑12‑22).
+
+```sh
+cd docs/media/tools/capture
+cargo run -r -- shot \
+  ../../screens/search.svg search
+cargo run -r -- shot \
+  ../../screens/help.svg \
+  help nebula 120x36
+cargo run -r -- shot \
+  ../../screens/ansi256.svg ansi256
+# 63 SVG frames + frames.txt
+cargo run -r -- frames \
+  /tmp/omni-frames
+# the same tour for narrow screens
+cargo run -r -- frames \
+  /tmp/omni-frames-compact 100x32
+# CPU history and detector marks
+cargo run -r -- series \
+  /tmp/series.json 240
+# the P² chart's data and
+# its error bound
+cargo run -r -- p2lag 240
+# the detector counts: the
+# synth example's hour through
+# omni's own event journal
+# (hour.omni made in the root)
+cargo run -r -- events \
+  ../../../../hour.omni
+```
+
+The static fallbacks of the diagrams are mermaid-cli renders of the blocks in the README, on white and
+on GitHub's dark background ([`diagrams.py`](media/tools/diagrams.py), Node.js 22.13 or newer):
+
+```sh
+python3 \
+  docs/media/tools/diagrams.py
+```
+
+The banner, stat cards, divider, icons and social preview are drawn by
+[`gen_assets.py`](media/tools/gen_assets.py) (the social-preview PNG is its SVG rasterised by
+headless Chrome at 1 280 × 640), and the colour dive's gradient strip by
+[`gradient_strip.py`](media/tools/gradient_strip.py), both with glyph outlines from JetBrains
+Mono (OFL), so no font is needed to view them; drawing them needs the JetBrains Mono 2.304 font files, which are not in the repository (`OMNI_FONT_DIR`). The data behind the charts is computed, not typed in:
+
+- The EWMA weights are $`\alpha(1-\alpha)^k`$ with $`\alpha = 2/(N+1)`$, for spans $`N`$ = 45 and 8.
+- The OKLab series mixes the gradient's two end colours in sRGB and in OKLab and converts each mix to
+  $`L`$ with Ottosson's matrices.
+- The demo-CPU chart is the `series` output.
+- The P² chart is the `p2lag` output: the same CPU history fed one sample at a time to
+  `omni_core::quantile::P2Quantile::new(0.95)` and compared with the nearest-rank p95 of the samples
+  so far.
+- The benchmark bars are the medians of the two Criterion runs.
+
+Samples are counted from 0 throughout.
+
+The demo is `demo.webp`: 63 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
+real model and view through the capture tool, 33&nbsp;seconds and 2.9&nbsp;MiB; and, for narrow screens, `demo-compact.webp`, the same tour in
+the 100&nbsp;×&nbsp;32 compact layout (1.6&nbsp;MiB). The frames of both are rasterised by headless Chrome
+([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
+([`make_demo.py`](media/tools/make_demo.py)).
