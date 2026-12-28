@@ -2744,14 +2744,14 @@ gantt
 ```
 
 > [!WARNING]
-> No run on `main` has passed yet: every one so far has failed **lint**. The first four, from
+> No run on `main` had passed by `c7227e1`, the 17th: every one failed **lint**. The first four, from
 > `d8bb3be` to `0639112`, stopped on Clippy lints in `omni-core` that
-> [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; every
-> later run stopped on the `needless_range_loop` lint
-> ([Known limitations](#limit-ci-lint)).
+> [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed, the next
+> 11 on `needless_range_loop` and the last two on `unnecessary_lazy_evaluations`, which Clippy 1.100
+> had not reported ([Known limitations](#limit-ci-lint)).
 >
-> `test (macos-latest)` never started in five runs (`d8bb3be`, `d02bd26`, `8c597c9`, `3386c00` and `3600628`): it waited 15 minutes for a runner and was cancelled
-> with no step run. In every other run, all jobs but lint passed. Live status:
+> `test (macos-latest)` never started in six of the 17 (`d8bb3be`, `d02bd26`, `8c597c9`, `3386c00`, `3600628` and `c7227e1`): it waited 15 minutes for a runner and was cancelled
+> with no step run. Every other job passed in every run. Live status:
 > [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
 There is no Miri job: the three omni crates forbid `unsafe`, so Miri would only exercise the
@@ -3030,7 +3030,7 @@ docs/media/                     README images and the tools that make them
 ## ◆ Development
 
 These are the commands CI runs, so a change can be checked locally before it is pushed. CI lints with the
-latest stable toolchain (Clippy 1.100 at the last run), which flags more than 1.87 does: run
+latest stable toolchain (Clippy 1.101 at `c7227e1`), which flags more than 1.87 does: run
 `rustup update stable` and add `+stable` to the Clippy and rustdoc lines to see what CI will see. CI
 sets `RUSTFLAGS` and `RUSTDOCFLAGS` to deny warnings for every job (the fuzz job clears `RUSTFLAGS`
 only), and so does the block's first line.
@@ -3128,7 +3128,7 @@ has been chosen yet.
 | Runaway core, download burst and thermal rise have no tests of their own. No test raises a runaway core or a thermal rise, and none shows the detector catching a reading a fixed threshold would miss&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a test per detector, including one below 90 % |
 | <a name="limit-detector-constants"></a>The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60 % runaway gate, the 90 % critical line, the 90/85 % memory band) are hand-set constants, not configurable, and were not tuned on real telemetry (see the note under [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | After a compile storm the detectors' widened spread hides smaller anomalies: the runaway-core detector catches about a third of the planted runaways it is allowed to report (those with a sample whose total is under 60 %, as [the synthetic workstation](#the-synthetic-workstation) explains)&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a recall test against the synthetic source's planted events |
-| <a name="limit-ci-lint"></a>The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: Clippy 1.100 (CI's unpinned `stable`) reports `needless_range_loop` and `-D warnings` makes it an error. The job stops there, so whether Clippy 1.100 accepts the TUI crate and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87)&nbsp;· [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop; pin the toolchain so a new Clippy cannot turn `main` red again |
+| <a name="limit-ci-lint"></a>The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: CI's unpinned `stable` Clippy reports a lint and `-D warnings` makes it an error. Clippy 1.100 stopped on `needless_range_loop` in `omni-collect`; Clippy 1.101 stops one crate earlier, in `omni-core`, on a `bool::then` closure it reports as unnecessary. The job stops there, so whether Clippy 1.101 accepts the other two crates and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87)&nbsp;· [`stats.rs:96`](crates/omni-core/src/stats.rs#L96) · [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix both lines; pin the toolchain so a new Clippy cannot turn `main` red again |
 | <a name="limit-bench-strip"></a>The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary&nbsp;· [`Cargo.toml`](Cargo.toml) | set `strip = false` for the bench profile |
 | Memory grows with the history length × the number of processes (about 56 B per process per retained sample): the allowed maximum of 100 000 samples would need about 4.1 GiB at 790 processes by that model, and more at the Mac self-cost run's own rate of growth, so keep the history short on a busy machine&nbsp;· [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned |
 | The event loop itself (batching, one draw per batch, effects) has no test of its own; the state machine drives the same reducer and view one message at a time&nbsp;· [`runtime.rs`](crates/omni-tui/src/runtime.rs) | none planned |
