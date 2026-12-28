@@ -35,6 +35,19 @@ def fix_size(svg: pathlib.Path) -> None:
         svg.write_text(t)
 
 
+def fix_scheme(svg: pathlib.Path, tag: str) -> None:
+    """A chart's card follows prefers-color-scheme. Each image is drawn for one scheme, so settle the rules for that one."""
+    t = svg.read_text()
+    while m := re.search(r"@media \(prefers-color-scheme: ?dark\)\{", t):
+        i, a = m.span()
+        depth, b = 1, a
+        while depth:
+            depth += {"{": 1, "}": -1}.get(t[b], 0)
+            b += 1
+        t = t[:i] + (t[a:b - 1] if tag == "dark" else "") + t[b:]
+    svg.write_text(t)
+
+
 def main() -> int:
     readme = (REPO / "README.md").read_text()
     cfg = {"args": ["--no-sandbox"]}
@@ -59,6 +72,7 @@ def main() -> int:
                     print(f"{out.name}: {r.stderr.strip()[-300:]}", file=sys.stderr)
                     return 1
                 fix_size(out)
+                fix_scheme(out, tag)
                 n += 1
                 print(out.relative_to(REPO))
     print(f"{n} images")

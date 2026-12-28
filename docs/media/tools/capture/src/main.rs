@@ -129,7 +129,8 @@ fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
 fn frames(dir: &Path, size: (u16, u16)) {
     std::fs::create_dir_all(dir).expect("create dir");
     let mut s = Session::new(0, false);
-    s.sample(120);
+    // The compile storm that raises the first CPU surge (sample 106) is over by sample 126.
+    s.sample(127);
     let mut n = 0usize;
     let mut snap = |s: &Session, hold: usize, list: &mut String| {
         let file = format!("{n:03}.svg");
@@ -138,28 +139,26 @@ fn frames(dir: &Path, size: (u16, u16)) {
         n += 1;
     };
     let mut list = String::new();
-    // 1. Live: the charts scroll as samples arrive.
-    for _ in 0..14 {
-        s.sample(1);
-        snap(&s, 1, &mut list);
-    }
-    // 2. Pause: the view freezes; samples keep arriving underneath.
+    // 1. Paused inside the storm, ten samples after its surge.
     s.key(KeyCode::Char(' '));
-    snap(&s, 4, &mut list);
-    // 3. Step back through the last compile storm, one sample at a time.
-    for i in 0..16 {
+    for _ in 0..10 {
+        s.key(KeyCode::Left);
+    }
+    snap(&s, 2, &mut list);
+    // 2. Step back to the surge, one sample at a time, while new samples keep arriving.
+    for i in 0..10 {
         s.key(KeyCode::Left);
         if i % 3 == 0 {
             s.sample(1);
         }
-        snap(&s, 1, &mut list);
+        if i < 9 {
+            snap(&s, 1, &mut list);
+        }
     }
-    // 4. Ten samples at a time.
-    for _ in 0..3 {
-        s.key(KeyCode::Char('H'));
-        snap(&s, 2, &mut list);
-    }
-    // 5. Fuzzy search while paused.
+    // 3. The top process of that moment.
+    s.key(KeyCode::Char('g'));
+    snap(&s, 6, &mut list);
+    // 4. Fuzzy search while paused.
     s.key(KeyCode::Char('/'));
     snap(&s, 2, &mut list);
     for c in "rust".chars() {
@@ -168,11 +167,15 @@ fn frames(dir: &Path, size: (u16, u16)) {
     }
     s.key(KeyCode::Enter);
     snap(&s, 5, &mut list);
-    // 6. Back to live, clear the filter.
+    // 5. Back to live, filter cleared: the charts scroll as samples arrive.
     s.key(KeyCode::End);
     s.key(KeyCode::Esc);
     snap(&s, 2, &mut list);
-    // 7. Every theme, live.
+    for _ in 0..6 {
+        s.sample(1);
+        snap(&s, 1, &mut list);
+    }
+    // 6. Every theme, live.
     for _ in 0..4 {
         s.key(KeyCode::Char('T'));
         for _ in 0..4 {
@@ -180,7 +183,7 @@ fn frames(dir: &Path, size: (u16, u16)) {
             snap(&s, 1, &mut list);
         }
     }
-    // 8. Process tree.
+    // 7. Process tree.
     s.key(KeyCode::Char('t'));
     for _ in 0..6 {
         s.sample(1);

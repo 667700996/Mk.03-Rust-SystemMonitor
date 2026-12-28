@@ -18,7 +18,7 @@ from svgkit import DARK, LIGHT, advance, diamond, svg, text, wordmark
 # Every figure on the stat cards, with the measurement it comes from (see .readme-work/FACTS.md).
 STATS = [
     ("6.1×", "smaller recorded frames", "than frames encoded alone", "31 Mac frames, ≈790 processes"),
-    ("≈4 %", "of one core: omni itself,", "live at 1 Hz, UI included", "11.5 min, ≈850 processes"),
+    ("≈4%", "of one core: omni itself,", "live at 1 Hz, UI included", "11.5 min, ≈850 processes"),
     ("< 1 ms", "to lay out and diff a full", "200 × 60 frame, every widget", "--demo frame, Criterion, M4"),
     ("1.5 MiB", "stripped release binary:", "fat LTO, one codegen unit", "macOS arm64 build"),
     ("128", "tests: unit, property,", "end-to-end and doctests", "cargo test --workspace"),
