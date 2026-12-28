@@ -155,7 +155,7 @@ name and value and is about four times larger.
    * the payload must end exactly after its last field.
 
    Any failure here is `Corrupt(Decode)`, except that running out of bytes is reported as
-   `Truncated` (see [Known limitations](../README.md#-known-limitations-and-roadmap)).
+   `Truncated` (see [Known limits](../README.md#known-limits)).
 6. Every frame before the first failure has already been yielded.
 
 ## Checking the specification
