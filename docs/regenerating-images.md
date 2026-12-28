@@ -70,9 +70,9 @@ python3 \
 
 The banner, stat cards, divider, icons and social preview are drawn by
 [`gen_assets.py`](media/tools/gen_assets.py) (the social-preview PNG is its SVG rasterised by
-headless Chrome at 1 280 × 640), and the colour dive's gradient strip by
-[`gradient_strip.py`](media/tools/gradient_strip.py), both with glyph outlines from JetBrains
-Mono (OFL), so no font is needed to view them; drawing them needs the JetBrains Mono 2.304 font files, which are not in the repository (`OMNI_FONT_DIR`). The data behind the charts is computed, not typed in:
+headless Chrome at 1 280 × 640). The colour dive's gradient strip is drawn by
+[`gradient_strip.py`](media/tools/gradient_strip.py). Both use glyph outlines from JetBrains
+Mono (OFL), so no font is needed to view them. Drawing them needs the JetBrains Mono 2.304 font files, which are not in the repository (`OMNI_FONT_DIR`). The data behind the charts is computed, not typed in:
 
 - The EWMA weights are $`\alpha(1-\alpha)^k`$ with $`\alpha = 2/(N+1)`$, for spans $`N`$ = 45 and 8.
 - The OKLab series mixes the gradient's two end colours in sRGB and in OKLab and converts each mix to
@@ -86,7 +86,7 @@ Mono (OFL), so no font is needed to view them; drawing them needs the JetBrains 
 Samples are counted from 0 throughout.
 
 The demo is `demo.webp`: 63 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
-real model and view through the capture tool, 33&nbsp;seconds and 2.9&nbsp;MiB; and, for narrow screens, `demo-compact.webp`, the same tour in
+real model and view through the capture tool, 33&nbsp;seconds and 2.9&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
 the 100&nbsp;×&nbsp;32 compact layout (1.6&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](media/tools/make_demo.py)).

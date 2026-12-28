@@ -60,7 +60,7 @@ to install and how long the first build takes.</sub>
 </picture>
 
 <sub>A 33-second tour of `omni --demo`: live, pause, step back, search, themes, tree. The keys are in the
-[Quick start](#-quick-start) tour.</sub>
+[Quick start](#-quick-start) tour; every key is under [Keys](#keyboard-and-mouse).</sub>
 
 </div>
 
@@ -133,15 +133,13 @@ shown instead.
 
 Seven capabilities, each with a way to try it, the section that explains it and the file that holds
 it. The commands assume `omni` is [installed](#-installation);
-[Usage](#-usage-from-first-run-to-forensics) says how to run them from a clone. The event journal, where the busiest
-process is named, needs the full layout; [Quick start](#-quick-start) gives the sizes and, in
-step 4, when the demo's first events appear.
+[Usage](#-usage-from-first-run-to-forensics) says how to run them from a clone.
 
 | Capability | Try it&nbsp;· read about it&nbsp;· source |
 |---|---|
 | **Observes** | `omni`, then <kbd>/</kbd> to search<br>[The sampler thread](#the-sampler-thread), [Fuzzy search](#fuzzy-search)<br>[`live.rs`](crates/omni-collect/src/live.rs), [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs) |
 | **Remembers** | `omni --history 3600`<br>[Rings and sliding windows](#rings-and-sliding-windows), [Moments](#moments-without-storage), [Quantiles](#quantiles-without-samples)<br>[`history.rs`](crates/omni-tui/src/app/history.rs) |
-| **Notices** | watch the event journal<br>[Anomaly detection](#anomaly-detection)<br>[`events.rs`](crates/omni-tui/src/app/events.rs) |
+| **Notices** | watch the event journal (full layout: 120 × 34 or larger)<br>[Anomaly detection](#anomaly-detection)<br>[`events.rs`](crates/omni-tui/src/app/events.rs) |
 | **Explains** | find a ▾ marker on the CPU chart; its event names the busiest process<br>[Anomaly detection](#anomaly-detection)<br>[`events.rs`](crates/omni-tui/src/app/events.rs) (naming)<br>[`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) (the ▾) |
 | **Travels in time** | <kbd>space</kbd>, <kbd>←</kbd><br>[Time travel](#time-travel)<br>[`app/mod.rs`](crates/omni-tui/src/app/mod.rs) |
 | **Records and replays** | `omni --record s.omni`<br>`omni --replay s.omni`<br>[The `.omni` session format](#-the-omni-session-format)<br>[`recording.rs`](crates/omni-collect/src/recording.rs) |
@@ -301,7 +299,7 @@ The four themes, the main screens and the input modes. [`docs/regenerating-image
 <tr>
 <td valign="top">
 
-<img src="docs/media/screens/compact.svg" width="93%" alt="The compact layout at 100 by 32: CPU, memory, network and the process table; the heatmap, the storage and sensors panel, the inspector and the event journal are dropped.">
+<a name="compact-layout"></a><img src="docs/media/screens/compact.svg" width="93%" alt="The compact layout at 100 by 32: CPU, memory, network and the process table; the heatmap, the storage and sensors panel, the inspector and the event journal are dropped.">
 
 <sub>**compact layout**, for terminals under 120 columns or 34 rows</sub>
 
@@ -341,11 +339,9 @@ cargo run -r --locked -- --demo
 On an Apple M4, a first build (fat LTO, one codegen unit) from a fresh clone took 21 seconds,
 including the download of 69 crates.
 
-In the running demo, try this short tour in a terminal of at least 120 × 34. A smaller one, such as
-the 80 × 24 that Apple Terminal opens with, gets the [compact layout](#rendering-and-svg-export),
-which drops the core heatmap, the storage and sensors panel, the inspector and the event journal. In a
-terminal at least 37 rows tall the journal has room for the three events of step 4; below 202
-columns their lines are cut at the panel's edge, but the process name stays whole from 142 columns. The tour:
+The demo is a simulated 12-core workstation with bursts of `rustc` jobs (compile storms). Try this short tour in a terminal of at least 120 × 34. A smaller one, such as
+the 80 × 24 that Apple Terminal opens with, gets the [compact layout](#compact-layout),
+which drops the core heatmap, the storage and sensors panel, the inspector and the event journal. The tour:
 
 1. Press <kbd>space</kbd> to pause, then <kbd>←</kbd> a few times and <kbd>Shift+←</kbd> to jump ten samples: a cursor steps back across the
       charts, and the panels show the moment under it. In Apple Terminal, which keeps <kbd>Home</kbd> and
@@ -359,7 +355,9 @@ columns their lines are cut at the panel's edge, but the process name stays whol
       detectors are still learning (see [Anomaly detection](#anomaly-detection)). A download burst appears about a minute
       after launch and a pinned core at about 1½ minutes. At about 1¾ minutes (sample 106), the first
       CPU surge puts a ▾ on the CPU chart, and its event names the busiest process (press <kbd>t</kbd>
-      again for the flat table and <kbd>g</kbd> for its top row).
+      again for the flat table and <kbd>g</kbd> for its top row). The journal has room for these three events in a
+      terminal at least 37 rows tall; below 202 columns their lines are cut at the panel's edge, but the process name
+      stays whole from 142 columns.
 5. Press <kbd>?</kbd> for the main keys, and <kbd>q</kbd> to quit.
 6. Drop `--demo` to observe your own machine: `cargo run -r --locked`.
 
@@ -410,7 +408,7 @@ cargo install --locked omni-tui `
 omni --version
 ```
 
-Signals differ on Windows: see [Known limitations](#-known-limitations-and-roadmap).
+On Windows every signal is a hard kill ([Known limitations](#limit-windows-signals)).
 
 </details>
 
@@ -453,7 +451,7 @@ omni --demo --seed 7
 **3. Sample faster, keep more history.** The interval is 100 ms–60 s; history is 16–⁠100 000
 samples. Inside omni, <kbd>+</kbd> and <kbd>-</kbd> step through 100 ms, 250 ms, 500 ms, 1 s, 2 s,
 3 s, 5 s and 10 s. Process, disk and sensor lists refresh at most every 900 ms, so at shorter intervals some samples
-repeat them ([Known limitations](#-known-limitations-and-roadmap)).
+repeat them ([Known limitations](#limit-refresh-gate)).
 
 ```sh
 # ten minutes at 4 Hz
@@ -473,8 +471,24 @@ clamped to 10 ms–10 s, so a long pause in the recording does not stall the r
 omni --replay today.omni --speed 4
 ```
 
-**6. Summarise a recording without a terminal.** One pass over the file gives streaming quantiles, the event journal and the file's integrity. This is the summary of the synthetic hour that the fold
-[*Make your own synthetic recording*](#make-your-own-synthetic-recording) below creates (⋮ marks
+<a name="make-your-own-synthetic-recording"></a>
+
+<details>
+<summary>Make your own synthetic recording (no terminal, no host access)</summary>
+
+```sh
+# arguments: file, frames, seed
+cargo run -r -p omni-collect \
+  --example synth -- \
+  hour.omni 3600 1
+# hour.omni: 3600 frames,
+# 1279255 bytes (355 B/frame)
+omni --inspect hour.omni
+```
+
+</details>
+
+**6. Summarise a recording without a terminal.** One pass over the file gives streaming quantiles, the event journal and the file's integrity. This is the summary of the synthetic hour made in the fold above (⋮ marks
 nine event lines left out):
 
 ```sh
@@ -505,7 +519,7 @@ hour.omni
     … and 89 more
 ```
 
-<sub>The "constant memory" on the `quantiles:` line refers to the statistics; for the file, see [Known limitations](#-known-limitations-and-roadmap).</sub>
+<sub>The "constant memory" on the `quantiles:` line refers to the statistics; for the file, see [Known limitations](#limit-whole-file).</sub>
 
 **7. Start where you want to look.**
 
@@ -528,23 +542,6 @@ omni --replay today.omni \
   --export-svg then.svg
 ```
 
-<a name="make-your-own-synthetic-recording"></a>
-
-<details>
-<summary>Make your own synthetic recording (no terminal, no host access)</summary>
-
-```sh
-# arguments: file, frames, seed
-cargo run -r -p omni-collect \
-  --example synth -- \
-  hour.omni 3600 1
-# hour.omni: 3600 frames,
-# 1279255 bytes (355 B/frame)
-omni --inspect hour.omni
-```
-
-</details>
-
 <p align="right"><a href="#contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Architecture
@@ -563,9 +560,8 @@ In the architecture flowcharts, colour names the crate:
 - a dotted arrow is a dependency on an outside crate (in class and sequence diagrams, dotted keeps its
   UML meaning: *implements*, or a reply).
 
-Class, state, sequence and ER diagrams draw every type in slate. Where a flowchart or one of those diagrams has no crate
-subgraphs, a line under it names the crate of each coloured node, or the crates of a slate diagram. Diagrams that reuse these hues,
-plus blue, for their own categories (field kinds, test levels, outcomes, anomalies) say so there.
+Class, state, sequence and ER diagrams draw every type in slate; a line under each diagram without crate subgraphs names its crates.
+Diagrams that reuse these hues, plus blue, for their own categories say so there.
 
 The three crates, what each holds and what it depends on:
 
@@ -1060,9 +1056,8 @@ flowchart LR
 
 **Why.** The moment worth looking at is usually a few seconds old.
 
-**Principle.** The cursor is a **lifetime sequence number**, not an index into the ring. It stays
-valid while new samples arrive and old ones are evicted, and when the sample it points at falls off
-the end it is clamped to the oldest one still held. Pausing pins the cursor, not the screen: the
+**Principle.** When the sample the cursor points at falls off
+the end of the ring, the cursor is clamped to the oldest one still held. Pausing pins the cursor, not the screen: the
 sampler, the recorder and the detectors keep running, and the charts and the heatmap keep scrolling
 with the cursor drawn as a highlighted column. Panel headings, gauges, the process table, the
 inspector and the events show the snapshot at the cursor; events after it are drawn in a faded colour
@@ -1416,7 +1411,7 @@ inspect summary of `hour.omni`.)
 
 Every constant in the detector table above was set by hand, and every detector result on this page
 comes from the synthetic source; none has been checked against real telemetry
-([Known limitations](#-known-limitations-and-roadmap)).
+([Known limitations](#limit-detector-constants)).
 
 **Cost.** One update of the weighted mean and variance (`EwmStats`), one square root and one
 comparison per sample.
@@ -1855,10 +1850,10 @@ journal would show. `inspect` then prints the host, the frame count and duration
 the file ends (clean, truncated or corrupt, from the reader's `Tail`) and the statistics table. The
 events come last: the oldest 12 that its 256-event journal still holds, which are the first 12 of the
 recording unless it raised more than 256 events; then the list starts later and both counts on the summary's anomalies line stop at
-256 ([Known limitations](#-known-limitations-and-roadmap)).
+256 ([Known limitations](#limit-inspect-events)).
 
 **Cost.** Time is linear in the frames; the statistics are a fixed-size state per metric, whatever
-the length of the recording. The file itself is read into memory whole ([Known limitations](#-known-limitations-and-roadmap)).
+the length of the recording. The file itself is read into memory whole ([Known limitations](#limit-whole-file)).
 
 **Tests.** `inspect_summarises_a_session` (headless.rs) checks the frame count and a clean ending on
 240 synthetic frames; the CLI test `inspects_recordings_and_reports_damage` cuts three bytes off a
@@ -1937,7 +1932,7 @@ bounded; the CLI test checks that two exports with the same seed are byte-identi
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#3A4260","primaryTextColor":"#FFFFFF","primaryBorderColor":"#5B6482","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#3A4260","nodeBorder":"#5B6482","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482"},"themeCSS":".cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10}}}%%
-flowchart LR
+flowchart TB
     accTitle: A correctly rounded square root
     accDescr: A finite, non-negative f64 gets a first guess by halving its exponent. Newton steps run until the guess stops decreasing. An exact comparison in u128, whether x lies below the square of the midpoint between two neighbouring floats, picks the correctly rounded root.
     x["x: a finite,<br/>non-negative f64"] --> g["first guess:<br/>halve the exponent"] --> n["Newton steps until<br/>y stops decreasing"] --> c["exact check in u128:<br/>x against the squared midpoint<br/>of neighbouring floats"] --> r["the correctly<br/>rounded root"]
@@ -2184,7 +2179,7 @@ block-beta
     net["network<br/>rx_rate · tx_rate · Δ rx_total · Δ tx_total"]:1
     disk["disks<br/>n · (name, mount, used, total) × n"]:1
     sens["sensors<br/>n · (label, tenths of °C) × n"]:1
-    procs["processes, sorted by PID<br/>n · (PID gap, tag, known: Δ cpu, Δ memory · new: parent+1, name, start_time, cpu, memory) × n"]:2
+    procs["processes, sorted by PID<br/>n · (PID gap, tag, known or new record) × n"]:2
     classDef scalar fill:#3A4260,stroke:#8B93B0,color:#FFFFFF
     classDef list fill:#5B6482,stroke:#8B93B0,stroke-width:3px,color:#FFFFFF
     classDef hot fill:#6D28D9,stroke:#D8B4FE,color:#FFFFFF
@@ -2285,7 +2280,7 @@ and running out of bytes `Tail::Truncated`.</sub>
 
 <sub>¹ Two kinds of damage are reported as `Truncated` though they are really `Corrupt`. The CRC covers a frame's payload, not the length in front of it, so a damaged length that points past the end of the file lands in this branch. So does any payload
 whose CRC matched but which ends before its fields do, such as a count too large for the bytes left
-([Known limitations](#-known-limitations-and-roadmap)).</sub>
+([Known limitations](#limit-truncated)).</sub>
 
 > [!IMPORTANT]
 > The reader checks every count against the bytes that remain before it allocates anything
@@ -2753,9 +2748,9 @@ gantt
 > `d8bb3be` to `0639112`, stopped on Clippy lints in `omni-core` that
 > [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed; every
 > later run stopped on the `needless_range_loop` lint
-> ([Known limitations](#-known-limitations-and-roadmap)).
+> ([Known limitations](#limit-ci-lint)).
 >
-> `test (macos-latest)` never started in four runs (`d8bb3be`, `d02bd26`, `8c597c9` and `3386c00`): it waited 15 minutes for a runner and was cancelled
+> `test (macos-latest)` never started in five runs (`d8bb3be`, `d02bd26`, `8c597c9`, `3386c00` and `3600628`): it waited 15 minutes for a runner and was cancelled
 > with no step run. In every other run, all jobs but lint passed. Live status:
 > [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
@@ -2777,7 +2772,7 @@ and what it does not do.
 | Light backgrounds | The `paper` theme is meant for light terminals, though its CPU% and temperature colours are low-contrast and its coloured state letters (R, T, Z) and search highlights reach only 3.9–⁠4.4:1 on striped and selected rows (note below); <kbd>Shift+T</kbd> switches theme live. omni sets its own background and colours, so no terminal colour scheme, not even a high-contrast one, changes them. |
 | Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback); every RGB value is quantised in one post-pass. There is no 16-colour or monochrome mode. |
 | No mouse | Every action has a key; the mouse is optional. <kbd>?</kbd> shows the main keys, and [Keys](#keyboard-and-mouse) lists all of them, with a warning: a repeated or held <kbd>Shift+K</kbd>, or <kbd>k</kbd> with Caps Lock or a locked Shift, can send SIGKILL. omni always captures the mouse, and no flag turns that off, so the terminal's own click-and-drag text selection needs its bypass key, or mouse reporting turned off (in Apple Terminal, View ▸ Allow Mouse Reporting). |
-| Small terminals | A [compact layout](#rendering-and-svg-export) below 120 × 34; below 60 × 16, a one-line message giving the minimum and the current size instead of a garbled screen. The line is centred and cut at the window's edge, so below about 41 columns its end is lost, and at 30 the current size is gone entirely. The compact layout drops the core heatmap, the storage and sensors panel, the inspector and the event journal, so a reader who enlarges the font also loses the journal's severity glyphs. |
+| Small terminals | A [compact layout](#compact-layout) below 120 × 34; below 60 × 16, a one-line message giving the minimum and the current size instead of a garbled screen. The line is centred and cut at the window's edge, so below about 41 columns its end is lost, and at 30 the current size is gone entirely. The compact layout drops the core heatmap, the storage and sensors panel, the inspector and the event journal, so a reader who enlarges the font also loses the journal's severity glyphs. |
 | Narrow footer and header | Footer hints drop with width: live, "? help" below 115 columns and "q quit" below 123 (80 × 24 shows neither); paused, "? help" below 92 and the "end/space live" hint below 72, with no "q quit" at any width; the search, prompt and help footers show neither. The header's right-hand readouts are not width-checked: at 80 columns while recording they cover the title and host name, and at 60 the REC indicator is gone. |
 | Help overlay | It does not list the quit keys (<kbd>q</kbd>, <kbd>Ctrl+C</kbd>), and below 74 columns it cuts off its key descriptions (at 60 columns, "signal (TERM / KILL)" ends at "TERM /"). |
 | Timing | Footer messages disappear after about 4 s (8 ticks of the 500 ms ticker). The footer's sample counter is drawn over the end of a long message (at 80 columns, for a process whose name and PID take about 31 characters, "permission denied" ends at "permission"). |
@@ -3076,7 +3071,7 @@ cargo bench --workspace \
 | Profile | Settings | Used for |
 |---|---|---|
 | `release` | fat LTO, 1 codegen unit, stripped | the binary |
-| `bench` | release with `debug = true` (stripped again: see [Known limitations](#-known-limitations-and-roadmap)) | Criterion |
+| `bench` | release with `debug = true` (stripped again: see [Known limitations](#limit-bench-strip)) | Criterion |
 | `deep` | release without LTO, 16 codegen units, overflow checks and debug assertions on | long randomised test runs |
 
 The `release` binary is 1 554 048 bytes (1.5 MiB) on macOS arm64 with rustc 1.87, built with:
@@ -3131,25 +3126,25 @@ has been chosen yet.
 |---|---|
 | Recording replaces an existing file of the same name without asking (`File::create`)&nbsp;· [`main.rs`](crates/omni-tui/src/main.rs) | refuse an existing path unless told to overwrite |
 | Runaway core, download burst and thermal rise have no tests of their own. No test raises a runaway core or a thermal rise, and none shows the detector catching a reading a fixed threshold would miss&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a test per detector, including one below 90 % |
-| The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60 % runaway gate, the 90 % critical line, the 90/85 % memory band) are hand-set constants, not configurable, and were not tuned on real telemetry (see the note under [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
+| <a name="limit-detector-constants"></a>The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60 % runaway gate, the 90 % critical line, the 90/85 % memory band) are hand-set constants, not configurable, and were not tuned on real telemetry (see the note under [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | After a compile storm the detectors' widened spread hides smaller anomalies: the runaway-core detector catches about a third of the planted runaways it is allowed to report (those with a sample whose total is under 60 %, as [the synthetic workstation](#the-synthetic-workstation) explains)&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | a recall test against the synthetic source's planted events |
-| The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: Clippy 1.100 (CI's unpinned `stable`) reports `needless_range_loop` and `-D warnings` makes it an error. The job stops there, so whether Clippy 1.100 accepts the TUI crate and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87)&nbsp;· [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop; pin the toolchain so a new Clippy cannot turn `main` red again |
-| The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary&nbsp;· [`Cargo.toml`](Cargo.toml) | set `strip = false` for the bench profile |
+| <a name="limit-ci-lint"></a>The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: Clippy 1.100 (CI's unpinned `stable`) reports `needless_range_loop` and `-D warnings` makes it an error. The job stops there, so whether Clippy 1.100 accepts the TUI crate and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87)&nbsp;· [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256) | fix the loop; pin the toolchain so a new Clippy cannot turn `main` red again |
+| <a name="limit-bench-strip"></a>The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary&nbsp;· [`Cargo.toml`](Cargo.toml) | set `strip = false` for the bench profile |
 | Memory grows with the history length × the number of processes (about 56 B per process per retained sample): the allowed maximum of 100 000 samples would need about 4.1 GiB at 790 processes by that model, and more at the Mac self-cost run's own rate of growth, so keep the history short on a busy machine&nbsp;· [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned |
 | The event loop itself (batching, one draw per batch, effects) has no test of its own; the state machine drives the same reducer and view one message at a time&nbsp;· [`runtime.rs`](crates/omni-tui/src/runtime.rs) | none planned |
 | Each deadline is set from the moment the last sample started, so each sleep's wake-up latency carries over: samples came 1.010 s apart at the default interval in the Mac recording&nbsp;· [`sampler.rs`](crates/omni-collect/src/sampler.rs) | pace from the previous deadline |
-| Process, disk and sensor lists refresh at most every 900 ms, counted from the end of the last refresh. At a shorter interval the samples in between repeat them. At 1 Hz, so does the sample after any refresh slower than about 110 ms (the Mac's samples were 1.010 s apart, and its 155 ms refresh was followed by one). Each retained sample keeps its own copy&nbsp;· [`live.rs`](crates/omni-collect/src/live.rs) | time the 900 ms from the start of the refresh |
+| <a name="limit-refresh-gate"></a>Process, disk and sensor lists refresh at most every 900 ms, counted from the end of the last refresh. At a shorter interval the samples in between repeat them. At 1 Hz, so does the sample after any refresh slower than about 110 ms (the Mac's samples were 1.010 s apart, and its 155 ms refresh was followed by one). Each retained sample keeps its own copy&nbsp;· [`live.rs`](crates/omni-collect/src/live.rs) | time the 900 ms from the start of the refresh |
 | <a name="replay-exceptions"></a>Replay exception 1 of 2: when 257 or more messages arrive in one batch, the event loop drops the last one it took off a channel (a key, a mouse event or a resize; rarely one of the sampler's messages: a sample, the end of a replay or a recorder failure). A dropped sample is still in the recording, so live and replay differ by one sample, and a replay can drop one too&nbsp;· [`runtime.rs`](crates/omni-tui/src/runtime.rs#L79-L120) | carry it into the next batch |
 | Replay exception 2 of 2: recorded values from 65 536.02 to 83 886.02 (a CPU% on a host with more than 655 logical cores, or such a load average on any host) can come back one 0.01 step high, from a tie between the two `f32` roundings; a value that rounds to −0.0 comes back as +0.0&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | round through `f64`, and extend the property test past 65 536 |
-| Inspecting and replaying a recording both read the whole file into memory (the statistics themselves are streaming)&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
-| Inspecting keeps only the last 256 events, so for a longer recording the inspect summary's counts stop at 256 and its event list does not start at the beginning&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly and print the busiest minute it already computes |
-| A damaged frame length (the CRC covers only the payload), or a CRC-valid frame that fails a length check, is reported as `Truncated`, not `Corrupt`&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | report it as `Corrupt` |
+| <a name="limit-whole-file"></a>Inspecting and replaying a recording both read the whole file into memory (the statistics themselves are streaming)&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs) | stream from a `Read` instead of a byte buffer |
+| <a name="limit-inspect-events"></a>Inspecting keeps only the last 256 events, so for a longer recording the inspect summary's counts stop at 256 and its event list does not start at the beginning&nbsp;· [`headless.rs`](crates/omni-tui/src/headless.rs) | count every anomaly and print the busiest minute it already computes |
+| <a name="limit-truncated"></a>A damaged frame length (the CRC covers only the payload), or a CRC-valid frame that fails a length check, is reported as `Truncated`, not `Corrupt`&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | report it as `Corrupt` |
 | `NO_COLOR` is not honoured&nbsp;· [`theme.rs`](crates/omni-tui/src/ui/theme.rs) | honour it |
 | A `.omni` file has no index: reading starts from the first frame&nbsp;· [`recording.rs`](crates/omni-collect/src/recording.rs) | none planned: each delta frame needs the one before it |
 | Time travel reaches back only as far as the history length; per-process traces keep 90 samples&nbsp;· [`history.rs`](crates/omni-tui/src/app/history.rs) | none planned |
-| Windows has no SIGTERM, so "terminate" is a hard kill there&nbsp;· [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
+| <a name="limit-windows-signals"></a>Windows has no SIGTERM, so "terminate" is a hard kill there&nbsp;· [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
 | No prebuilt binaries; installing needs a Rust toolchain | none planned |
-| No handler for SIGTERM or SIGHUP: a killed omni, or a closed terminal window, leaves the terminal in raw mode ([FAQ](#-faq-and-troubleshooting))&nbsp;· [`terminal.rs`](crates/omni-tui/src/terminal.rs) | restore the terminal on those signals |
+| <a name="limit-raw-mode"></a>No handler for SIGTERM or SIGHUP: a killed omni, or a closed terminal window, leaves the terminal in raw mode ([FAQ](#-faq-and-troubleshooting))&nbsp;· [`terminal.rs`](crates/omni-tui/src/terminal.rs) | restore the terminal on those signals |
 | The CPU-surge event names the busiest single process, so a spike made by many small processes (the demo's `rustc` jobs) is blamed on whichever process is busiest, often `rust-analyzer`, rather than on the jobs&nbsp;· [`events.rs`](crates/omni-tui/src/app/events.rs) | none planned |
 | PID reuse within the same second as the original start, or between the start-time check and the signal, is not caught; the guard's test runs on Unix only; on Linux, `pidfd_send_signal` would close the second race&nbsp;· [`signal.rs`](crates/omni-collect/src/signal.rs) | none planned |
 | The replay-equivalence test's exact frame count races the sampler's writer, so it can fail on a loaded machine (2 of 86 local runs)&nbsp;· [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs) | compare the frames the test received with the file's first frames instead of requiring an equal count |
@@ -3218,7 +3213,7 @@ settings, policy and presentation.
   <kbd>Ctrl+W</kbd> clearing the whole line; <kbd>q</kbd> not quitting from the help overlay; the wheel
   scrolling one row instead of three.
 - **Statistics and randomness:** the `ewma` readout's span of 8 cut to 4; the stat row's σ computed with
-  the population formula instead of the sample one, its avg covering only the retained samples, or its
+  the population formula instead of the sample one, its avg covering only the retained samples or its
   peak every sample since launch; an `EwmStats` variance that never forgets old samples; `Ewma` or `EwmStats` mapping a span of $`N`$ to
   $`\alpha = 1/N`$ or $`1/(N+1)`$ instead of $`2/(N+1)`$ (in `EwmStats`, which feeds the detectors, that about doubles the CPU detector's baseline half-life);
   P² rounding its small-count rank down (p95 of four samples then returns the third value, not the
@@ -3326,7 +3321,7 @@ breakdown for the Mac recording and for the synthetic hour.
 
 omni restores the terminal when it exits normally and when it panics. It installs no handler for SIGTERM or SIGHUP, so `kill` or closing the terminal window ends it without that
 step; `kill -9` cannot be caught by any program. Type `reset`
-and press <kbd>Enter</kbd>. This is listed under [Known limitations](#-known-limitations-and-roadmap).
+and press <kbd>Enter</kbd>. This is listed under [Known limitations](#limit-raw-mode).
 
 </details>
 
