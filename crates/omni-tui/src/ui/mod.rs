@@ -10,11 +10,13 @@ pub mod theme;
 pub mod widgets;
 
 use crate::app::events::Severity;
+use crate::app::outlook::episodes;
 use crate::app::procs::{SortKey, tree_prefix};
 use crate::app::{Mode, Model, fmt_interval};
 use omni_collect::{ProcState, Snapshot, SourceKind};
-use omni_core::FuzzyMatcher;
 use omni_core::fmt::{Bytes, Clock, Rate, Uptime};
+use omni_core::forecast::{Band, EXPERT_NAMES, Fan, HORIZON};
+use omni_core::{FuzzyMatcher, Ring};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -22,9 +24,10 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
-use theme::{ColorDepth, Rgb, Theme};
+use theme::{ColorDepth, Gradient, Rgb, Theme};
 use widgets::{
-    ChartStyle, Scratch, TimeAxis, area_chart, heatmap, put, put_bold, put_right, shade, slim_gauge, sparkline,
+    ChartStyle, CloudAxis, Scratch, TimeAxis, area_chart, cloud, heatmap, put, put_bold, put_right, shade, slim_gauge,
+    sparkline,
 };
 
 use crate::app::Msg;
@@ -121,6 +124,72 @@ fn age_label(ms: u64) -> String {
     }
 }
 
+/// How far ahead `h` samples are, at the pace of the newest ones.
+fn ahead_label(model: &Model, h: usize) -> String {
+    let ms = model.history.pace_ms().unwrap_or(model.interval.as_millis() as u64) * h as u64;
+    if ms < 10_000 && !ms.is_multiple_of(1000) { format!("{:.1}s", ms as f64 / 1000.0) } else { age_label(ms) }
+}
+
+/// Splits a chart into past and future. The future is as wide as the forecast
+/// reaches but takes no more than three tenths, unless the cursor walks further;
+/// one sample is one dot column.
+fn split_future(area: Rect, model: &Model) -> [Rect; 2] {
+    let walked = (model.ahead() as u16).div_ceil(2).min(area.width * 2 / 3);
+    let future = if model.outlook.is_some() { (area.width * 3 / 10).max(walked).min(HORIZON as u16 / 2) } else { 0 };
+    Layout::horizontal([Constraint::Fill(1), Constraint::Length(future)]).areas(area)
+}
+
+/// Draws the forecast issued at the moment on display: over the future, and
+/// when travelling back over what has happened since. Makes the future clickable.
+#[allow(clippy::too_many_arguments)]
+fn draw_future(
+    buf: &mut Buffer,
+    [past, future]: [Rect; 2],
+    model: &Model,
+    values: &Ring<f32>,
+    fan: Option<&Fan>,
+    gradient: &Gradient,
+    theme: &Theme,
+    state: &mut ViewState,
+) {
+    let (Some(latest), Some(shown)) = (model.history.latest_seq(), model.shown_seq()) else { return };
+    if future.width == 0 {
+        return;
+    }
+    let cursor = shown + model.ahead() as u64;
+    if let Some(fan) = fan {
+        let axis = CloudAxis { past: past.width, latest, origin: shown, cursor };
+        let whole = Rect { width: past.width + future.width, ..past };
+        cloud(buf, whole, values, fan, axis, gradient, theme, &mut state.scratch);
+    }
+    // The border between what is known and what is not.
+    for y in future.y..future.bottom() {
+        if buf[(future.x, y)].symbol() == " " {
+            put(buf, future.x, y, "┊", 1, style(theme.border));
+        }
+    }
+    let reach = u64::from(future.width) * 2;
+    state.hit.charts.push((future, TimeAxis { latest: latest + reach, cursor: Some(cursor) }));
+}
+
+fn pct(hundredths: u16) -> f64 {
+    f64::from(hundredths) / 100.0
+}
+
+/// "≈34%  90% chance of 12–71"
+fn band_spans<'a>(band: &Band, theme: &Theme) -> Vec<Span<'a>> {
+    let (lo, hi) = band.outer;
+    vec![
+        Span::styled(format!("≈{:.0}%", pct(band.median)), style(theme.text).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("  90% chance of {:.0}–{:.0}", pct(lo), pct(hi)), style(theme.text_dim)),
+    ]
+}
+
+/// Marks a panel that keeps showing the present while others show the future.
+fn still_now<'a>(model: &Model, theme: &Theme) -> Option<Span<'a>> {
+    (model.ahead() > 0).then(|| Span::styled("  now", style(theme.muted)))
+}
+
 /// Renders the whole UI.
 pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, state: &mut ViewState) {
     let area = f.area();
@@ -210,7 +279,9 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     let mut right = area.right();
     let shown = model.shown();
     if let Some(s) = shown {
-        right = put_right(buf, right, area.y, &format!(" {}Z ", Clock(s.timestamp_ms / 1000)), style(theme.text_dim));
+        let ahead = model.history.pace_ms().unwrap_or(0) * model.ahead() as u64;
+        let clock = Clock((s.timestamp_ms + ahead) / 1000);
+        right = put_right(buf, right, area.y, &format!(" {clock}Z "), style(theme.text_dim));
     }
     if model.perf.frames > 0 {
         let p99 = model.perf.p99.estimate().unwrap_or(0.0) / 1000.0;
@@ -236,7 +307,9 @@ fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     }
     let interval = if model.source == SourceKind::Replay { "rec".to_owned() } else { fmt_interval(model.interval) };
     right = put_right(buf, right, area.y, &format!(" ⟳ {interval} "), style(theme.text_dim));
+    let ahead = model.ahead();
     let (badge, colour) = match (model.cursor, model.source) {
+        _ if ahead > 0 => (format!(" » T+{} ", ahead_label(model, ahead)), theme.accent),
         (Some(seq), _) => {
             let latest = model.history.latest().map_or(0, |s| s.timestamp_ms);
             let at = model.history.snapshot(seq).map_or(latest, |s| s.timestamp_ms);
@@ -283,9 +356,18 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
             ],
             Mode::Confirm(_) => &[("y", "SIGTERM"), ("K", "SIGKILL"), ("esc", "cancel")],
             Mode::Help => &[("any key", "close")],
+            Mode::Normal if model.ahead() > 0 => &[
+                ("←→", "step"),
+                ("⇧←→", "×10"),
+                ("d", "closest twin"),
+                ("end/space", "live"),
+                ("click", "seek"),
+                ("?", "help"),
+            ],
             Mode::Normal if model.paused() => &[
                 ("←→", "step"),
                 ("⇧←→", "×10"),
+                ("d", "twin"),
                 ("home", "oldest"),
                 ("end/space", "live"),
                 ("click", "seek"),
@@ -297,7 +379,7 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
                 ("t", "tree"),
                 ("x", "signal"),
                 ("space", "pause"),
-                ("←→", "travel"),
+                ("←→", "past/future"),
                 ("+-", "interval"),
                 ("T", "theme"),
                 ("?", "help"),
@@ -328,13 +410,21 @@ fn axis(model: &Model) -> TimeAxis {
 
 fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
     let h = &model.history;
-    let rest = vec![
-        Span::styled(format!("{:.1}%", shown.cpu.total), style(theme.text).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            format!("  load {:.2} {:.2} {:.2}", shown.cpu.load[0], shown.cpu.load[1], shown.cpu.load[2]),
-            style(theme.text_dim),
-        ),
-    ];
+    let issued = model.shown_seq().and_then(|seq| model.outlook.as_ref()?.at(seq));
+    let fan = issued.and_then(|i| i.cpu.as_ref());
+    let expected = fan.and_then(|f| f.at(model.ahead()));
+    let rest = expected.map_or_else(
+        || {
+            vec![
+                Span::styled(format!("{:.1}%", shown.cpu.total), style(theme.text).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!("  load {:.2} {:.2} {:.2}", shown.cpu.load[0], shown.cpu.load[1], shown.cpu.load[2]),
+                    style(theme.text_dim),
+                ),
+            ]
+        },
+        |band| band_spans(band, theme),
+    );
     let marks = model.events.cpu_marks().total_pushed();
     let right = (marks > 0).then(|| {
         let noun = if marks == 1 { "anomaly" } else { "anomalies" };
@@ -346,10 +436,14 @@ fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme
     }
     let [chart, stats] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
     let ax = axis(model);
+    let split = split_future(chart, model);
+    let [chart, future] = split;
     let marks = model.events.cpu_marks().iter().copied();
     let cs = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[0.25, 0.5, 0.75] };
     area_chart(buf, chart, h.cpu.values(), cs, ax, marks, theme, &mut state.scratch);
     state.hit.charts.push((chart, ax));
+    draw_future(buf, split, model, h.cpu.values(), fan, &theme.cpu, theme, state);
+    draw_verdict(buf, future, model, shown, fan, theme);
     put(buf, chart.x, chart.y, "100", 3, style(theme.muted));
     if chart.height >= 5 {
         put(buf, chart.x, chart.y + chart.height / 2, " 50", 3, style(theme.muted));
@@ -374,9 +468,53 @@ fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme
     put_right(buf, stats.right(), stats.y, &format!("window {}", Uptime(window as u64)), style(theme.muted));
 }
 
+/// The first large change the medians of `fan` lead to: when, and to what level.
+fn turn(fan: &Fan, now: f64) -> Option<(usize, u16)> {
+    const LARGE: f64 = 20.0;
+    let first = fan.bands().iter().position(|b| (pct(b.median) - now).abs() >= LARGE)?;
+    // Report the level it settles at, not the first step over the threshold.
+    let settled = fan.bands()[first..].iter().take(10).map(|b| b.median);
+    let level = if pct(fan.bands()[first].median) > now { settled.max() } else { settled.min() };
+    Some((first + 1, level?))
+}
+
+/// Words for the future part of the CPU chart: what is coming, and how far the
+/// forecast is to be believed.
+fn draw_verdict(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, fan: Option<&Fan>, theme: &Theme) {
+    let Some(outlook) = &model.outlook else { return };
+    let (Some(latest), Some(seq)) = (model.history.latest_seq(), model.shown_seq()) else { return };
+    let (headline, tone, detail) = if let Some(fan) = fan.filter(|_| latest - seq >= HORIZON as u64) {
+        // Everything this forecast said has been put to the test.
+        let actual = |h: usize| model.history.cpu.at(seq + h as u64).map(|v| (v * 100.0).round() as u16);
+        let held = |&h: &usize| fan.at(h).zip(actual(h)).is_some_and(|(b, x)| (b.outer.0..=b.outer.1).contains(&x));
+        let held = (1..=HORIZON).filter(held).count();
+        (format!("kept {held} of {HORIZON}"), theme.text, "the forecast made then".to_owned())
+    } else if let Some(fan) = fan {
+        let (headline, tone) = match turn(fan, f64::from(shown.cpu.total)) {
+            Some((h, level)) if pct(level) > f64::from(shown.cpu.total) => {
+                (format!("▲ {:.0}% in {}", pct(level), ahead_label(model, h)), theme.warn)
+            }
+            Some((h, level)) => (format!("▽ {:.0}% in {}", pct(level), ahead_label(model, h)), theme.ok),
+            None => (format!("steady for {}", ahead_label(model, HORIZON)), theme.text),
+        };
+        let held = outlook.held().map(|(share, _)| format!("promised 90%, kept {:.0}%", share * 100.0));
+        (headline, tone, held.unwrap_or_default())
+    } else {
+        ("learning".to_owned(), theme.text, format!("{} of 30 samples", outlook.seen()))
+    };
+    let width = area.width.saturating_sub(2);
+    let line = |buf: &mut Buffer, y: u16, text: &str, s: Style| {
+        if y < area.bottom() && Span::raw(text).width() <= usize::from(width) {
+            put(buf, area.x + 1, y, &format!(" {text} "), width + 1, s);
+        }
+    };
+    line(buf, area.y, &headline, style(tone).add_modifier(Modifier::BOLD));
+    line(buf, area.y + 1, &detail, style(theme.muted));
+}
+
 fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, depth: ColorDepth) {
     let hottest = shown.cpu.per_core.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1));
-    let rest = vec![Span::styled(
+    let mut rest = vec![Span::styled(
         format!(
             "{} logical{}",
             shown.cpu.per_core.len(),
@@ -384,6 +522,7 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
         ),
         style(theme.text_dim),
     )];
+    rest.extend(still_now(model, theme));
     let right = hottest.map(|(i, v)| Line::from(Span::styled(format!(" hottest #{i} {v:.0}% "), style(theme.muted))));
     let inner = panel(buf, area, theme, title("CORES", theme.accent, rest), right);
     if inner.height < 2 || inner.width < 8 {
@@ -446,17 +585,20 @@ fn draw_memory(
     state: &mut ViewState,
 ) {
     let m = &shown.memory;
-    let rest = vec![Span::styled(format!("{} / {}", Bytes(m.used), Bytes(m.total)), style(theme.text_dim))];
-    let right =
-        Line::from(Span::styled(format!(" {:.0}% ", m.used_pct()), style(theme.text).add_modifier(Modifier::BOLD)));
+    let issued = model.shown_seq().and_then(|seq| model.outlook.as_ref()?.at(seq));
+    let fan = issued.and_then(|i| i.mem.as_ref());
+    let expected = fan.and_then(|f| f.at(model.ahead()));
+    let rest = expected.map_or_else(
+        || vec![Span::styled(format!("{} / {}", Bytes(m.used), Bytes(m.total)), style(theme.text_dim))],
+        |band| band_spans(band, theme),
+    );
+    let used = expected.map_or(m.used_pct(), |band| pct(band.median));
+    let right = Line::from(Span::styled(format!(" {used:.0}% "), style(theme.text).add_modifier(Modifier::BOLD)));
     let inner = panel(buf, area, theme, title("MEMORY", theme.accent, rest), Some(right));
     if inner.height < 2 || inner.width < 16 {
         return;
     }
-    let bars = [
-        ("RAM ", m.used_pct(), format!(" {:>4.1}%", m.used_pct())),
-        ("SWAP", m.swap_pct(), format!(" {:>4.1}%", m.swap_pct())),
-    ];
+    let bars = [("RAM ", used, format!(" {used:>4.1}%")), ("SWAP", m.swap_pct(), format!(" {:>4.1}%", m.swap_pct()))];
     for (i, (label, pct, text)) in bars.iter().enumerate() {
         let y = inner.y + i as u16;
         if y >= inner.bottom() {
@@ -470,9 +612,12 @@ fn draw_memory(
     if inner.height > 3 {
         let chart = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
         let ax = axis(model);
+        let split = split_future(chart, model);
         let cs = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.mem, inverted: false, grid: &[0.5] };
-        area_chart(buf, chart, model.history.mem.values(), cs, ax, std::iter::empty(), theme, &mut state.scratch);
-        state.hit.charts.push((chart, ax));
+        let values = model.history.mem.values();
+        area_chart(buf, split[0], values, cs, ax, std::iter::empty(), theme, &mut state.scratch);
+        state.hit.charts.push((split[0], ax));
+        draw_future(buf, split, model, values, fan, &theme.mem, theme, state);
     }
 }
 
@@ -480,10 +625,11 @@ fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, stat
     let h = &model.history;
     let seq = model.shown_seq().unwrap_or(0);
     let (rx, tx) = (h.rx.at(seq).unwrap_or(0.0) as u64, h.tx.at(seq).unwrap_or(0.0) as u64);
-    let rest = vec![
+    let mut rest = vec![
         Span::styled(format!("↓ {}", Rate(rx)), style(theme.rx.at(0.8)).add_modifier(Modifier::BOLD)),
         Span::styled(format!("  ↑ {}", Rate(tx)), style(theme.tx.at(0.8)).add_modifier(Modifier::BOLD)),
     ];
+    rest.extend(still_now(model, theme));
     let inner = panel(buf, area, theme, title("NETWORK", theme.accent, rest), None);
     if inner.height < 3 {
         return;
@@ -517,13 +663,9 @@ fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, stat
 }
 
 fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, depth: ColorDepth) {
-    let inner = panel(
-        buf,
-        area,
-        theme,
-        title("STORAGE", theme.accent, vec![Span::styled("& SENSORS", style(theme.text_dim))]),
-        None,
-    );
+    let mut rest = vec![Span::styled("& SENSORS", style(theme.text_dim))];
+    rest.extend(still_now(model, theme));
+    let inner = panel(buf, area, theme, title("STORAGE", theme.accent, rest), None);
     if inner.height == 0 || inner.width < 20 {
         return;
     }
@@ -593,6 +735,9 @@ fn draw_processes(
     depth: ColorDepth,
     state: &mut ViewState,
 ) {
+    if model.ahead() > 0 {
+        return draw_likely(buf, area, model, theme, depth);
+    }
     let pv = &model.procs;
     let arrow = if pv.descending { "↓" } else { "↑" };
     let mut rest = vec![
@@ -758,7 +903,101 @@ fn draw_processes(
     }
 }
 
+/// The process table of a moment that has not happened: programs, by the CPU
+/// they are expected to use.
+fn draw_likely(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, depth: ColorDepth) {
+    let ahead = model.ahead();
+    let likely = model.shown_seq().and_then(|seq| model.outlook.as_ref()?.likely(&model.history, seq, ahead));
+    let Some((list, vouched)) = likely else { return };
+    let source = if vouched { "what its closest twins did next" } else { "same as now, the best guess so far" };
+    let rest = vec![
+        Span::styled(
+            format!("likely in {}", ahead_label(model, ahead)),
+            style(theme.text).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("  {source}"), style(theme.text_dim)),
+    ];
+    let inner = panel(buf, area, theme, title("PROCESSES", theme.accent, rest), None);
+    if inner.height < 2 || inner.width < 30 {
+        return;
+    }
+    let (num_w, bar_w) = (8u16, (inner.width / 4).min(24));
+    let col_bar = inner.right() - bar_w;
+    let (then_right, now_right) = (col_bar - 1, col_bar - 1 - num_w);
+    let name_w = now_right - num_w - inner.x;
+    put(buf, inner.x + 1, inner.y, "NAME", name_w, style(theme.muted));
+    put_right(buf, now_right, inner.y, "NOW%", style(theme.muted));
+    put_right(buf, then_right, inner.y, "THEN%", style(theme.accent).add_modifier(Modifier::BOLD));
+    // What will have gone sinks to the bottom of the list, so it gets a line.
+    let gone: Vec<String> =
+        list.iter().filter(|p| p.now >= 1.0 && p.then < 0.5).map(|p| format!("{} {:.0}%", p.name, p.now)).collect();
+    let bottom = inner.bottom() - u16::from(!gone.is_empty());
+    if !gone.is_empty() {
+        let x = put(buf, inner.x + 1, bottom, "▽ gone by then: ", inner.width - 1, style(theme.muted));
+        put(buf, x, bottom, &gone.join(" · "), inner.right() - x, style(theme.text_dim));
+    }
+    for (y, p) in (inner.y + 1..bottom).zip(&list) {
+        let bg = if (y - inner.y) % 2 == 0 { theme.surface_alt } else { theme.surface };
+        buf.set_style(Rect::new(inner.x, y, inner.width, 1), Style::new().bg(bg.color()));
+        // What appears and what goes away is the news; steady rows stay quiet.
+        let (glyph, tone) = match (p.now, p.then) {
+            (now, then) if then >= 1.0 && then > 2.0 * now => ("▲", theme.warn),
+            (now, then) if now >= 1.0 && now > 2.0 * then => ("▽", theme.muted),
+            _ => (" ", theme.text),
+        };
+        put(buf, inner.x + 1, y, glyph, 1, style(tone));
+        let name_style = style(if p.then > 0.05 { theme.text } else { theme.muted });
+        put(buf, inner.x + 3, y, &p.name, name_w.saturating_sub(4), name_style);
+        put_right(buf, now_right, y, &format!("{:.1}", p.now), style(theme.muted));
+        let load = f64::from(p.then / 100.0).min(1.0);
+        let colour = if p.then > 0.05 { theme.load.at(load) } else { theme.muted };
+        put_right(buf, then_right, y, &format!("{:.1}", p.then), style(colour));
+        let track = depth.track(bg.mix(theme.border, 0.5));
+        slim_gauge(buf, Rect::new(col_bar, y, bar_w, 1), load, &theme.load, track);
+    }
+}
+
+/// What the forecast is based on: the most similar past moments, and what each
+/// of them did next.
+fn draw_twins(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
+    let rest = vec![Span::styled("moments like this one", style(theme.text_dim))];
+    let inner = panel(buf, area, theme, title("TWINS", theme.accent, rest), None);
+    let (Some(seq), Some(outlook)) = (model.shown_seq(), &model.outlook) else { return };
+    let twins = outlook.at(seq).map_or_else(Vec::new, |i| episodes(&i.twins));
+    if inner.height < 2 {
+        return;
+    }
+    if twins.is_empty() {
+        put(buf, inner.x, inner.y, "none yet — the history is too short", inner.width, style(theme.muted));
+    }
+    let h = model.ahead();
+    let rows = inner.height - 1;
+    for (y, twin) in (inner.y..inner.y + rows).zip(&twins) {
+        let then = seq.saturating_sub(u64::from(twin.lag));
+        // Root mean square gap per sample, over the forty that were compared.
+        let gap = (f64::from(twin.distance) / 40.0).sqrt() / 100.0;
+        let x =
+            put(buf, inner.x, y, &format!("{:>7} ago", ahead_label(model, twin.lag as usize)), 12, style(theme.text));
+        let x = put(buf, x + 2, y, &format!("{:<8}", format!("±{gap:.1} pt")), 8, style(theme.muted));
+        let x = put(buf, x + 1, y, "then ", 5, style(theme.muted));
+        if let Some(v) = model.history.cpu.at(then + h as u64) {
+            let x = put_bold(buf, x, y, &format!("{v:>3.0}% "), 5, theme.cpu.at(v / 100.0));
+            let bar = Rect::new(x, y, inner.right().saturating_sub(x), 1);
+            slim_gauge(buf, bar, v / 100.0, &theme.cpu, None);
+        }
+    }
+    if let Some(weights) = outlook.cpu().weights(h) {
+        let mut order: Vec<usize> = (0..weights.len()).collect();
+        order.sort_by(|&a, &b| weights[b].total_cmp(&weights[a]));
+        let [a, b] = [order[0], order[1]].map(|e| format!("{} {:.0}%", EXPERT_NAMES[e], weights[e] * 100.0));
+        put(buf, inner.x, inner.bottom() - 1, &format!("leans on {a} · {b}"), inner.width, style(theme.muted));
+    }
+}
+
 fn draw_inspector(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
+    if model.ahead() > 0 {
+        return draw_twins(buf, area, model, theme);
+    }
     let key = model.procs.selected();
     let p = key.and_then(|k| shown.process(k.pid).filter(|p| p.key() == k));
     let rest = p.map_or_else(Vec::new, |p| {
@@ -853,7 +1092,7 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
-    let r = centered(area, 76, 22);
+    let r = centered(area, 76, 24);
     Clear.render(r, buf);
     let inner =
         panel(buf, r, theme, title("omni", theme.accent, vec![Span::styled("— keys", style(theme.text_dim))]), None);
@@ -876,6 +1115,9 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("⇧← ⇧→  H L", "step ten samples"),
             ("Home  End", "oldest / live"),
             ("click", "seek on any chart"),
+            ("→  at live", "into the forecast"),
+            ("d", "most similar moment"),
+            ("f", "forecast on / off"),
             ("VIEW", ""),
             ("+  -", "sampling interval"),
             ("T", "next theme"),
@@ -900,7 +1142,8 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
     let notes = [
         "Under the hood: P² streaming quantiles · Welford moments · monotonic-deque",
         "window peaks · EWMA z-score anomaly detection · fzy-optimal fuzzy matching ·",
-        "OKLab perceptual gradients · delta/varint/CRC-32 .omni session recording.",
+        "nearest-neighbour forecasts with a proven miss rate · OKLab gradients ·",
+        "delta/varint/CRC-32 .omni session recording.",
     ];
     for (i, n) in notes.iter().enumerate() {
         let y = inner.bottom().saturating_sub(notes.len() as u16 + 1) + i as u16;
@@ -1038,6 +1281,65 @@ mod tests {
         assert!(render(&model, 160, 48, &mut ViewState::default()).contains("TIME TRAVEL"));
         model.mode = Mode::Confirm(KillTarget { key: ProcessKey { pid: 4242, start_time: 0 }, name: "victim".into() });
         assert!(render(&model, 160, 48, &mut ViewState::default()).contains("victim (pid 4242)?"));
+    }
+
+    #[test]
+    fn the_future_has_its_own_panels_in_every_layout_and_without_colour() {
+        let mut model = demo_model(442);
+        model.update(Msg::Seek(441 + 42));
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        for needle in ["» T+42s", "PROCESSES likely in 42s", "THEN%", "TWINS", "ago", "leans on", "NETWORK", "  now"] {
+            assert!(screen.contains(needle), "missing {needle}:\n{screen}");
+        }
+        assert!(screen.lines().any(|l| l.contains("▲ rustc")), "the next build:\n{screen}");
+        for (w, h) in [(60, 16), (61, 17), (80, 24), (119, 33), (120, 34), (250, 80)] {
+            let screen = render(&model, w, h, &mut ViewState::default());
+            assert!(screen.contains("» T+42s") && screen.contains("THEN%"), "{w}×{h}:\n{screen}");
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();
+        let mut state = ViewState::default();
+        terminal.draw(|f| view(f, &model, &Theme::nebula(), ColorDepth::Monochrome, &mut state)).unwrap();
+        let buf = terminal.backend().buffer();
+        let (past, _) = state.hit.charts[0];
+        let (future, _) = state.hit.charts[1];
+        let glyphs = |r: Rect| {
+            let cells = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (x, y)));
+            cells.map(|c| buf[c].symbol().to_owned()).collect::<String>()
+        };
+        assert!(glyphs(past).contains('█') && !glyphs(future).contains('█'), "solid past, dotted future");
+    }
+
+    #[test]
+    fn a_forecast_is_announced_and_later_put_to_the_test() {
+        let mut model = demo_model(442);
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        assert!(screen.contains("▲ 9") && screen.contains("promised 90%, kept"), "{screen}");
+        model.update(Msg::Seek(300));
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        assert!(screen.contains(" of 60") && screen.contains("the forecast made then"), "{screen}");
+        assert!(render(&demo_model(12), 164, 50, &mut ViewState::default()).contains("12 of 30 samples"));
+        model.update(Msg::Key(KeyCode::End.into()));
+        model.update(Msg::Key(KeyCode::Char('f').into()));
+        assert!(!render(&model, 164, 50, &mut ViewState::default()).contains("promised"));
+    }
+
+    #[test]
+    fn a_click_beyond_now_lands_in_the_future() {
+        let mut model = demo_model(200);
+        let mut state = ViewState::default();
+        render(&model, 164, 50, &mut state);
+        let (future, _) = state.hit.charts[1];
+        let mouse = |kind, column| MouseEvent { kind, column, row: future.y + 1, modifiers: KeyModifiers::NONE };
+        let click = |column| mouse(MouseEventKind::Down(MouseButton::Left), column);
+        for (x, ahead) in [(future.x, 2), (future.x + 9, 20), (future.right() - 1, usize::from(future.width) * 2)] {
+            model.update(state.hit_test(click(x)).unwrap());
+            assert_eq!((model.ahead(), model.cursor), (ahead, None));
+        }
+        model.update(state.hit_test(click(future.x)).unwrap());
+        render(&model, 164, 50, &mut state);
+        model.update(state.hit_test(mouse(MouseEventKind::ScrollDown, future.x)).unwrap());
+        assert_eq!(model.ahead(), 3, "the wheel steps from the moment on display");
     }
 
     #[test]

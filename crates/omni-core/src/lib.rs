@@ -15,6 +15,7 @@
 //! | [`stats`]     | Welford's online moments (with Chan's parallel merge) and EWMA/EWMV    |
 //! | [`quantile`]  | The P² algorithm: percentiles in O(1) memory, without storing samples |
 //! | [`anomaly`]   | An adaptive z-score spike detector with warm-up and refractory period |
+//! | [`analog`]    | Exact nearest-neighbour search over a series' own past, O(1) per lag   |
 //! | [`fuzzy`]     | An fzy-style optimal fuzzy matcher with match positions for highlighting |
 //! | [`braille`]   | A 2×4 sub-cell Braille rasteriser with Bresenham lines and area fills  |
 //! | [`codec`]     | LEB128 varints and zig-zag coding for the session recording format    |
@@ -31,10 +32,12 @@
 
 extern crate alloc;
 
+pub mod analog;
 pub mod anomaly;
 pub mod braille;
 pub mod codec;
 pub mod fmt;
+pub mod forecast;
 pub mod fuzzy;
 pub mod math;
 pub mod quantile;
@@ -43,8 +46,10 @@ pub mod rng;
 pub mod stats;
 pub mod window;
 
+pub use analog::{AnalogSearch, Twin};
 pub use anomaly::{Anomaly, SpikeDetector};
 pub use braille::BrailleCanvas;
+pub use forecast::Forecaster;
 pub use fuzzy::FuzzyMatcher;
 pub use quantile::P2Quantile;
 pub use ring::Ring;

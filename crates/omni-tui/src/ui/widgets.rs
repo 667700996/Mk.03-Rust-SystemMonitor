@@ -4,6 +4,8 @@
 //!   dimmer fill, coloured by height through an OKLab gradient, with a
 //!   time-travel cursor column, anomaly markers and a dotted grid that only
 //!   shows through empty space;
+//! * [`cloud`] — a forecast: the same area, dissolving into dots that thin out as
+//!   a height becomes less likely, so past and future differ even without colour;
 //! * [`heatmap`] — the per-core matrix, using `▀` with independent fore- and
 //!   background colours to pack **two** cores into every terminal row;
 //! * [`gauge`] — a horizontal bar with ⅛-cell resolution whose gradient runs
@@ -13,6 +15,8 @@
 //! All scratch memory lives in [`Scratch`] and is reused across frames.
 
 use super::theme::{ColorDepth, Gradient, Rgb, Theme};
+use omni_core::analog::FULL_SCALE;
+use omni_core::forecast::{Band, Fan};
 use omni_core::{BrailleCanvas, Ring};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -159,6 +163,108 @@ pub fn area_chart(
             let cell = &mut buf[(area.x + (px / 2) as u16, mark_row)];
             cell.set_char(if style.inverted { '▴' } else { '▾' });
             cell.set_fg(theme.warn.color());
+        }
+    }
+}
+
+/// Where a [`cloud`] sits in time.
+#[derive(Clone, Copy, Debug)]
+pub struct CloudAxis {
+    /// Cells of the chart that belong to the past; the cloud may reach into them.
+    pub past: u16,
+    /// Sequence number of the newest sample, drawn in the last past cell.
+    pub latest: u64,
+    /// The sample the forecast was made at.
+    pub origin: u64,
+    /// The moment on display.
+    pub cursor: u64,
+}
+
+/// Ordered dithering: a dot is set where the chance exceeds its threshold / 16.
+const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// The chance that the value reaches `v`, read off the five quantiles of `band`.
+fn chance_of(band: &Band, v: f64) -> f64 {
+    let marks =
+        [(band.outer.0, 0.95), (band.inner.0, 0.75), (band.median, 0.5), (band.inner.1, 0.25), (band.outer.1, 0.05)]
+            .map(|(x, p)| (f64::from(x), p));
+    if v <= marks[0].0 {
+        return marks[0].1;
+    }
+    marks.windows(2).find(|m| v <= m[1].0).map_or(0.0, |m| {
+        let ((a, p), (b, q)) = (m[0], m[1]);
+        p + (q - p) * (v - a) / (b - a)
+    })
+}
+
+/// Draws the forecast `fan` over a chart from 0 to 100 %. The density of dots at a
+/// height is the chance of reaching it, and the line is the median. Where the
+/// forecast lies over samples that have since arrived, the line is what really
+/// happened, in the critical colour wherever it left the 90 % band.
+#[allow(clippy::too_many_arguments)]
+pub fn cloud(
+    buf: &mut Buffer,
+    area: Rect,
+    values: &Ring<f32>,
+    fan: &Fan,
+    axis: CloudAxis,
+    gradient: &Gradient,
+    theme: &Theme,
+    scratch: &mut Scratch,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let (cols, rows) = (area.width as usize, area.height as usize);
+    let (crest, fill) = (&mut scratch.crest, &mut scratch.fill);
+    crest.reset(cols, rows);
+    fill.reset(cols, rows);
+    let (w, h) = (crest.width(), crest.height());
+    let px_of = |seq: u64| (usize::from(axis.past) * 2 + seq as usize).checked_sub(1 + axis.latest as usize);
+    // Start in a cell of its own: the present stays solid.
+    let start = px_of(axis.origin).map_or(0, |px| px / 2 + 1);
+
+    let mut missed = vec![false; cols];
+    let (mut end, mut prev) = (start, None::<(isize, isize)>);
+    for (seq, band) in (axis.origin + 1..).zip(fan.bands()) {
+        let Some(x) = px_of(seq).filter(|&x| x < w && x / 2 >= start) else { continue };
+        end = x / 2 + 1;
+        for y in 0..h {
+            let v = (h - 1 - y) as f64 / (h - 1) as f64 * f64::from(FULL_SCALE);
+            if (f64::from(BAYER[y % 4][x % 4]) + 0.5) / 16.0 < chance_of(band, v) {
+                fill.set(x, y);
+            }
+        }
+        let actual = values.get_seq(seq).map(|&v| (f64::from(v) * 100.0).round());
+        missed[x / 2] |= actual.is_some_and(|v| v < f64::from(band.outer.0) || v > f64::from(band.outer.1));
+        let t = (actual.unwrap_or(f64::from(band.median)) / f64::from(FULL_SCALE)).clamp(0.0, 1.0);
+        let p = (x as isize, (h - 1) as isize - (t * (h - 1) as f64).round() as isize);
+        // The line breaks where knowledge ends: the median starts afresh.
+        match prev.filter(|_| seq != axis.latest + 1) {
+            Some(q) => crest.line(q.0, q.1, p.0, p.1),
+            None => crest.set(p.0 as usize, p.1 as usize),
+        }
+        prev = Some(p);
+    }
+
+    let cursor = px_of(axis.cursor).filter(|_| axis.cursor != axis.origin).map(|px| px / 2);
+    for r in 0..rows {
+        let t = 1.0 - (r as f64 + 0.5) / rows as f64;
+        let (bright, dim) = (gradient.at(0.25 + 0.75 * t), gradient.at(0.15 + 0.7 * t).dim(0.72));
+        for c in start..end {
+            let cell = &mut buf[(area.x + c as u16, area.y + r as u16)];
+            if cursor == Some(c) {
+                cell.set_bg(theme.cursor.color());
+            }
+            let (line, dots) = (crest.cell_bits(c, r), fill.cell_bits(c, r));
+            cell.set_char(if line | dots == 0 { ' ' } else { omni_core::braille::to_char(line | dots) });
+            let colour = match line {
+                0 => dim,
+                _ if missed[c] => theme.crit,
+                _ if c < usize::from(axis.past) => bright,
+                _ => theme.text,
+            };
+            cell.set_fg(colour.color());
         }
     }
 }
@@ -394,6 +500,39 @@ mod tests {
         let bottom = row(&buf, 1);
         assert!(bottom.starts_with("      "), "{bottom:?}");
         assert_eq!(&buf[(7, 0)].symbol(), &"▾");
+    }
+
+    #[test]
+    fn a_cloud_is_denser_where_the_value_is_likelier() {
+        let band = Band { outer: (2_000, 9_000), inner: (4_000, 6_000), median: 5_000 };
+        let chances = [0.0, 2_000.0, 4_000.0, 5_000.0, 6_000.0, 9_000.0, 9_100.0]
+            .map(|v| (chance_of(&band, v) * 100.0).round() / 100.0);
+        assert_eq!(chances, [0.95, 0.95, 0.75, 0.5, 0.25, 0.05, 0.0]);
+        // A band without width is a step, not a division by zero.
+        let flat = Band { outer: (4_000, 4_000), inner: (4_000, 4_000), median: 4_000 };
+        assert_eq!((chance_of(&flat, 4_000.0), chance_of(&flat, 4_001.0)), (0.95, 0.0));
+    }
+
+    #[test]
+    fn a_cloud_shows_what_happened_as_far_as_it_is_known() {
+        let theme = Theme::nebula();
+        // Forty steady samples; the forecast of sample 35 has four outcomes so far.
+        let mut forecaster = omni_core::Forecaster::new(64);
+        (0..36).for_each(|_| forecaster.push(2_000));
+        let fan = *forecaster.fan().unwrap();
+        let mut ring = Ring::with_capacity(64);
+        ring.extend([20.0; 38]);
+        ring.extend([95.0; 2]);
+        let buf = render(|b, a| {
+            let axis = CloudAxis { past: 4, latest: 39, origin: 35, cursor: 35 };
+            cloud(b, a, &ring, &fan, axis, &theme.cpu, &theme, &mut Scratch::default());
+        });
+        // Cell 1 holds the origin, cell 3 the two outcomes far outside the band.
+        assert_eq!(buf[(1, 1)].symbol(), " ", "the present is not a forecast");
+        assert_eq!(buf[(3, 0)].fg, theme.crit.color());
+        assert_ne!(buf[(2, 1)].fg, theme.crit.color());
+        assert_eq!(buf[(4, 1)].fg, theme.text.color(), "beyond now the line is the median");
+        assert_ne!(buf[(7, 1)].symbol(), " ");
     }
 
     #[test]

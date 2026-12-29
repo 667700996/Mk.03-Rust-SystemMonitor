@@ -7,7 +7,8 @@ use std::path::PathBuf;
 ///
 /// Streaming statistics (P² percentiles, Welford moments, sliding-window
 /// peaks), adaptive anomaly detection, a fuzzy-searchable process tree, time
-/// travel through the last N samples, and lossless session recording.
+/// travel through the last N samples and into the next minute, and lossless
+/// session recording.
 #[derive(Debug, Parser)]
 #[command(name = "omni", version, about, long_about = None, after_help = AFTER_HELP)]
 pub struct Cli {
@@ -38,6 +39,15 @@ pub struct Cli {
     /// Samples kept for charts and time travel.
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(16..=100_000))]
     pub history: u64,
+
+    /// Do not forecast CPU and memory (the f key switches it on and off).
+    #[arg(long)]
+    pub no_forecast: bool,
+
+    /// Start this many samples in the future, once there is a forecast.
+    #[arg(long, value_name = "SAMPLES", default_value_t = 0, conflicts_with_all = ["no_forecast", "rewind"],
+          value_parser = clap::value_parser!(u16).range(0..=60))]
+    pub ahead: u16,
 
     /// Colour theme.
     #[arg(short, long, default_value = "nebula", value_parser = ["nebula", "aurora", "ember", "paper"])]
@@ -74,6 +84,10 @@ pub struct Cli {
     /// Print a statistical summary of a .omni recording and exit.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg"])]
     pub inspect: Option<PathBuf>,
+
+    /// Score the forecasts against a .omni recording, next to simpler ones, and exit.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect"])]
+    pub backtest: Option<PathBuf>,
 }
 
 /// Colour depth selection.
@@ -95,6 +109,7 @@ Examples:
   omni -r today.omni                    observe and record
   omni --replay today.omni --speed 4    play it back at 4x
   omni --inspect today.omni             summarise a recording
+  omni --backtest today.omni            how good would the forecasts have been?
   omni --demo --export-svg shot.svg     render a frame to SVG
 
 Press ? inside omni for every key binding.";

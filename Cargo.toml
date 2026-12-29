@@ -58,6 +58,11 @@ strip = true
 [profile.bench]
 debug = true
 
+# The forecaster does a few hundred thousand integer steps per sample. Debug
+# builds and tests keep their checks but not that slowness.
+[profile.dev.package.omni-core]
+opt-level = 2
+
 # Optimised, but with every check a debug build has: for long randomised runs
 # (`cargo test --profile deep`), where speed matters and an overflow must
 # still be a failure rather than a silent wrap.

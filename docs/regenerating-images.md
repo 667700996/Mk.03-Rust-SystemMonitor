@@ -22,6 +22,12 @@ $O --demo --frames 220 \
   --rewind 25 --theme aurora \
   --tree \
   --export-svg $S/time-travel.svg
+$O --demo --frames 442 \
+  --ahead 42 \
+  --export-svg $S/forecast.svg
+$O --demo --frames 502 \
+  --rewind 60 \
+  --export-svg $S/forecast-kept.svg
 $O --demo --frames 192 \
   --size 100x30 \
   --export-svg $S/compact.svg
@@ -40,7 +46,7 @@ cargo run -r -- shot \
   help nebula 120x36
 cargo run -r -- shot \
   ../../screens/ansi256.svg ansi256
-# 46 SVG frames + frames.txt
+# 43 SVG frames + frames.txt
 cargo run -r -- frames \
   /tmp/omni-frames
 # the same tour for narrow screens
@@ -85,8 +91,8 @@ Mono (OFL), so no font is needed to view them. Drawing them needs the JetBrains 
 
 Samples are counted from 0 throughout.
 
-The demo is `demo.webp`: 46 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
-real model and view through the capture tool, 26&nbsp;seconds and 2.2&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
-the 100&nbsp;×&nbsp;32 compact layout (1.2&nbsp;MiB). The frames of both are rasterised by headless Chrome
+The demo is `demo.webp`: 42 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
+real model and view through the capture tool, 25&nbsp;seconds and 2.3&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
+the 100&nbsp;×&nbsp;32 compact layout (1.3&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](media/tools/make_demo.py)).

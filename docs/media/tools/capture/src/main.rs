@@ -12,10 +12,13 @@
 //! cargo run --release -- series <out.json> [samples]
 //! cargo run --release -- events <recording.omni>
 //! cargo run --release -- p2lag [samples]
+//! cargo run --release -- bands <recording.omni | cpu.csv> <out-prefix>
 //! ```
 
 use omni_collect::recording::{Encoder, RecordingReader};
 use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
+use omni_core::Forecaster;
+use omni_core::forecast::HORIZON;
 use omni_tui::app::{Config, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
 use omni_tui::ui::{self, ViewState, svg};
@@ -125,12 +128,12 @@ fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
     eprintln!("wrote {} ({scene}, {}×{})", out.display(), size.0, size.1);
 }
 
-/// The animated demo: live scrolling, pause, stepping back, search, themes, tree.
+/// The animated demo: past now, the forecast coming true, its check, a twin, search, themes, tree.
 fn frames(dir: &Path, size: (u16, u16)) {
     std::fs::create_dir_all(dir).expect("create dir");
     let mut s = Session::new(0, false);
-    // The compile storm that raises the first CPU surge (sample 106) is over by sample 126.
-    s.sample(127);
+    // Between two compile storms, 38 samples before the next one. By now the forecast has seen five.
+    s.sample(442);
     let mut n = 0usize;
     let mut snap = |s: &Session, hold: usize, list: &mut String| {
         let file = format!("{n:03}.svg");
@@ -139,56 +142,51 @@ fn frames(dir: &Path, size: (u16, u16)) {
         n += 1;
     };
     let mut list = String::new();
-    // 1. Paused inside the storm, ten samples after its surge.
+    // 1. Live: the forecast is part of the chart.
+    snap(&s, 4, &mut list);
+    // 2. Past now, a sample or a few at a time, into the storm that has not happened.
+    for (steps, hold) in [(6, 1), (6, 1), (6, 1), (6, 1), (6, 1), (4, 1), (4, 1), (4, 7)] {
+        for _ in 0..steps {
+            s.key(KeyCode::Right);
+        }
+        snap(&s, hold, &mut list);
+    }
+    // 3. Back to live, and it comes.
     s.key(KeyCode::Char(' '));
-    for _ in 0..10 {
-        s.key(KeyCode::Left);
+    snap(&s, 1, &mut list);
+    for _ in 0..15 {
+        s.sample(4);
+        snap(&s, 1, &mut list);
     }
-    snap(&s, 2, &mut list);
-    // 2. Step back to the surge, one sample at a time, while new samples keep arriving.
-    for i in 0..10 {
-        s.key(KeyCode::Left);
-        if i % 3 == 0 {
-            s.sample(1);
+    // 4. Back to the moment it was forecast: what was said, over what happened.
+    for _ in 0..6 {
+        for _ in 0..10 {
+            s.key(KeyCode::Left);
         }
-        if i < 9 {
-            snap(&s, 1, &mut list);
-        }
+        snap(&s, 1, &mut list);
     }
-    // 3. The top process of that moment.
-    s.key(KeyCode::Char('g'));
     snap(&s, 6, &mut list);
-    // 4. Fuzzy search while paused.
+    // 5. Fuzzy search, back at live.
+    s.key(KeyCode::Char(' '));
     s.key(KeyCode::Char('/'));
-    snap(&s, 2, &mut list);
     for c in "rust".chars() {
         s.key(KeyCode::Char(c));
-        snap(&s, 2, &mut list);
-    }
-    s.key(KeyCode::Enter);
-    snap(&s, 5, &mut list);
-    // 5. Back to live, filter cleared: the charts scroll as samples arrive.
-    s.key(KeyCode::End);
-    s.key(KeyCode::Esc);
-    snap(&s, 2, &mut list);
-    for _ in 0..6 {
-        s.sample(1);
         snap(&s, 1, &mut list);
     }
-    // 6. Every theme, live.
-    for _ in 0..4 {
+    s.key(KeyCode::Esc);
+    // 6. The other themes, live.
+    for _ in 0..3 {
         s.key(KeyCode::Char('T'));
-        for _ in 0..4 {
+        for _ in 0..2 {
             s.sample(1);
             snap(&s, 1, &mut list);
         }
     }
-    // 7. Process tree.
+    // 7. Process tree, back in the first theme.
+    s.key(KeyCode::Char('T'));
     s.key(KeyCode::Char('t'));
-    for _ in 0..6 {
-        s.sample(1);
-        snap(&s, 1, &mut list);
-    }
+    s.sample(1);
+    snap(&s, 3, &mut list);
     std::fs::write(dir.join("frames.txt"), list).expect("write list");
     eprintln!("wrote {n} frames to {}", dir.display());
 }
@@ -241,7 +239,10 @@ fn measure(path: &Path) {
     println!("file              {total_file} bytes, {} frames, tail {tail:?}", frames.len());
     println!("first frame       {} processes · {} cores", first.processes.len(), first.cpu.per_core.len());
     println!("processes (max)   {}", frames.iter().map(|s| s.processes.len()).max().unwrap_or(0));
-    println!("processes (mean)  {:.1}", frames.iter().map(|s| s.processes.len()).sum::<usize>() as f64 / frames.len() as f64);
+    println!(
+        "processes (mean)  {:.1}",
+        frames.iter().map(|s| s.processes.len()).sum::<usize>() as f64 / frames.len() as f64
+    );
     println!("processes (min)   {}", frames.iter().map(|s| s.processes.len()).min().unwrap_or(0));
     println!("steady frames     {} (frame 0 excluded)", steady.len());
     println!("frame, framed     {:.1} B", mean(&framed));
@@ -356,7 +357,11 @@ fn events(path: &Path) {
         }
     }
     let on_onset = surges.iter().filter(|s| onsets.contains(s)).count();
-    println!("{n} frames, {} events: {} CPU surges ({on_onset} on the first sample above 90 %), {cores} runaway cores, {multi} multi-core spikes, {downloads} download bursts, {other} other", kept, surges.len());
+    println!(
+        "{n} frames, {} events: {} CPU surges ({on_onset} on the first sample above 90 %), {cores} runaway cores, {multi} multi-core spikes, {downloads} download bursts, {other} other",
+        kept,
+        surges.len()
+    );
     println!("{} onsets above 90 % total CPU (a plain 90 % alarm)", onsets.len());
     let z: Vec<f64> = zs.iter().filter(|(seq, _)| surges.contains(seq)).map(|&(_, z)| z).collect();
     assert_eq!(z.len(), surges.len(), "the detector copy has drifted from events.rs");
@@ -365,15 +370,48 @@ fn events(path: &Path) {
     }
 }
 
+/// Writes `PREFIX.csv` (CPU in hundredths of a percent, a line per sample) and `PREFIX.bands.csv` (every
+/// forecast issued on it: sample, samples ahead, five edges), the input of `forecast_rivals.py`.
+fn bands(input: &Path, prefix: &str) {
+    let bytes = std::fs::read(input).expect("read input");
+    let cpu: Vec<u16> = if input.extension().is_some_and(|e| e == "csv") {
+        let text = String::from_utf8(bytes).expect("a text file");
+        text.lines().map(|l| l.trim().parse().expect("a whole number per line")).collect()
+    } else {
+        let mut reader = RecordingReader::new(bytes).expect("open recording");
+        let percent = std::iter::from_fn(|| reader.next_frame()).map(|s| f64::from(s.cpu.total).clamp(0.0, 100.0));
+        percent.map(|p| (p * 100.0).round() as u16).collect()
+    };
+    let (mut series, mut issued) = (String::new(), String::new());
+    let mut forecaster = Forecaster::new(600);
+    for (t, &x) in cpu.iter().enumerate() {
+        writeln!(series, "{x}").unwrap();
+        forecaster.push(x);
+        let Some(fan) = forecaster.fan() else { continue };
+        for h in 1..=HORIZON {
+            let b = fan.at(h).expect("within the horizon");
+            writeln!(issued, "{t},{h},{},{},{},{},{}", b.outer.0, b.inner.0, b.median, b.inner.1, b.outer.1).unwrap();
+        }
+    }
+    std::fs::write(format!("{prefix}.csv"), series).expect("write the series");
+    std::fs::write(format!("{prefix}.bands.csv"), issued).expect("write the bands");
+    println!("{} samples", cpu.len());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("shot") => shot(Path::new(&args[1]), &args[2], theme_index(args.get(3)), parse_size(args.get(4), (164, 50))),
+        Some("shot") => {
+            shot(Path::new(&args[1]), &args[2], theme_index(args.get(3)), parse_size(args.get(4), (164, 50)))
+        }
         Some("frames") => frames(Path::new(&args[1]), parse_size(args.get(2), (150, 45))),
         Some("measure") => measure(Path::new(&args[1])),
         Some("series") => series(Path::new(&args[1]), args.get(2).map_or(240, |s| s.parse().unwrap())),
         Some("events") => events(Path::new(&args[1])),
         Some("p2lag") => p2lag(args.get(1).map_or(240, |s| s.parse().unwrap())),
-        _ => eprintln!("usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | events <file.omni> | p2lag [n]"),
+        Some("bands") => bands(Path::new(&args[1]), &args[2]),
+        _ => eprintln!(
+            "usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | events <file.omni> | p2lag [n] | bands <file.omni|cpu.csv> <out-prefix>"
+        ),
     }
 }

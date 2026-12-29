@@ -3,7 +3,9 @@
 #![allow(missing_docs)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
-use omni_core::{BrailleCanvas, FuzzyMatcher, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector, Welford};
+use omni_core::{
+    AnalogSearch, BrailleCanvas, Forecaster, FuzzyMatcher, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector, Welford,
+};
 
 const NAMES: &[&str] = &[
     "WindowServer",
@@ -54,6 +56,29 @@ fn stream(c: &mut Criterion) {
     g.finish();
 }
 
+fn forecast(c: &mut Criterion) {
+    let mut g = c.benchmark_group("forecast");
+    let mut rng = Pcg32::new(7, 7);
+    // A busy third of every minute and a half, with noise: twins to be found.
+    let load: Vec<u16> =
+        (0..9_000).map(|i| (if i % 90 < 30 { 8_000 } else { 1_000 }) + rng.below(500) as u16).collect();
+    let mut next = load.iter().copied().cycle();
+    let mut search = AnalogSearch::new(599, 40);
+    load.iter().for_each(|&x| search.push(x));
+    let mut twins = Vec::new();
+    g.bench_function("twins_of_600", |b| {
+        b.iter(|| {
+            search.push(next.next().unwrap_or_default());
+            search.nearest(12, 60, &mut twins);
+            black_box(twins.len())
+        });
+    });
+    let mut f = Forecaster::new(600);
+    load.iter().take(1_200).for_each(|&x| f.push(x));
+    g.bench_function("push_600", |b| b.iter(|| f.push(black_box(next.next().unwrap_or_default()))));
+    g.finish();
+}
+
 fn fuzzy(c: &mut Criterion) {
     let mut g = c.benchmark_group("fuzzy");
     let corpus: Vec<String> = (0..1000).map(|i| format!("{}-{i}", NAMES[i % NAMES.len()])).collect();
@@ -93,5 +118,5 @@ fn braille(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, stream, fuzzy, braille);
+criterion_group!(benches, stream, forecast, fuzzy, braille);
 criterion_main!(benches);

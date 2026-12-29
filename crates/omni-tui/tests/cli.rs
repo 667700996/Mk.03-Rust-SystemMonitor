@@ -70,6 +70,53 @@ fn inspects_recordings_and_reports_damage() {
 }
 
 #[test]
+fn renders_the_future_deterministically() {
+    let dir = scratch("ahead");
+    let render = |file: &str, extra: &[&str]| {
+        let path = dir.join(file);
+        let status =
+            omni().args(["--demo", "--frames", "442", "--export-svg"]).arg(&path).args(extra).status().unwrap();
+        assert!(status.success());
+        std::fs::read_to_string(path).unwrap()
+    };
+    let (a, b) = (render("a.svg", &["--ahead", "42"]), render("b.svg", &["--ahead", "42"]));
+    assert_eq!(a, b, "same samples, same forecast");
+    assert!(a.contains("T+42s") && a.contains("TWINS"));
+    let off = render("off.svg", &["--no-forecast"]);
+    assert!(off.contains("DEMO") && !off.contains("promised"));
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let refused = |args: &[&str]| !omni().args(args).output().unwrap().status.success();
+    assert!(refused(&["--demo", "--ahead", "61"]) && refused(&["--demo", "--ahead", "5", "--no-forecast"]));
+}
+
+#[test]
+fn backtests_a_recording() {
+    let dir = scratch("backtest");
+    let mut source = SyntheticSource::new(11);
+    let frames: Vec<_> = (0..420).map(|_| source.sample().unwrap()).collect();
+    let path = dir.join("s.omni");
+    std::fs::write(&path, encode_all(source.host(), &frames)).unwrap();
+    let out = omni().arg("--backtest").arg(&path).output().unwrap();
+    assert!(out.status.success());
+    let report = String::from_utf8_lossy(&out.stdout);
+    let score = |method: &str| -> f64 {
+        let line = report.lines().find(|l| l.trim_start().starts_with(method)).unwrap();
+        line.split_whitespace().last().unwrap().parse().unwrap()
+    };
+    // The demo repeats itself, which only the twins can notice.
+    for simple in ["smoothed", "usual range", "usual change"] {
+        assert!(score("omni") < 0.7 * score(simple), "{simple}:\n{report}");
+    }
+
+    std::fs::write(&path, encode_all(source.host(), &frames[..100])).unwrap();
+    let out = omni().arg("--backtest").arg(&path).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a backtest needs more than 180"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn rejects_bad_input_with_a_message() {
     let dir = scratch("bad");
     let fake = dir.join("fake.omni");

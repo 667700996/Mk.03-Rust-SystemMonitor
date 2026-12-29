@@ -242,6 +242,15 @@ impl History {
         self.snapshots.latest()
     }
 
+    /// Average time between the newest samples, in milliseconds. Measured, not
+    /// configured: a replay runs at the pace of its recording.
+    #[must_use]
+    pub fn pace_ms(&self) -> Option<u64> {
+        let steps = self.len().checked_sub(1)?.min(60) as u64;
+        let (from, to) = (self.snapshot(self.latest_seq()? - steps)?, self.latest()?);
+        to.timestamp_ms.checked_sub(from.timestamp_ms)?.checked_div(steps)
+    }
+
     /// Per-core utilisation history.
     #[must_use]
     pub fn cores(&self) -> &[Ring<f32>] {
@@ -306,6 +315,16 @@ mod tests {
         assert_eq!(h.clamp_seq(0), Some(6));
         assert_eq!(h.clamp_seq(99), Some(9));
         assert_eq!(h.cpu.peak(), Some(9.0));
+    }
+
+    #[test]
+    fn the_pace_is_measured() {
+        let mut h = History::new(8);
+        assert_eq!(h.pace_ms(), None);
+        for i in 0..12u64 {
+            h.push(Arc::new(Snapshot { timestamp_ms: 5_000 + i * 250, ..Snapshot::default() }));
+        }
+        assert_eq!(h.pace_ms(), Some(250));
     }
 
     #[test]

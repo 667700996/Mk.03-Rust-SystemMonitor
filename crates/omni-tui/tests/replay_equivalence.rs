@@ -90,6 +90,13 @@ fn replay_is_indistinguishable_from_the_original() {
     assert!(!titles(&a).is_empty(), "the demo session should contain anomalies");
     assert_eq!(processes_panel(&a), processes_panel(&b), "rendered frames must match");
 
+    // Forecasts are functions of the samples, down to the last bit.
+    for seq in a.history.first_seq()..n as u64 {
+        let (x, y) = (a.outlook.as_ref().unwrap().at(seq).unwrap(), b.outlook.as_ref().unwrap().at(seq).unwrap());
+        assert!(x.cpu == y.cpu && x.mem == y.mem && x.twins == y.twins, "forecast of sample {seq}");
+        assert_eq!(x.cpu.is_some(), seq >= 29);
+    }
+
     // 4. The file is compact and clean.
     let bytes = std::fs::read(&path).unwrap();
     let per_frame = bytes.len() / FRAMES;

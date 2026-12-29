@@ -33,7 +33,7 @@ fn key_code() -> impl Strategy<Value = KeyCode> {
     prop_oneof![
         4 => prop::sample::select(vec![
             'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
-            '+', '-', 'T', 'a', 'r', 'u', 'q',
+            '+', '-', 'T', 'a', 'r', 'u', 'q', 'f', 'd',
         ])
         .prop_map(KeyCode::Char),
         2 => prop::sample::select(vec![
@@ -65,6 +65,14 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
     if let Some(seq) = m.cursor {
         prop_assert!(m.history.snapshot(seq).is_some(), "dangling cursor {seq}");
     }
+    // The future is only entered from the newest sample, with a forecast in hand.
+    prop_assert!(m.ahead() <= omni_core::forecast::HORIZON);
+    if m.ahead() > 0 {
+        let latest = m.history.latest_seq();
+        prop_assert_eq!(m.shown_seq(), latest);
+        let issued = m.outlook.as_ref().and_then(|o| o.at(latest?));
+        prop_assert!(issued.is_some_and(|i| i.cpu.is_some() && i.mem.is_some()));
+    }
     // Selection is a real row, and the row is the selected process.
     let rows = m.procs.rows();
     match (m.procs.selected_index(), m.procs.selected()) {
@@ -90,6 +98,47 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
     Ok(())
 }
 
+/// Runs one session: `primed` samples, then `actions`, checking after every step.
+fn session(seed: u64, history: usize, primed: usize, actions: Vec<Action>) -> Result<(), TestCaseError> {
+    let mut source = SyntheticSource::new(seed);
+    let config = Config { history, theme_count: 4, ..Config::default() };
+    let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
+    let themes = Theme::all();
+    let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();
+    let mut state = ViewState::default();
+    for _ in 0..primed {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().expect("endless")), recording: None });
+    }
+
+    for action in actions {
+        let quitting = matches!(action, Action::Key(KeyCode::Char('q'), _));
+        let msg = match action {
+            Action::Key(code, mods) => Some(Msg::Key(KeyEvent::new(code, mods))),
+            Action::Click(x, y) => state.hit_test(mouse(MouseEventKind::Down(MouseButton::Left), x, y)),
+            Action::Scroll(x, y, down) => {
+                let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+                state.hit_test(mouse(kind, x, y))
+            }
+            Action::Sample => source.sample().map(|s| Msg::Sample { snapshot: Box::new(s), recording: None }),
+            Action::Tick => Some(Msg::Tick),
+            Action::Finish => Some(Msg::SourceFinished),
+            Action::Resize(w, h) => {
+                terminal.backend_mut().resize(w, h);
+                terminal.autoresize().unwrap();
+                None
+            }
+        };
+        let effect = msg.and_then(|msg| model.update(msg));
+        check_invariants(&model, effect.as_ref(), quitting)?;
+        if matches!(effect, Some(Effect::Quit)) {
+            break;
+        }
+        let theme = &themes[model.theme % themes.len()];
+        terminal.draw(|f| view(f, &model, theme, ColorDepth::Ansi256, &mut state)).unwrap();
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: std::env::var("OMNI_MONKEY_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
@@ -102,38 +151,16 @@ proptest! {
         history in 4usize..40,
         actions in prop::collection::vec(action(), 1..120),
     ) {
-        let mut source = SyntheticSource::new(seed);
-        let config = Config { history, theme_count: 4, ..Config::default() };
-        let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
-        let themes = Theme::all();
-        let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();
-        let mut state = ViewState::default();
+        session(seed, history, 0, actions)?;
+    }
 
-        for action in actions {
-            let quitting = matches!(action, Action::Key(KeyCode::Char('q'), _));
-            let msg = match action {
-                Action::Key(code, mods) => Some(Msg::Key(KeyEvent::new(code, mods))),
-                Action::Click(x, y) => state.hit_test(mouse(MouseEventKind::Down(MouseButton::Left), x, y)),
-                Action::Scroll(x, y, down) => {
-                    let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
-                    state.hit_test(mouse(kind, x, y))
-                }
-                Action::Sample => source.sample().map(|s| Msg::Sample { snapshot: Box::new(s), recording: None }),
-                Action::Tick => Some(Msg::Tick),
-                Action::Finish => Some(Msg::SourceFinished),
-                Action::Resize(w, h) => {
-                    terminal.backend_mut().resize(w, h);
-                    terminal.autoresize().unwrap();
-                    None
-                }
-            };
-            let effect = msg.and_then(|msg| model.update(msg));
-            check_invariants(&model, effect.as_ref(), quitting)?;
-            if matches!(effect, Some(Effect::Quit)) {
-                break;
-            }
-            let theme = &themes[model.theme % themes.len()];
-            terminal.draw(|f| view(f, &model, theme, ColorDepth::Ansi256, &mut state)).unwrap();
-        }
+    #[test]
+    fn random_sessions_with_a_forecast_preserve_them_too(
+        seed in any::<u64>(),
+        history in 4usize..200,
+        primed in 30usize..130,
+        actions in prop::collection::vec(action(), 1..80),
+    ) {
+        session(seed, history, primed, actions)?;
     }
 }

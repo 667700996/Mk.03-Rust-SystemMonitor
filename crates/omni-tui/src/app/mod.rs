@@ -18,6 +18,7 @@
 
 pub mod events;
 pub mod history;
+pub mod outlook;
 pub mod procs;
 
 use events::{EventLog, Severity};
@@ -25,6 +26,8 @@ use history::History;
 use omni_collect::signal::{Outcome, Termination};
 use omni_collect::{HostInfo, ProcessKey, RecordingStats, Snapshot, SourceKind};
 use omni_core::P2Quantile;
+use omni_core::forecast::HORIZON;
+use outlook::Outlook;
 use procs::{ProcessView, SortKey};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::sync::Arc;
@@ -144,6 +147,10 @@ pub struct Config {
     pub tree: bool,
     /// Initial sort column.
     pub sort: SortKey,
+    /// Forecast CPU and memory.
+    pub forecast: bool,
+    /// Start this many samples in the future, once there is a forecast.
+    pub ahead: u16,
 }
 
 impl Default for Config {
@@ -156,6 +163,8 @@ impl Default for Config {
             recording_to: None,
             tree: false,
             sort: SortKey::Cpu,
+            forecast: true,
+            ahead: 0,
         }
     }
 }
@@ -179,6 +188,10 @@ pub struct Model {
     pub mode: Mode,
     /// Time-travel cursor (a sequence number); `None` follows live data.
     pub cursor: Option<u64>,
+    /// Forecasts, unless they are switched off.
+    pub outlook: Option<Outlook>,
+    /// How far past the newest sample the user has scrubbed.
+    ahead: u16,
     /// Active theme index.
     pub theme: usize,
     theme_count: usize,
@@ -203,11 +216,14 @@ impl Model {
             events.push(0, 0, Severity::Info, "Recording session", path.clone());
         }
         let procs = ProcessView::new(config.tree, config.sort);
+        let history = History::new(config.history);
         Self {
             host,
             source,
             interval: config.interval,
-            history: History::new(config.history),
+            outlook: config.forecast.then(|| Outlook::new(&history)),
+            ahead: config.ahead.min(HORIZON as u16),
+            history,
             procs,
             events,
             mode: Mode::Normal,
@@ -243,6 +259,19 @@ impl Model {
         self.cursor.is_some()
     }
 
+    /// Samples between the newest measurement and the future moment on display;
+    /// zero in the present, in the past and while there is no forecast.
+    #[must_use]
+    pub fn ahead(&self) -> usize {
+        let at_now = self.cursor.is_none() || (self.finished && self.cursor == self.history.latest_seq());
+        if at_now && self.foreseeable() { usize::from(self.ahead) } else { 0 }
+    }
+
+    fn foreseeable(&self) -> bool {
+        let latest = self.history.latest_seq();
+        latest.and_then(|seq| self.outlook.as_ref()?.at(seq)).is_some_and(|issued| issued.cpu.is_some())
+    }
+
     fn flash(&mut self, severity: Severity, text: impl Into<String>) {
         self.flash = Some(Flash { text: text.into(), severity, ttl: 8 });
     }
@@ -260,6 +289,8 @@ impl Model {
     }
 
     fn seek(&mut self, seq: Option<u64>) {
+        let beyond = seq.zip(self.history.latest_seq()).map_or(0, |(seq, latest)| seq.saturating_sub(latest));
+        self.ahead = if self.foreseeable() { beyond.min(HORIZON as u64) as u16 } else { 0 };
         self.cursor = match seq {
             None => None,
             Some(seq) => self.history.clamp_seq(seq),
@@ -274,10 +305,33 @@ impl Model {
     fn step_cursor(&mut self, delta: i64) {
         let Some(latest) = self.history.latest_seq() else { return };
         let from = self.cursor.unwrap_or(latest);
-        self.seek(Some(from.saturating_add_signed(delta)));
-        if delta < 0 && self.cursor.is_none() {
+        if from < latest {
+            // Long strides stop at the present, whichever side they come from.
+            self.seek(Some(from.saturating_add_signed(delta).min(latest)));
+            return;
+        }
+        let ahead = self.ahead() as i64;
+        if ahead == 0 && delta > 0 && self.outlook.is_some() && !self.foreseeable() {
+            self.flash(Severity::Info, "no forecast yet — it needs 30 samples");
+        }
+        // A paused view resumes first; the next step enters the future.
+        let resuming = self.paused() && !self.finished && delta > 0;
+        let to = if ahead > 0 { (ahead + delta).max(0) } else { delta };
+        self.seek(Some(if resuming { latest } else { latest.saturating_add_signed(to) }));
+        if delta < 0 && ahead == 0 && self.cursor.is_none() {
             // Stepping back from live on a one-sample history still pauses.
             self.cursor = Some(latest);
+        }
+    }
+
+    /// Travels to the past moment that looked most like the one on display.
+    fn visit_twin(&mut self) {
+        let shown = self.shown_seq();
+        let twin = shown.and_then(|seq| Some((seq, self.outlook.as_ref()?.at(seq)?.twins.first()?.lag)));
+        match twin.map(|(seq, lag)| seq.saturating_sub(u64::from(lag))) {
+            Some(seq) if seq >= self.history.first_seq() => self.seek(Some(seq)),
+            Some(_) => self.flash(Severity::Info, "that moment has left the history"),
+            None => self.flash(Severity::Info, "no similar moment yet"),
         }
     }
 
@@ -307,6 +361,9 @@ impl Model {
             Msg::Sample { snapshot, recording } => {
                 let snapshot: Arc<Snapshot> = Arc::from(snapshot);
                 let seq = self.history.push(Arc::clone(&snapshot));
+                if let Some(outlook) = &mut self.outlook {
+                    outlook.observe(seq, &self.history);
+                }
                 self.events.observe(seq, &snapshot);
                 self.recording = recording;
                 if self.cursor.is_none() {
@@ -463,7 +520,7 @@ impl Model {
         match key.code {
             KeyCode::Char('q') => return Some(Effect::Quit),
             KeyCode::Esc => {
-                if self.paused() {
+                if self.paused() || self.ahead() > 0 {
                     self.seek(None);
                 } else if !self.procs.query().is_empty() {
                     self.procs.set_query(String::new());
@@ -471,7 +528,11 @@ impl Model {
                 }
             }
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help,
-            KeyCode::Char('/') => self.mode = Mode::Search,
+            KeyCode::Char('/') => {
+                // There is a table to search in the present and the past only.
+                self.ahead = 0;
+                self.mode = Mode::Search;
+            }
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::PageDown => self.move_selection(10),
@@ -500,9 +561,16 @@ impl Model {
             }
             KeyCode::Char(' ') => {
                 let latest = self.history.latest_seq();
-                self.cursor = if self.cursor.is_some() { None } else { latest };
+                self.cursor = if self.cursor.is_some() || self.ahead() > 0 { None } else { latest };
+                self.ahead = 0;
                 self.rebuild_rows();
             }
+            KeyCode::Char('f') => {
+                self.outlook = if self.outlook.is_some() { None } else { Some(Outlook::new(&self.history)) };
+                self.ahead = 0;
+                self.flash(Severity::Info, if self.outlook.is_some() { "forecast on" } else { "forecast off" });
+            }
+            KeyCode::Char('d') => self.visit_twin(),
             KeyCode::Left | KeyCode::Char('h') => self.step_cursor(if shift { -10 } else { -1 }),
             KeyCode::Right | KeyCode::Char('l') => self.step_cursor(if shift { 10 } else { 1 }),
             KeyCode::Char('H') => self.step_cursor(-10),
@@ -514,7 +582,7 @@ impl Model {
             KeyCode::Char('x' | 'X' | 'K') | KeyCode::Delete => {
                 if self.source != SourceKind::Live {
                     self.flash(Severity::Warn, format!("signals are disabled in {} mode", self.source.label()));
-                } else if self.paused() {
+                } else if self.paused() || self.ahead() > 0 {
                     self.flash(Severity::Warn, "resume live view (space) before signalling a process");
                 } else if let (Some(key), Some(s)) = (self.procs.selected(), self.shown()) {
                     if let Some(p) = s.processes.iter().find(|p| p.key() == key) {
@@ -617,6 +685,98 @@ mod tests {
         assert!(m.paused());
         key(&mut m, KeyCode::Right);
         assert!(!m.paused());
+    }
+
+    /// Forty samples of a load that is high for ten samples in every twenty.
+    fn rhythmic(source: SourceKind, samples: usize) -> Model {
+        let mut m = model(source);
+        for i in 0..samples {
+            let busy = i % 20 >= 10;
+            let cpu = if busy { 80.0 } else { 10.0 };
+            let name = if busy { "build" } else { "editor" };
+            m.update(sample(cpu, vec![proc(1, name, cpu)]));
+        }
+        m
+    }
+
+    #[test]
+    fn scrubbing_past_now_enters_the_future_and_comes_back() {
+        let mut m = rhythmic(SourceKind::Live, 40);
+        assert_eq!(m.ahead(), 0);
+        key(&mut m, KeyCode::Right);
+        key(&mut m, KeyCode::Char('L'));
+        assert_eq!((m.ahead(), m.cursor), (11, None));
+        // The future moves along with the present ...
+        m.update(sample(10.0, vec![]));
+        assert_eq!((m.ahead(), m.shown_seq()), (11, Some(40)));
+        // ... has an end ...
+        for _ in 0..9 {
+            key(&mut m, KeyCode::Char('L'));
+        }
+        assert_eq!(m.ahead(), HORIZON);
+        // ... and the way back stops at the present before it enters the past.
+        for _ in 0..HORIZON {
+            key(&mut m, KeyCode::Left);
+        }
+        assert_eq!((m.ahead(), m.cursor), (0, None));
+        key(&mut m, KeyCode::Left);
+        assert_eq!((m.ahead(), m.cursor), (0, Some(39)));
+        for leave in [KeyCode::Esc, KeyCode::End, KeyCode::Char(' '), KeyCode::Char('/')] {
+            m.update(Msg::Seek(40 + 25));
+            assert_eq!((m.ahead(), m.cursor), (25, None), "a click beyond now");
+            key(&mut m, leave);
+            assert_eq!((m.ahead(), m.cursor), (0, None), "{leave:?}");
+            key(&mut m, KeyCode::Esc);
+        }
+        key(&mut m, KeyCode::Char('L'));
+        key(&mut m, KeyCode::Home);
+        assert_eq!((m.ahead(), m.cursor), (0, Some(0)));
+    }
+
+    #[test]
+    fn a_paused_view_resumes_before_it_looks_ahead_and_a_finished_one_looks_ahead_at_once() {
+        let mut m = rhythmic(SourceKind::Replay, 40);
+        key(&mut m, KeyCode::Char(' '));
+        key(&mut m, KeyCode::Char('L'));
+        assert_eq!((m.ahead(), m.cursor), (0, None));
+        m.update(Msg::SourceFinished);
+        key(&mut m, KeyCode::Left);
+        key(&mut m, KeyCode::Char('L'));
+        assert_eq!((m.ahead(), m.cursor), (0, Some(39)), "a long stride stops at the last sample");
+        key(&mut m, KeyCode::Right);
+        assert_eq!((m.ahead(), m.shown_seq()), (1, Some(39)));
+    }
+
+    #[test]
+    fn without_a_forecast_the_future_stays_closed() {
+        let mut m = rhythmic(SourceKind::Live, 29);
+        key(&mut m, KeyCode::Right);
+        assert_eq!(m.ahead(), 0);
+        assert!(m.flash.as_ref().unwrap().text.contains("30 samples"));
+        // Nothing may be killed on the evidence of a forecast.
+        m = rhythmic(SourceKind::Live, 40);
+        key(&mut m, KeyCode::Right);
+        key(&mut m, KeyCode::Char('x'));
+        assert_eq!(m.mode, Mode::Normal);
+        key(&mut m, KeyCode::Char('f'));
+        assert!(m.outlook.is_none() && m.ahead() == 0);
+        key(&mut m, KeyCode::Right);
+        assert_eq!(m.ahead(), 0);
+        // Switched on again, it has caught up with the history.
+        key(&mut m, KeyCode::Char('f'));
+        key(&mut m, KeyCode::Right);
+        assert_eq!(m.ahead(), 1);
+    }
+
+    #[test]
+    fn d_travels_to_the_closest_twin() {
+        let mut m = rhythmic(SourceKind::Live, 95);
+        key(&mut m, KeyCode::Char('d'));
+        assert!(m.flash.as_ref().unwrap().text.contains("no similar moment"), "forty samples, sixty or more ago");
+        let mut m = rhythmic(SourceKind::Live, 135);
+        key(&mut m, KeyCode::Char('d'));
+        let seq = m.cursor.unwrap();
+        assert!(seq <= 134 - 60 && (134 - seq) % 20 == 0, "{seq} is not at the same point of the rhythm");
     }
 
     #[test]

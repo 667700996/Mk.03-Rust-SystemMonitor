@@ -8,11 +8,13 @@
 //! * [`runtime`] — the event loop that connects input, the sampler thread and
 //!   the terminal, executing the reducer's effects;
 //! * [`signals`] — termination signals as messages for that loop;
-//! * [`headless`] — SVG export and recording analysis without a terminal.
+//! * [`headless`] — SVG export and recording analysis without a terminal;
+//! * [`backtest`] — forecasts scored against a recording.
 
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod backtest;
 pub mod cli;
 pub mod headless;
 pub mod runtime;

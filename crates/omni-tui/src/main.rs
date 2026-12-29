@@ -9,7 +9,7 @@ use omni_tui::cli::{Cli, ColorMode};
 use omni_tui::runtime::{self, Exit};
 use omni_tui::signals::{self, ExitSignals};
 use omni_tui::ui::theme::{ColorDepth, Theme};
-use omni_tui::{headless, terminal::TerminalGuard};
+use omni_tui::{backtest, headless, terminal::TerminalGuard};
 use ratatui::crossterm::style::force_color_output;
 use std::fs::File;
 use std::io::BufWriter;
@@ -20,6 +20,11 @@ fn main() -> Result<()> {
 
     if let Some(path) = &cli.inspect {
         print!("{}", headless::inspect(path)?);
+        return Ok(());
+    }
+
+    if let Some(path) = &cli.backtest {
+        print!("{}", backtest::backtest(path)?);
         return Ok(());
     }
 
@@ -44,6 +49,8 @@ fn main() -> Result<()> {
             "name" => SortKey::Name,
             _ => SortKey::Cpu,
         },
+        forecast: !cli.no_forecast,
+        ahead: cli.ahead,
     };
 
     let source: Box<dyn Source> = if let Some(path) = &cli.replay {
