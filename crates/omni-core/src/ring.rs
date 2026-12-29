@@ -113,6 +113,14 @@ impl<T> Ring<T> {
         self.get(usize::try_from(offset).ok()?)
     }
 
+    /// Mutable access by lifetime sequence number.
+    #[must_use]
+    pub fn get_seq_mut(&mut self, seq: u64) -> Option<&mut T> {
+        let offset = usize::try_from(seq.checked_sub(self.first_seq())?).ok()?;
+        let at = (offset < self.len()).then(|| self.physical(offset))?;
+        self.buf.get_mut(at)
+    }
+
     /// Removes every element, keeping the allocation and the sequence counter.
     pub fn clear(&mut self) {
         self.buf.clear();
@@ -254,6 +262,10 @@ mod tests {
         assert_eq!(ring.get_seq(1), Some(&11));
         assert_eq!(ring.get_seq(2), Some(&12));
         assert_eq!(ring.get_seq(3), None);
+        assert_eq!(ring.get_seq_mut(0), None);
+        assert_eq!(ring.get_seq_mut(3), None);
+        *ring.get_seq_mut(2).unwrap() += 5;
+        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), [11, 17]);
     }
 
     #[test]

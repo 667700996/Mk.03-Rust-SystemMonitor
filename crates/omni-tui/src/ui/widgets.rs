@@ -38,7 +38,8 @@ impl Default for Scratch {
 /// Where "now" and the cursor sit on a chart's time axis.
 #[derive(Clone, Copy, Debug)]
 pub struct TimeAxis {
-    /// Sequence number of the newest sample (drawn at the right edge).
+    /// Sequence number drawn at the right edge: the newest sample, or an older
+    /// one while the view is paused.
     pub latest: u64,
     /// Time-travel cursor, if paused.
     pub cursor: Option<u64>,
@@ -74,7 +75,8 @@ pub struct ChartStyle<'a> {
     pub grid: &'a [f64],
 }
 
-/// Draws the newest samples of `values` as a Braille area chart filling `area`.
+/// Draws the samples of `values` up to the axis's edge as a Braille area chart
+/// filling `area`.
 #[allow(clippy::too_many_arguments)]
 pub fn area_chart(
     buf: &mut Buffer,
@@ -97,10 +99,10 @@ pub fn area_chart(
     let span = (style.hi - style.lo).max(f64::EPSILON);
 
     // Map each visible sample to a pixel row (0 = top) and rasterise.
-    let n = values.len().min(w);
-    let x0 = w - n;
+    let shown = up_to(values, axis.latest, w);
+    let x0 = w - shown.len();
     let mut prev: Option<(isize, isize)> = None;
-    for (k, &v) in values.tail(n).enumerate() {
+    for (k, &v) in shown.enumerate() {
         let x = x0 + k;
         let t = ((f64::from(v) - style.lo) / span).clamp(0.0, 1.0);
         let level = (t * (h - 1) as f64).round() as usize;
@@ -167,12 +169,69 @@ pub fn area_chart(
     }
 }
 
+/// Draws a line over an [`area_chart`] of the same area and scale: one value per pixel
+/// column, `None` where there is none.
+pub fn trace(
+    buf: &mut Buffer,
+    area: Rect,
+    values: impl Iterator<Item = Option<f32>>,
+    colour: Rgb,
+    scratch: &mut Scratch,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let line = &mut scratch.crest;
+    line.reset(area.width as usize, area.height as usize);
+    let (w, h) = (line.width(), line.height());
+    let mut prev: Option<(isize, isize)> = None;
+    for (x, v) in values.take(w).enumerate() {
+        let level = v.map(|v| (f64::from(v / 100.0).clamp(0.0, 1.0) * (h - 1) as f64).round() as isize);
+        let p = level.map(|level| (x as isize, (h - 1) as isize - level));
+        if let Some(p) = p {
+            let q = prev.unwrap_or(p);
+            line.line(q.0, q.1, p.0, p.1);
+        }
+        prev = p;
+    }
+    for r in 0..area.height {
+        for c in 0..area.width {
+            let bits = line.cell_bits(usize::from(c), usize::from(r));
+            if bits == 0 {
+                continue;
+            }
+            let cell = &mut buf[(area.x + c, area.y + r)];
+            // Over the solid body the line is drawn on the body's colour.
+            if cell.symbol() == "█" {
+                cell.bg = cell.fg;
+            }
+            cell.set_char(omni_core::braille::to_char(bits));
+            cell.set_fg(colour.color());
+        }
+    }
+}
+
+/// How many of the retained `values` are newer than `seq`.
+#[must_use]
+pub fn newer_than(values: &Ring<f32>, seq: u64) -> usize {
+    (values.total_pushed().saturating_sub(seq + 1) as usize).min(values.len())
+}
+
+/// At most `span` retained `values`, the last of them number `seq`.
+pub fn up_to(values: &Ring<f32>, seq: u64, span: usize) -> impl ExactSizeIterator<Item = &f32> {
+    let newer = newer_than(values, seq);
+    let n = (values.len() - newer).min(span);
+    values.tail(n + newer).take(n)
+}
+
 /// Where a [`cloud`] sits in time.
 #[derive(Clone, Copy, Debug)]
 pub struct CloudAxis {
     /// Cells of the chart that belong to the past; the cloud may reach into them.
     pub past: u16,
-    /// Sequence number of the newest sample, drawn in the last past cell.
+    /// Sequence number drawn in the last past cell.
+    pub edge: u64,
+    /// Sequence number of the newest sample: beyond the edge if the view is paused.
     pub latest: u64,
     /// The sample the forecast was made at.
     pub origin: u64,
@@ -220,7 +279,7 @@ pub fn cloud(
     crest.reset(cols, rows);
     fill.reset(cols, rows);
     let (w, h) = (crest.width(), crest.height());
-    let px_of = |seq: u64| (usize::from(axis.past) * 2 + seq as usize).checked_sub(1 + axis.latest as usize);
+    let px_of = |seq: u64| (usize::from(axis.past) * 2 + seq as usize).checked_sub(1 + axis.edge as usize);
     // Start in a cell of its own: the present stays solid.
     let start = px_of(axis.origin).map_or(0, |px| px / 2 + 1);
 
@@ -248,6 +307,8 @@ pub fn cloud(
     }
 
     let cursor = px_of(axis.cursor).filter(|_| axis.cursor != axis.origin).map(|px| px / 2);
+    // Where the median takes over from what happened.
+    let unknown = px_of(axis.latest).map_or(0, |px| px / 2 + 1);
     for r in 0..rows {
         let t = 1.0 - (r as f64 + 0.5) / rows as f64;
         let (bright, dim) = (gradient.at(0.25 + 0.75 * t), gradient.at(0.15 + 0.7 * t).dim(0.72));
@@ -261,7 +322,7 @@ pub fn cloud(
             let colour = match line {
                 0 => dim,
                 _ if missed[c] => theme.crit,
-                _ if c < usize::from(axis.past) => bright,
+                _ if c < unknown => bright,
                 _ => theme.text,
             };
             cell.set_fg(colour.color());
@@ -280,11 +341,14 @@ pub fn shade(t: f64) -> char {
 /// two series per terminal row using upper-half blocks. When there are more
 /// series than pixel rows, adjacent series are merged by their maximum, so a
 /// single pegged core is never averaged away. Without colour the two series of
-/// a cell share one [`shade`], again of their maximum.
+/// a cell share one [`shade`], again of their maximum. The newest `newer` samples
+/// lie beyond the right edge of a paused view.
+#[allow(clippy::too_many_arguments)]
 pub fn heatmap(
     buf: &mut Buffer,
     area: Rect,
     series: &[Ring<f32>],
+    newer: usize,
     cursor: Option<usize>,
     theme: &Theme,
     depth: ColorDepth,
@@ -301,7 +365,7 @@ pub fn heatmap(
         members
             .iter()
             .filter_map(|ring| {
-                let age = cols - 1 - col;
+                let age = newer + cols - 1 - col;
                 ring.len().checked_sub(1 + age).and_then(|i| ring.get(i)).copied()
             })
             .reduce(f32::max)
@@ -524,7 +588,7 @@ mod tests {
         ring.extend([20.0; 38]);
         ring.extend([95.0; 2]);
         let buf = render(|b, a| {
-            let axis = CloudAxis { past: 4, latest: 39, origin: 35, cursor: 35 };
+            let axis = CloudAxis { past: 4, edge: 39, latest: 39, origin: 35, cursor: 35 };
             cloud(b, a, &ring, &fan, axis, &theme.cpu, &theme, &mut Scratch::default());
         });
         // Cell 1 holds the origin, cell 3 the two outcomes far outside the band.
@@ -558,8 +622,9 @@ mod tests {
         let mut b = Ring::with_capacity(8);
         a.extend([100.0; 8]);
         b.extend([0.0; 8]);
-        let buf =
-            render(|buf, area| heatmap(buf, Rect { height: 1, ..area }, &[a, b], None, &theme, ColorDepth::TrueColor));
+        let buf = render(|buf, area| {
+            heatmap(buf, Rect { height: 1, ..area }, &[a, b], 0, None, &theme, ColorDepth::TrueColor);
+        });
         let cell = &buf[(7, 0)];
         assert_eq!(cell.symbol(), "▀");
         assert_eq!(cell.fg, theme.heat.at(1.0).color());

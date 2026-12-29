@@ -32,6 +32,10 @@ pub struct Cli {
     #[arg(long, value_name = "FILE")]
     pub replay: Option<PathBuf>,
 
+    /// Compare --replay with an earlier recording, lined up by what the CPU did.
+    #[arg(long, value_name = "FILE", requires = "replay")]
+    pub against: Option<PathBuf>,
+
     /// Playback speed multiplier for --replay.
     #[arg(long, default_value_t = 1.0)]
     pub speed: f64,
@@ -108,6 +112,8 @@ Examples:
   omni --demo                           a deterministic synthetic workstation
   omni -r today.omni                    observe and record
   omni --replay today.omni --speed 4    play it back at 4x
+  omni --replay new.omni --against old.omni
+                                        what is different this time?
   omni --inspect today.omni             summarise a recording
   omni --backtest today.omni            how good would the forecasts have been?
   omni --demo --export-svg shot.svg     render a frame to SVG

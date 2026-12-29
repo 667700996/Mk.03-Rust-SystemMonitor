@@ -52,6 +52,9 @@ cargo run -r -- frames \
 # the same tour for narrow screens
 cargo run -r -- frames \
   /tmp/omni-frames-compact 100x32
+# two recordings of one job, for
+# versus.svg below
+cargo run -r -- runs /tmp/omni-runs
 # CPU history and detector marks
 cargo run -r -- series \
   /tmp/series.json 240
@@ -64,6 +67,17 @@ cargo run -r -- p2lag 240
 # (hour.omni made in the root)
 cargo run -r -- events \
   ../../../../hour.omni
+```
+
+The comparison still needs the two recordings made by `runs` (from the repository root again). The second is made
+from another seed: its pauses are up to ten samples shorter, and every third sample of a build is there twice.
+
+```sh
+./target/release/omni \
+  --replay /tmp/omni-runs/after.omni \
+  --against /tmp/omni-runs/before.omni \
+  --frames 340 --export-svg \
+  docs/media/screens/versus.svg
 ```
 
 The static fallbacks of the diagrams are mermaid-cli renders of the blocks in the README, on white and
@@ -92,7 +106,7 @@ Mono (OFL), so no font is needed to view them. Drawing them needs the JetBrains 
 Samples are counted from 0 throughout.
 
 The demo is `demo.webp`: 42 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
-real model and view through the capture tool, 25&nbsp;seconds and 2.3&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
+real model and view through the capture tool, 25&nbsp;seconds and 2.2&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
 the 100&nbsp;×&nbsp;32 compact layout (1.3&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](media/tools/make_demo.py)).

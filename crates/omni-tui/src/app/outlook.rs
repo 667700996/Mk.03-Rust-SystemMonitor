@@ -74,7 +74,7 @@ fn group_of(h: usize) -> usize {
 }
 
 /// CPU by program name. Idle processes are left out: they cannot change a sum.
-fn by_name(s: &Snapshot) -> BTreeMap<&Arc<str>, f32> {
+pub(super) fn by_name(s: &Snapshot) -> BTreeMap<&Arc<str>, f32> {
     let mut sums = BTreeMap::new();
     for p in s.processes.iter().filter(|p| p.cpu > 0.0) {
         *sums.entry(&p.name).or_insert(0.0) += p.cpu;

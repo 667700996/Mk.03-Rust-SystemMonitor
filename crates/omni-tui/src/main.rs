@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use omni_collect::{LiveSource, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
 use omni_tui::app::procs::SortKey;
+use omni_tui::app::reference::Reference;
 use omni_tui::app::{Config, Model};
 use omni_tui::cli::{Cli, ColorMode};
 use omni_tui::runtime::{self, Exit};
@@ -13,6 +14,7 @@ use omni_tui::{backtest, headless, terminal::TerminalGuard};
 use ratatui::crossterm::style::force_color_output;
 use std::fs::File;
 use std::io::BufWriter;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn main() -> Result<()> {
@@ -51,6 +53,10 @@ fn main() -> Result<()> {
         },
         forecast: !cli.no_forecast,
         ahead: cli.ahead,
+        reference: match (&cli.against, &cli.replay) {
+            (Some(against), Some(replay)) => Some(Arc::new(Reference::open(against, replay)?)),
+            _ => None,
+        },
     };
 
     let source: Box<dyn Source> = if let Some(path) = &cli.replay {

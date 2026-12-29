@@ -13,6 +13,7 @@
 //! cargo run --release -- events <recording.omni>
 //! cargo run --release -- p2lag [samples]
 //! cargo run --release -- bands <recording.omni | cpu.csv> <out-prefix>
+//! cargo run --release -- runs <out-dir>
 //! ```
 
 use omni_collect::recording::{Encoder, RecordingReader};
@@ -398,6 +399,35 @@ fn bands(input: &Path, prefix: &str) {
     println!("{} samples", cpu.len());
 }
 
+/// Writes two recordings of the same demo job, `before.omni` and `after.omni`, for `--against`. In the
+/// second the noise is another seed's, the time between builds is up to ten samples shorter, and every
+/// build takes a third longer: each third sample of it is there twice.
+fn runs(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("create dir");
+    let record = |seed: u64| -> Vec<Snapshot> {
+        let mut source = SyntheticSource::new(seed);
+        (0..450).map(|_| source.sample().expect("the synthetic source never ends")).collect()
+    };
+    let host = SyntheticSource::new(SEED).host().clone();
+    let before = record(SEED);
+    let mut rng = omni_core::Pcg32::new(SEED, 1);
+    let mut after: Vec<Snapshot> = Vec::new();
+    for cycle in record(SEED + 1).chunks(75) {
+        let skipped = rng.below(11) as usize;
+        let building = |s: &Snapshot| s.processes.iter().any(|p| &*p.name == "rustc");
+        for (i, s) in cycle.iter().enumerate().skip(skipped) {
+            after.extend(std::iter::repeat_n(s.clone(), if building(s) && i % 3 == 0 { 2 } else { 1 }));
+        }
+    }
+    for (s, i) in after.iter_mut().zip(0..) {
+        s.timestamp_ms = before[0].timestamp_ms + 3_600_000 + i * 1_000;
+    }
+    for (name, frames) in [("before.omni", before), ("after.omni", after)] {
+        std::fs::write(dir.join(name), omni_collect::recording::encode_all(&host, &frames)).expect("write");
+        eprintln!("wrote {name}, {} samples", frames.len());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -410,8 +440,9 @@ fn main() {
         Some("events") => events(Path::new(&args[1])),
         Some("p2lag") => p2lag(args.get(1).map_or(240, |s| s.parse().unwrap())),
         Some("bands") => bands(Path::new(&args[1]), &args[2]),
+        Some("runs") => runs(Path::new(&args[1])),
         _ => eprintln!(
-            "usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | events <file.omni> | p2lag [n] | bands <file.omni|cpu.csv> <out-prefix>"
+            "usage: shot <out.svg> <main|search|help|ansi256> [theme] [COLSxROWS] | frames <dir> [size] | measure <file.omni> | series <out.json> [n] | events <file.omni> | p2lag [n] | bands <file.omni|cpu.csv> <out-prefix> | runs <dir>"
         ),
     }
 }

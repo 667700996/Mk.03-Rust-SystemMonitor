@@ -9,7 +9,9 @@
 //! `OMNI_MONKEY_CASES=1000 cargo test --profile deep --test state_machine` for a
 //! deeper run; the default keeps `cargo test` quick.
 
+use omni_collect::recording::encode_all;
 use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
+use omni_tui::app::reference::Reference;
 use omni_tui::app::{Config, Effect, Mode, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
 use omni_tui::ui::{ViewState, view};
@@ -17,6 +19,7 @@ use proptest::prelude::*;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Debug)]
 enum Action {
@@ -33,7 +36,7 @@ fn key_code() -> impl Strategy<Value = KeyCode> {
     prop_oneof![
         4 => prop::sample::select(vec![
             'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
-            '+', '-', 'T', 'a', 'r', 'u', 'q', 'f', 'd',
+            '+', '-', 'T', 'a', 'r', 'u', 'q', 'f', 'd', 'v',
         ])
         .prop_map(KeyCode::Char),
         2 => prop::sample::select(vec![
@@ -64,6 +67,12 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
     // The cursor, if any, points into the retained history.
     if let Some(seq) = m.cursor {
         prop_assert!(m.history.snapshot(seq).is_some(), "dangling cursor {seq}");
+    }
+    // A paused chart shows the cursor, and nothing that has not arrived.
+    for span in [1, 40, 200] {
+        let (edge, latest) = (m.edge(span), m.history.latest_seq().unwrap_or(0));
+        prop_assert!(edge <= latest && (m.cursor.is_some() || edge == latest));
+        prop_assert!(m.cursor.is_none_or(|c| c <= edge && edge - c < span as u64));
     }
     // The future is only entered from the newest sample, with a forecast in hand.
     prop_assert!(m.ahead() <= omni_core::forecast::HORIZON);
@@ -98,10 +107,21 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
     Ok(())
 }
 
+/// Another machine's recording, lined up with one that ends before the longest session does.
+static REFERENCE: LazyLock<Arc<Reference>> = LazyLock::new(|| {
+    let record = |seed: u64, n: usize| {
+        let mut source = SyntheticSource::new(seed);
+        let frames: Vec<Snapshot> = (0..n).map(|_| source.sample().expect("endless")).collect();
+        encode_all(source.host(), &frames)
+    };
+    Arc::new(Reference::from_bytes("other.omni".into(), record(1, 90), record(2, 110)).unwrap())
+});
+
 /// Runs one session: `primed` samples, then `actions`, checking after every step.
-fn session(seed: u64, history: usize, primed: usize, actions: Vec<Action>) -> Result<(), TestCaseError> {
+fn session(seed: u64, history: usize, primed: usize, against: bool, actions: Vec<Action>) -> Result<(), TestCaseError> {
     let mut source = SyntheticSource::new(seed);
-    let config = Config { history, theme_count: 4, ..Config::default() };
+    let reference = against.then(|| Arc::clone(&REFERENCE));
+    let config = Config { history, theme_count: 4, reference, ..Config::default() };
     let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
     let themes = Theme::all();
     let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();
@@ -151,7 +171,7 @@ proptest! {
         history in 4usize..40,
         actions in prop::collection::vec(action(), 1..120),
     ) {
-        session(seed, history, 0, actions)?;
+        session(seed, history, 0, false, actions)?;
     }
 
     #[test]
@@ -159,8 +179,9 @@ proptest! {
         seed in any::<u64>(),
         history in 4usize..200,
         primed in 30usize..130,
+        against in any::<bool>(),
         actions in prop::collection::vec(action(), 1..80),
     ) {
-        session(seed, history, primed, actions)?;
+        session(seed, history, primed, against, actions)?;
     }
 }

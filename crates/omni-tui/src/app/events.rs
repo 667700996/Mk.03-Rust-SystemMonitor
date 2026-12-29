@@ -10,10 +10,10 @@
 //! * **memory** — not a z-score at all but a threshold with hysteresis:
 //!   memory *should* be used, and what matters is running out.
 
+use super::cause::Suspects;
 use omni_collect::Snapshot;
 use omni_core::fmt::{Bytes, Rate};
 use omni_core::{Ring, SpikeDetector};
-use std::fmt::Write;
 
 /// How alarming an event is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,11 +45,17 @@ pub struct Event {
 const MEM_HIGH: f64 = 90.0;
 const MEM_CLEAR: f64 = 85.0;
 
+/// Samples behind the CPU baseline, of the machine and of each program.
+const CPU_SPAN: u32 = 45;
+
 /// Detectors plus the bounded journal they write to.
 #[derive(Debug)]
 pub struct EventLog {
     events: Ring<Event>,
     cpu: SpikeDetector,
+    suspects: Suspects,
+    /// The newest CPU surge: its number in the journal, and the CPU before it.
+    surge: (u64, f64),
     cores: Vec<SpikeDetector>,
     rx: SpikeDetector,
     temp: SpikeDetector,
@@ -70,7 +76,9 @@ impl EventLog {
     pub fn new() -> Self {
         Self {
             events: Ring::with_capacity(256),
-            cpu: SpikeDetector::new(45, 3.5).with_noise_floor(4.0).with_refractory(20),
+            cpu: SpikeDetector::new(CPU_SPAN, 3.5).with_noise_floor(4.0).with_refractory(20),
+            suspects: Suspects::new(CPU_SPAN as u16),
+            surge: (0, 0.0),
             cores: Vec::new(),
             rx: SpikeDetector::new(45, 4.0).with_noise_floor(0.9).with_refractory(15),
             temp: SpikeDetector::new(60, 4.0).with_noise_floor(1.5).with_refractory(30),
@@ -107,22 +115,23 @@ impl EventLog {
     pub fn observe(&mut self, seq: u64, s: &Snapshot) {
         let ts = s.timestamp_ms;
         let top = s.processes.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu));
-        let mut detail = String::new();
 
+        // The machine counts all its cores as 100 %, a process counts one.
+        let cores = s.cpu.per_core.len() as f32;
+        self.suspects.observe(s);
         if let Some(a) = self.cpu.observe(f64::from(s.cpu.total)) {
-            if let Some(p) = top {
-                let _ = write!(detail, "top: {} ({:.0}%) · ", p.name, p.cpu);
-            }
-            let _ = write!(detail, "baseline {:.0}%", a.baseline);
             let severity = if a.value > 90.0 { Severity::Crit } else { Severity::Warn };
-            self.push(
-                seq,
-                ts,
-                severity,
-                format!("CPU surge {:.0}% (+{:.1}σ)", a.value, a.z),
-                std::mem::take(&mut detail),
-            );
+            self.suspects.accuse(a.baseline as f32 * cores);
+            self.surge = (self.events.total_pushed(), a.baseline);
+            self.push(seq, ts, severity, format!("CPU surge {:.0}% (+{:.1}σ)", a.value, a.z), "");
             self.cpu_marks.push(seq);
+        }
+        // The cause is settled over the next few samples.
+        if let Some(verdict) = self.suspects.verdict(s.cpu.total * cores) {
+            let cause = verdict.map_or_else(|| "no visible program rose".to_owned(), ToString::to_string);
+            if let Some(event) = self.events.get_seq_mut(self.surge.0) {
+                event.detail = format!("{cause} · baseline {:.0}%", self.surge.1);
+            }
         }
 
         if self.cores.len() != s.cpu.per_core.len() {
@@ -214,6 +223,18 @@ mod tests {
         assert_eq!(surges.len(), 1);
         assert_eq!(surges[0].severity, Severity::Crit);
         assert_eq!(log.cpu_marks().latest(), Some(&100));
+    }
+
+    #[test]
+    fn every_surge_of_the_demo_is_traced_to_the_compiler() {
+        use omni_collect::{Source, SyntheticSource};
+        for seed in 1..=8 {
+            let (mut log, mut source) = (EventLog::new(), SyntheticSource::new(seed));
+            (0..600).for_each(|i| log.observe(i, &source.sample().unwrap()));
+            let surges = log.events().iter().filter(|e| e.title.starts_with("CPU surge"));
+            let named: Vec<bool> = surges.map(|e| e.detail.starts_with("rustc ×")).collect();
+            assert!(named.len() >= 5 && named.iter().all(|&n| n), "seed {seed}: {:?}", log.events());
+        }
     }
 
     #[test]

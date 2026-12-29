@@ -16,10 +16,12 @@
 //! re-sorts underneath, press `y`" — a plain unit test with no terminal, no
 //! threads and no clock.
 
+pub mod cause;
 pub mod events;
 pub mod history;
 pub mod outlook;
 pub mod procs;
+pub mod reference;
 
 use events::{EventLog, Severity};
 use history::History;
@@ -30,6 +32,7 @@ use omni_core::forecast::HORIZON;
 use outlook::Outlook;
 use procs::{ProcessView, SortKey};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use reference::Reference;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -151,6 +154,8 @@ pub struct Config {
     pub forecast: bool,
     /// Start this many samples in the future, once there is a forecast.
     pub ahead: u16,
+    /// A recording to compare a replay with.
+    pub reference: Option<Arc<Reference>>,
 }
 
 impl Default for Config {
@@ -165,6 +170,7 @@ impl Default for Config {
             sort: SortKey::Cpu,
             forecast: true,
             ahead: 0,
+            reference: None,
         }
     }
 }
@@ -188,8 +194,14 @@ pub struct Model {
     pub mode: Mode,
     /// Time-travel cursor (a sequence number); `None` follows live data.
     pub cursor: Option<u64>,
+    /// The newest sample the charts show: it stands still while paused.
+    edge: u64,
     /// Forecasts, unless they are switched off.
     pub outlook: Option<Outlook>,
+    /// The recording a replay is compared with.
+    pub reference: Option<Arc<Reference>>,
+    /// Show how the programs differ from the reference, not the selected process.
+    pub versus: bool,
     /// How far past the newest sample the user has scrubbed.
     ahead: u16,
     /// Active theme index.
@@ -223,11 +235,14 @@ impl Model {
             interval: config.interval,
             outlook: config.forecast.then(|| Outlook::new(&history)),
             ahead: config.ahead.min(HORIZON as u16),
+            versus: config.reference.is_some(),
+            reference: config.reference.clone(),
             history,
             procs,
             events,
             mode: Mode::Normal,
             cursor: None,
+            edge: 0,
             theme: config.theme,
             theme_count: config.theme_count.max(1),
             flash: None,
@@ -257,6 +272,15 @@ impl Model {
     #[must_use]
     pub fn paused(&self) -> bool {
         self.cursor.is_some()
+    }
+
+    /// Sequence number of the last past sample on charts `span` samples wide.
+    ///
+    /// Live, that is the newest one. A paused view holds still at the moment it
+    /// was paused, and pans only as far as it takes to keep the cursor on it.
+    #[must_use]
+    pub fn edge(&self, span: usize) -> u64 {
+        self.cursor.map_or(self.edge, |c| self.edge.min(c + (span as u64).saturating_sub(1)))
     }
 
     /// Samples between the newest measurement and the future moment on display;
@@ -356,6 +380,15 @@ impl Model {
 
     /// The reducer: applies `msg` and returns the side effect it requires, if any.
     pub fn update(&mut self, msg: Msg) -> Option<Effect> {
+        let effect = self.apply(msg);
+        self.edge = match self.cursor {
+            None => self.history.latest_seq().unwrap_or(0),
+            Some(cursor) => self.edge.max(cursor),
+        };
+        effect
+    }
+
+    fn apply(&mut self, msg: Msg) -> Option<Effect> {
         match msg {
             Msg::Key(key) => self.on_key(key),
             Msg::Sample { snapshot, recording } => {
@@ -571,6 +604,8 @@ impl Model {
                 self.flash(Severity::Info, if self.outlook.is_some() { "forecast on" } else { "forecast off" });
             }
             KeyCode::Char('d') => self.visit_twin(),
+            KeyCode::Char('v') if self.reference.is_some() => self.versus = !self.versus,
+            KeyCode::Char('v') => self.flash(Severity::Info, "nothing to compare with — see --against"),
             KeyCode::Left | KeyCode::Char('h') => self.step_cursor(if shift { -10 } else { -1 }),
             KeyCode::Right | KeyCode::Char('l') => self.step_cursor(if shift { 10 } else { 1 }),
             KeyCode::Char('H') => self.step_cursor(-10),

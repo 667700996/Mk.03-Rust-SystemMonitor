@@ -46,6 +46,31 @@ fn exports_a_deterministic_svg() {
 }
 
 #[test]
+fn compares_a_replay_with_an_earlier_recording() {
+    let dir = scratch("against");
+    let mut source = SyntheticSource::new(3);
+    let frames: Vec<_> = (0..150).map(|_| source.sample().unwrap()).collect();
+    let (old, new) = (dir.join("old.omni"), dir.join("new.omni"));
+    std::fs::write(&old, encode_all(source.host(), &frames)).unwrap();
+    std::fs::write(&new, encode_all(source.host(), &frames[9..])).unwrap();
+
+    let svg = dir.join("versus.svg");
+    let run = |against: &PathBuf| {
+        let mut omni = omni();
+        omni.arg("--replay").arg(&new).arg("--against").arg(against).args(["--frames", "141", "--export-svg"]);
+        omni.arg(&svg).output().unwrap()
+    };
+    assert!(run(&old).status.success());
+    let picture = std::fs::read_to_string(&svg).unwrap();
+    assert!(picture.contains("VERSUS") && picture.contains("old.omni at 2m 29s"));
+    let missing = run(&dir.join("missing.omni"));
+    assert!(!missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("missing.omni"));
+    // There is nothing to compare a live machine with.
+    assert!(!omni().arg("--against").arg(&old).output().unwrap().status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn inspects_recordings_and_reports_damage() {
     let dir = scratch("inspect");
     let mut source = SyntheticSource::new(3);

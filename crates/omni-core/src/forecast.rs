@@ -4,11 +4,12 @@
 //! [`Fan`]: for each of the next [`HORIZON`] samples a median, a 50 % band and a
 //! 90 % band. Three ideas are stacked:
 //!
-//! 1. **Experts.** Five simple forecasters each spread their belief over
+//! 1. **Experts.** Six simple forecasters each spread their belief over
 //!    1 % bins: *uniform* knows nothing, *habit* expects the usual values,
 //!    *inertia* expects the usual changes from here, and two *twin* experts
 //!    replay what followed the past stretches most like the present one
-//!    (found by [`AnalogSearch`]).
+//!    (found by [`AnalogSearch`]). If the load has a period (found by [`Rhythm`]),
+//!    *rhythm* expects the same moment of the last cycles once more.
 //! 2. **Weights.** Every horizon mixes the experts by Bayes' rule: an expert's
 //!    weight is multiplied by the probability it gave to what then happened.
 //!    A 2 % share is handed round each time, so an expert that was wrong for an
@@ -24,15 +25,16 @@
 //! rounds the same way everywhere: a replay reproduces its forecasts bit for bit.
 
 use crate::analog::{AnalogSearch, FULL_SCALE, Twin};
+use crate::rhythm::Rhythm;
 use crate::ring::Ring;
 use alloc::vec::Vec;
 
 /// How many samples ahead a [`Fan`] reaches.
 pub const HORIZON: usize = 60;
 /// Number of forecasters that are mixed.
-pub const EXPERTS: usize = 5;
+pub const EXPERTS: usize = 6;
 /// What the experts are called, in the order of [`Forecaster::weights`].
-pub const EXPERT_NAMES: [&str; EXPERTS] = ["uniform", "habit", "inertia", "twin values", "twin changes"];
+pub const EXPERT_NAMES: [&str; EXPERTS] = ["uniform", "habit", "inertia", "twin values", "twin changes", "rhythm"];
 
 /// Samples needed before the first forecast.
 const WARMUP: usize = 30;
@@ -46,12 +48,15 @@ const LIKENESS: u32 = 4;
 const TOLERANCE: u32 = TWIN_WINDOW as u32 * 200 * 200;
 /// Inertia needs at least this many earlier changes over the same horizon.
 const MIN_CHANGES: usize = 12;
+/// Cycles the rhythm expert takes the median of, at most.
+const CYCLES: usize = 8;
 /// Belief is spread over bins of 1 %.
 const BINS: usize = 100;
 const BIN: usize = FULL_SCALE as usize / BINS;
 /// Smoothing radii, in bins, for experts that predict values and changes.
 const VALUE_BLUR: usize = 3;
 const CHANGE_BLUR: usize = 1;
+const RHYTHM_BLUR: usize = 2;
 /// Weight handed round after each lesson, and belief kept uniform in a band.
 const SHARE: f64 = 0.02;
 const FLOOR: f64 = 0.03;
@@ -60,6 +65,9 @@ const UNIFORM: usize = 0;
 const HABIT: usize = 1;
 const INERTIA: usize = 2;
 const TWIN_VALUES: usize = 3;
+const TWIN_CHANGES: usize = 4;
+#[cfg(test)]
+const RHYTHM: usize = 5;
 
 /// Where one future sample is expected, in hundredths of a percent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,15 +186,48 @@ struct Belief {
 impl Belief {
     const EMPTY: Self = Self { mass: [0; BINS], total: 0 };
 
+    /// The last bin centre at or below a value, and how far past it the value is.
+    #[inline]
+    fn place(value: i32) -> (u32, u32) {
+        let at = value.clamp(BIN as i32 / 2, i32::from(FULL_SCALE) - BIN as i32 / 2) as u32 - BIN as u32 / 2;
+        (at / BIN as u32, at % BIN as u32)
+    }
+
     /// Adds one possible value, shared between the two nearest bin centres.
     #[inline]
     fn add(&mut self, value: i32) {
-        let at = value.clamp(BIN as i32 / 2, i32::from(FULL_SCALE) - BIN as i32 / 2) as usize - BIN / 2;
-        let (i, part) = (at / BIN, (at % BIN) as u32);
+        let (i, part) = Self::place(value);
+        let i = i as usize;
         self.mass[i] += BIN as u32 - part;
         // The last centre has no neighbour, but then nothing is left to share.
         self.mass[(i + 1).min(BINS - 1)] += part;
         self.total += BIN as u32;
+    }
+
+    /// Adds many values. How many fall between two centres, and how far past the lower
+    /// one they are together, says all there is to say, and both fit one addition.
+    /// Neighbours tend to fall into the same bins: taking turns with four tallies
+    /// keeps one addition from waiting for the last.
+    fn add_all(&mut self, values: &[i32]) {
+        let mut tallies = [[0u64; BINS]; 4];
+        // Eight at a time are placed in one go, by vector instructions where there are any.
+        let mut places = [(0, 0); 8];
+        for values in values.chunks(places.len()) {
+            for (place, &value) in places.iter_mut().zip(values) {
+                *place = Self::place(value);
+            }
+            for (i, &(bin, part)) in places[..values.len()].iter().enumerate() {
+                tallies[i % 4][bin as usize % BINS] += u64::from(part) << 32 | 1;
+            }
+        }
+        let mut carried = 0;
+        for (i, mass) in self.mass.iter_mut().enumerate() {
+            let tally: u64 = tallies.iter().map(|t| t[i]).sum();
+            let (count, parts) = (tally as u32, (tally >> 32) as u32);
+            *mass += BIN as u32 * count - parts + carried;
+            carried = parts;
+            self.total += BIN as u32 * count;
+        }
     }
 
     /// Two passes of a moving sum of `2 · radius + 1` bins, reflected at the ends:
@@ -234,8 +275,9 @@ pub struct Forecaster {
     /// The newest samples, oldest first; compacted when it doubles.
     recent: Vec<u16>,
     search: AnalogSearch,
-    /// Per origin, for the last `HORIZON` origins: its twins and its fan.
-    issued: Ring<(Vec<Twin>, Option<Fan>)>,
+    rhythm: Rhythm,
+    /// Per origin, for the last `HORIZON` origins.
+    issued: Ring<Issue>,
     weights: Vec<[f64; EXPERTS]>,
     guards: Vec<(Guard, Guard)>,
 }
@@ -255,6 +297,7 @@ impl Forecaster {
             count: 0,
             recent: Vec::new(),
             search: AnalogSearch::new(memory - 1, TWIN_WINDOW),
+            rhythm: Rhythm::new(memory),
             issued: Ring::with_capacity(HORIZON),
             weights: alloc::vec![[1.0 / EXPERTS as f64; EXPERTS]; HORIZON],
             guards: alloc::vec![(Guard::new(10, 200), Guard::new(2, 100)); HORIZON],
@@ -270,6 +313,7 @@ impl Forecaster {
         }
         self.recent.push(x);
         self.search.push(x);
+        self.rhythm.push(&self.recent);
 
         self.settle(x);
 
@@ -279,22 +323,25 @@ impl Forecaster {
             let limit = closest.distance.saturating_mul(LIKENESS).saturating_add(TOLERANCE);
             twins.truncate(twins.partition_point(|t| t.distance <= limit).max(SURE_TWINS));
         }
-        let fan = (self.recent.len() >= WARMUP).then(|| self.issue(&twins));
-        self.issued.push((twins, fan));
+        let values = remembered(&self.recent, self.memory);
+        let cycle = self.rhythm.period(self.recent.len()).map(|period| Cycle::new(values, period));
+        let past = Past { values, twins: &twins, cycle: cycle.as_ref() };
+        let fan = (self.recent.len() >= WARMUP).then(|| self.issue(&past));
+        self.issued.push(Issue { twins, cycle, fan });
         self.count += 1;
     }
 
     /// The forecast made at the newest sample, once there have been enough.
     #[must_use]
     pub fn fan(&self) -> Option<&Fan> {
-        self.issued.latest()?.1.as_ref()
+        self.issued.latest()?.fan.as_ref()
     }
 
     /// The past moments most like the newest one, closest first. All of them
     /// are at least [`HORIZON`] samples old, so what followed is known.
     #[must_use]
     pub fn twins(&self) -> &[Twin] {
-        self.issued.latest().map_or(&[], |(twins, _)| twins)
+        self.issued.latest().map_or(&[], |issue| &issue.twins)
     }
 
     /// How much each expert counts `h` samples ahead; sums to one.
@@ -313,7 +360,7 @@ impl Forecaster {
     fn settle(&mut self, x: u16) {
         let now = self.recent.len() - 1;
         for h in 1..=HORIZON.min(self.issued.len()) {
-            let (twins, fan) = &self.issued[self.issued.len() - h];
+            let Issue { twins, cycle, fan } = &self.issued[self.issued.len() - h];
             let Some(band) = fan.as_ref().and_then(|f| f.at(h)) else { break };
             let (outer, inner) = &mut self.guards[h - 1];
             outer.score(within(band.outer, x));
@@ -324,7 +371,7 @@ impl Forecaster {
             if self.count % h.div_ceil(2) as u64 != 0 {
                 continue;
             }
-            let past = Past::new(&self.recent[..=now - h], self.memory, twins);
+            let past = Past { values: remembered(&self.recent[..=now - h], self.memory), twins, cycle: cycle.as_ref() };
             let habit = past.habit();
             let bin = (usize::from(x) / BIN).min(BINS - 1);
             let likelihood = core::array::from_fn(|e| {
@@ -335,8 +382,7 @@ impl Forecaster {
     }
 
     /// Mixes the experts' beliefs and cuts the bands out of the result.
-    fn issue(&self, twins: &[Twin]) -> Fan {
-        let past = Past::new(&self.recent, self.memory, twins);
+    fn issue(&self, past: &Past<'_>) -> Fan {
         let habit = past.habit();
         let mut fan = Fan { bands: [Band::default(); HORIZON] };
         for (i, band) in fan.bands.iter_mut().enumerate() {
@@ -361,17 +407,60 @@ impl Forecaster {
     }
 }
 
+/// A forecast, and what it was made from.
+#[derive(Clone, Debug)]
+struct Issue {
+    twins: Vec<Twin>,
+    cycle: Option<Cycle>,
+    fan: Option<Fan>,
+}
+
+/// The newest `memory` of the samples.
+fn remembered(values: &[u16], memory: usize) -> &[u16] {
+    &values[values.len().saturating_sub(memory)..]
+}
+
+/// A period, and what it was worth so far.
+#[derive(Clone, Debug)]
+struct Cycle {
+    period: usize,
+    /// How far the samples of the newer half of the memory were from the same moment
+    /// of the cycles before them. Kept, because every lesson asks for them again.
+    surprises: Vec<i16>,
+}
+
+impl Cycle {
+    fn new(values: &[u16], period: usize) -> Self {
+        let mut cycle = Self { period, surprises: Vec::new() };
+        let newer = period.max(values.len() / 2)..values.len();
+        cycle.surprises = newer.map(|i| values[i] as i16 - cycle.expects(values, i) as i16).collect();
+        cycle
+    }
+
+    /// The median of the samples at the same moment as `i` in the last few cycles.
+    fn expects(&self, values: &[u16], i: usize) -> u16 {
+        let (len, period) = (values.len(), self.period);
+        let first = if i < len { i - period } else { i - (i - len + period) / period * period };
+        let mut seen = [0; CYCLES];
+        let mut n = 0;
+        while n < CYCLES && first >= n * period {
+            seen[n] = values[first - n * period];
+            n += 1;
+        }
+        let seen = &mut seen[..n];
+        seen.sort_unstable();
+        seen[(n - 1) / 2].midpoint(seen[n / 2])
+    }
+}
+
 /// What an expert may look at: the samples up to the moment of the forecast.
 struct Past<'a> {
     values: &'a [u16],
     twins: &'a [Twin],
+    cycle: Option<&'a Cycle>,
 }
 
-impl<'a> Past<'a> {
-    fn new(values: &'a [u16], memory: usize, twins: &'a [Twin]) -> Self {
-        Self { values: &values[values.len().saturating_sub(memory)..], twins }
-    }
-
+impl Past<'_> {
     /// Every remembered value. It is the same for every horizon.
     fn habit(&self) -> Belief {
         let mut belief = Belief::EMPTY;
@@ -390,26 +479,31 @@ impl<'a> Past<'a> {
             HABIT => return Some(*habit),
             INERTIA => {
                 let changes = values.len().checked_sub(h).filter(|&n| n >= MIN_CHANGES)?;
-                // Neighbouring changes fall into the same bins. Counting them in
-                // turn into four tallies keeps one addition from waiting for the last.
-                let mut tallies = [Belief::EMPTY; 4];
-                for (i, (&from, &to)) in values[..changes].iter().zip(&values[h..]).enumerate() {
-                    tallies[i % 4].add(now + i32::from(to) - i32::from(from));
-                }
-                for tally in &tallies {
-                    belief.total += tally.total;
-                    belief.mass.iter_mut().zip(&tally.mass).for_each(|(m, &t)| *m += t);
-                }
+                let changes = values[..changes].iter().zip(&values[h..]);
+                let changed: Vec<i32> = changes.map(|(&from, &to)| now + i32::from(to) - i32::from(from)).collect();
+                belief.add_all(&changed);
             }
-            _ => {
+            TWIN_VALUES | TWIN_CHANGES => {
                 for twin in self.twins {
                     let then = values.len() - 1 - twin.lag as usize;
                     let (from, to) = (i32::from(values[then]), i32::from(values[then + h]));
                     belief.add(if expert == TWIN_VALUES { to } else { now + to - from });
                 }
             }
+            _ => {
+                let cycle = self.cycle?;
+                let expected = i32::from(cycle.expects(values, values.len() - 1 + h));
+                let surprised: Vec<i32> = cycle.surprises.iter().map(|&s| expected + i32::from(s)).collect();
+                belief.add_all(&surprised);
+            }
         }
-        (belief.total > 0).then(|| belief.blur(if expert == TWIN_VALUES { VALUE_BLUR } else { CHANGE_BLUR }))
+        (belief.total > 0).then(|| {
+            belief.blur(match expert {
+                TWIN_VALUES => VALUE_BLUR,
+                TWIN_CHANGES | INERTIA => CHANGE_BLUR,
+                _ => RHYTHM_BLUR,
+            })
+        })
     }
 }
 
@@ -469,7 +563,7 @@ mod tests {
 
     /// The bin at the edge of the whole scale that lies outside most bands.
     fn spite(f: &Forecaster) -> u16 {
-        let waiting = |h: usize| f.issued.len().checked_sub(h).and_then(|i| f.issued[i].1.as_ref()?.at(h).copied());
+        let waiting = |h: usize| f.issued.len().checked_sub(h).and_then(|i| f.issued[i].fan.as_ref()?.at(h).copied());
         let misses = |x: u16| (1..=HORIZON).filter(|&h| waiting(h).is_some_and(|b| !within(b.outer, x))).count();
         (0..=FULL_SCALE).step_by(50).max_by_key(|&x| misses(x)).unwrap()
     }
@@ -492,15 +586,15 @@ mod tests {
 
     #[test]
     fn weights_move_to_the_expert_that_was_right_and_can_come_back() {
-        let mut w = [0.2; EXPERTS];
+        let mut w = [1.0 / EXPERTS as f64; EXPERTS];
         for _ in 0..200 {
-            learn(&mut w, &[Some(0.01), Some(0.02), Some(0.5), None, None]);
+            learn(&mut w, &[Some(0.01), Some(0.02), Some(0.5), None, None, Some(0.01)]);
         }
         // The two silent experts keep their weight, up to the share handed round.
         assert!(w[INERTIA] > 0.5 && w[UNIFORM] < 0.01, "{w:?}");
         assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-9);
         for _ in 0..12 {
-            learn(&mut w, &[Some(0.01), Some(0.5), Some(0.02), None, None]);
+            learn(&mut w, &[Some(0.01), Some(0.5), Some(0.02), None, None, Some(0.01)]);
         }
         assert!(w[HABIT] > w[INERTIA], "{w:?}");
     }
@@ -521,6 +615,15 @@ mod tests {
     }
 
     #[test]
+    fn many_values_add_up_like_one_after_the_other() {
+        let values: Vec<i32> = (-300..10_400).step_by(7).chain([0, 49, 50, 9_949, 9_950, 10_000]).collect();
+        let (mut one_by_one, mut at_once) = (Belief::EMPTY, Belief::EMPTY);
+        values.iter().for_each(|&v| one_by_one.add(v));
+        at_once.add_all(&values);
+        assert_eq!((one_by_one.mass, one_by_one.total), (at_once.mass, at_once.total));
+    }
+
+    #[test]
     fn a_constant_load_gets_a_narrow_band_and_a_short_past_a_silent_one() {
         let mut f = Forecaster::new(600);
         for i in 0..400 {
@@ -535,6 +638,36 @@ mod tests {
         let mut f = Forecaster::new(16);
         (0..200).for_each(|i| f.push(i * 50));
         assert!(f.fan().is_some() && f.twins().is_empty());
+    }
+
+    #[test]
+    fn a_strict_clock_is_trusted_and_a_broken_one_is_dropped() {
+        // Ninety-one samples, so that no twin window or lesson is in step with it.
+        let mut rng = Pcg32::new(6, 6);
+        let mut load = |i: usize| if i % 91 < 25 { 8_000 } else { 1_000 } + rng.below(300) as u16;
+        let mut f = Forecaster::new(600);
+        (0..91 * 12).for_each(|i| f.push(load(i)));
+        let rhythm = |f: &Forecaster| f.weights(40).unwrap()[RHYTHM];
+        assert!(rhythm(&f) > 0.5, "{:?}", f.weights(40));
+        // Narrow and right on all but a few samples next to the edges, two bursts away.
+        let bands = (1..).zip(f.fan().unwrap().bands());
+        let good = bands.filter(|(h, b)| within(b.outer, load(91 * 12 - 1 + h)) && b.outer.1 - b.outer.0 < 1_500);
+        let good = good.count();
+        assert!(good >= 40, "{good} of 60");
+        // The clock stops: its expert falls silent, then the period is forgotten.
+        (0..400).for_each(|_| f.push(1_000));
+        assert!(f.issued.latest().unwrap().cycle.is_none());
+    }
+
+    #[test]
+    fn a_cycle_is_the_median_of_the_same_moments_and_never_looks_ahead() {
+        let values: Vec<u16> = (0..100).map(|i| i % 30 * 100 + i / 30).collect();
+        let cycle = Cycle::new(&values, 30);
+        // Sample 95 is at 5 of 30, as were 65, 35 and 5: tens for the place, units for the cycle.
+        assert_eq!(cycle.expects(&values, 95), 501);
+        // Sample 100 has not happened; 70, 40 and 10 have. Sample 135 repeats 75, not 105.
+        assert_eq!((cycle.expects(&values, 100), cycle.expects(&values, 135)), (1_001, 1_501));
+        assert_eq!(cycle.surprises.len(), 50, "over the newer half of the memory");
     }
 
     #[test]
@@ -600,7 +733,10 @@ mod tests {
             }
             b.weights.clone_from(&a.weights);
             b.guards.clone_from(&a.guards);
-            prop_assert_eq!(a.issue(a.twins()), b.issue(b.twins()));
+            let issue = |f: &Forecaster| {
+                f.issue(&Past { values: remembered(&f.recent, 20), twins: f.twins(), cycle: None })
+            };
+            prop_assert_eq!(issue(&a), issue(&b));
         }
     }
 }
