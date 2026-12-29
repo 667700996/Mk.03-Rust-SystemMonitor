@@ -12,7 +12,7 @@
 //! [`ColorDepth::apply`]), so no drawing code ever has to care.
 
 use ratatui::buffer::Buffer;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 /// An sRGB colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,15 +330,25 @@ pub enum ColorDepth {
     TrueColor,
     /// The xterm 256-colour palette.
     Ansi256,
+    /// No colour at all: only glyphs, bold, underline and reverse video.
+    Monochrome,
 }
 
 impl ColorDepth {
-    /// Guesses from `$COLORTERM` (the de-facto truecolor signal) and `$TERM_PROGRAM`.
+    /// Guesses from `$NO_COLOR` (<https://no-color.org>), `$COLORTERM` (the
+    /// de-facto truecolor signal) and `$TERM_PROGRAM`.
     #[must_use]
     pub fn detect() -> Self {
-        let colorterm = std::env::var("COLORTERM").unwrap_or_default().to_ascii_lowercase();
-        let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
-        if colorterm.contains("truecolor") || colorterm.contains("24bit") {
+        let var = |name| std::env::var(name).unwrap_or_default();
+        Self::from_env(&var("NO_COLOR"), &var("COLORTERM"), &var("TERM_PROGRAM"))
+    }
+
+    /// The guess for these values; an unset variable is an empty one.
+    fn from_env(no_color: &str, colorterm: &str, program: &str) -> Self {
+        let colorterm = colorterm.to_ascii_lowercase();
+        if !no_color.is_empty() {
+            Self::Monochrome
+        } else if colorterm.contains("truecolor") || colorterm.contains("24bit") {
             Self::TrueColor
         } else if program == "Apple_Terminal" {
             // Terminal.app silently mangles 24-bit escapes.
@@ -348,19 +358,40 @@ impl ColorDepth {
         }
     }
 
-    /// Rewrites every RGB colour in `buf` for this depth.
-    pub fn apply(self, buf: &mut Buffer) {
-        if self == Self::TrueColor {
-            return;
-        }
-        for cell in &mut buf.content {
-            if let Color::Rgb(r, g, b) = cell.fg {
-                cell.fg = Color::Indexed(to_ansi256(Rgb(r, g, b)));
+    /// Rewrites every RGB colour in `buf`, drawn with `theme`, for this depth.
+    pub fn apply(self, buf: &mut Buffer, theme: &Theme) {
+        match self {
+            Self::TrueColor => {}
+            Self::Ansi256 => {
+                for cell in &mut buf.content {
+                    if let Color::Rgb(r, g, b) = cell.fg {
+                        cell.fg = Color::Indexed(to_ansi256(Rgb(r, g, b)));
+                    }
+                    if let Color::Rgb(r, g, b) = cell.bg {
+                        cell.bg = Color::Indexed(to_ansi256(Rgb(r, g, b)));
+                    }
+                }
             }
-            if let Color::Rgb(r, g, b) = cell.bg {
-                cell.bg = Color::Indexed(to_ansi256(Rgb(r, g, b)));
+            Self::Monochrome => {
+                let (knockout, cursor) = (theme.bg.color(), theme.cursor.color());
+                for cell in &mut buf.content {
+                    // Two backgrounds carry meaning: a badge's, whose text is
+                    // knocked out in the page colour, and the time cursor's.
+                    if cell.fg == knockout || cell.bg == cursor {
+                        cell.modifier.insert(Modifier::REVERSED);
+                    }
+                    cell.fg = Color::Reset;
+                    cell.bg = Color::Reset;
+                }
             }
         }
+    }
+
+    /// The colour of a gauge's unfilled track. Without colour it would look
+    /// like the filled part, so there is none.
+    #[must_use]
+    pub fn track(self, colour: Rgb) -> Option<Rgb> {
+        (self != Self::Monochrome).then_some(colour)
     }
 }
 
@@ -428,6 +459,16 @@ mod tests {
         assert_eq!(to_ansi256(Rgb(255, 255, 255)), 231);
         assert_eq!(to_ansi256(Rgb(255, 0, 0)), 196);
         assert_eq!(to_ansi256(Rgb(128, 128, 128)), 244);
+    }
+
+    #[test]
+    fn no_color_outranks_the_other_variables_unless_it_is_empty() {
+        use ColorDepth::{Ansi256, Monochrome, TrueColor};
+        assert_eq!(ColorDepth::from_env("1", "truecolor", ""), Monochrome);
+        assert_eq!(ColorDepth::from_env("0", "", "Apple_Terminal"), Monochrome, "any value counts");
+        assert_eq!(ColorDepth::from_env("", "", "Apple_Terminal"), Ansi256);
+        assert_eq!(ColorDepth::from_env("", "TrueColor", "Apple_Terminal"), TrueColor);
+        assert_eq!(ColorDepth::from_env("", "", ""), TrueColor);
     }
 
     #[test]

@@ -23,7 +23,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use theme::{ColorDepth, Rgb, Theme};
-use widgets::{ChartStyle, Scratch, TimeAxis, area_chart, heatmap, put, put_bold, put_right, slim_gauge, sparkline};
+use widgets::{
+    ChartStyle, Scratch, TimeAxis, area_chart, heatmap, put, put_bold, put_right, shade, slim_gauge, sparkline,
+};
 
 use crate::app::Msg;
 
@@ -131,7 +133,7 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         let y = area.y + area.height / 2;
         let w = (msg.chars().count() as u16).min(area.width);
         put(buf, area.x + (area.width - w) / 2, y, &msg, area.width, style(theme.text_dim));
-        depth.apply(buf);
+        depth.apply(buf, theme);
         return;
     }
 
@@ -154,7 +156,7 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
             body.width,
             style(theme.text_dim),
         );
-        depth.apply(buf);
+        depth.apply(buf, theme);
         return;
     };
 
@@ -164,23 +166,23 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
             Layout::vertical([Constraint::Percentage(34), Constraint::Percentage(26), Constraint::Fill(1)]).areas(body);
         draw_cpu(buf, top, model, &shown, theme, state);
         let [mem, net] = Layout::horizontal([Constraint::Percentage(45), Constraint::Fill(1)]).areas(mid);
-        draw_memory(buf, mem, model, &shown, theme, state);
+        draw_memory(buf, mem, model, &shown, theme, depth, state);
         draw_network(buf, net, model, theme, state);
-        draw_processes(buf, bottom, model, &shown, theme, state);
+        draw_processes(buf, bottom, model, &shown, theme, depth, state);
     } else {
         let [top, mid, bottom] =
             Layout::vertical([Constraint::Percentage(36), Constraint::Percentage(25), Constraint::Fill(1)]).areas(body);
         let [cpu, cores] = Layout::horizontal([Constraint::Percentage(62), Constraint::Fill(1)]).areas(top);
         draw_cpu(buf, cpu, model, &shown, theme, state);
-        draw_cores(buf, cores, model, &shown, theme);
+        draw_cores(buf, cores, model, &shown, theme, depth);
         let [mem, net, storage] =
             Layout::horizontal([Constraint::Percentage(31), Constraint::Percentage(38), Constraint::Fill(1)])
                 .areas(mid);
-        draw_memory(buf, mem, model, &shown, theme, state);
+        draw_memory(buf, mem, model, &shown, theme, depth, state);
         draw_network(buf, net, model, theme, state);
-        draw_storage(buf, storage, model, &shown, theme);
+        draw_storage(buf, storage, model, &shown, theme, depth);
         let [procs, side] = Layout::horizontal([Constraint::Percentage(63), Constraint::Fill(1)]).areas(bottom);
-        draw_processes(buf, procs, model, &shown, theme, state);
+        draw_processes(buf, procs, model, &shown, theme, depth, state);
         let [inspector, events] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(side);
         draw_inspector(buf, inspector, model, &shown, theme);
         draw_events(buf, events, model, &shown, theme);
@@ -191,7 +193,7 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         Mode::Confirm(target) => draw_confirm(buf, area, theme, &target.name, target.key.pid),
         Mode::Normal | Mode::Search => {}
     }
-    depth.apply(buf);
+    depth.apply(buf, theme);
 }
 
 fn draw_header(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
@@ -372,7 +374,7 @@ fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme
     put_right(buf, stats.right(), stats.y, &format!("window {}", Uptime(window as u64)), style(theme.muted));
 }
 
-fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
+fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, depth: ColorDepth) {
     let hottest = shown.cpu.per_core.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1));
     let rest = vec![Span::styled(
         format!(
@@ -403,9 +405,10 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
         let top = map.y + (map.height - n as u16) / 2;
         for (i, ring) in cores.iter().enumerate() {
             let row = Rect { y: top + i as u16, height: 1, ..heat_area };
-            heatmap(buf, row, std::slice::from_ref(ring), cursor, theme);
+            heatmap(buf, row, std::slice::from_ref(ring), cursor, theme, depth);
             // Repeat the band into the lower half of the cell too.
-            for c in 0..row.width {
+            let halves = if depth == ColorDepth::Monochrome { 0 } else { row.width };
+            for c in 0..halves {
                 let cell = &mut buf[(row.x + c, row.y)];
                 cell.bg = cell.fg;
                 if cursor == Some(usize::from(c)) {
@@ -418,7 +421,7 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
             put_right(buf, map.x + gutter - 1, row.y, &i.to_string(), style(theme.muted));
         }
     } else {
-        heatmap(buf, heat_area, cores, cursor, theme);
+        heatmap(buf, heat_area, cores, cursor, theme, depth);
     }
 
     // Legend: a gradient strip from idle to saturated.
@@ -427,13 +430,21 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
     for i in 0..lw {
         let t = (f64::from(i) + 0.5) / f64::from(lw.max(1));
         let cell = &mut buf[(x + i, legend.y)];
-        cell.set_char('▬');
+        cell.set_char(if depth == ColorDepth::Monochrome { shade(t) } else { '▬' });
         cell.set_fg(theme.heat.at(t).color());
     }
     put(buf, x + lw, legend.y, " 100%", 5, style(theme.muted));
 }
 
-fn draw_memory(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
+fn draw_memory(
+    buf: &mut Buffer,
+    area: Rect,
+    model: &Model,
+    shown: &Snapshot,
+    theme: &Theme,
+    depth: ColorDepth,
+    state: &mut ViewState,
+) {
     let m = &shown.memory;
     let rest = vec![Span::styled(format!("{} / {}", Bytes(m.used), Bytes(m.total)), style(theme.text_dim))];
     let right =
@@ -453,7 +464,7 @@ fn draw_memory(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, th
         }
         put(buf, inner.x, y, label, 4, style(theme.text_dim));
         let gw = inner.width.saturating_sub(4 + 1 + 7);
-        slim_gauge(buf, Rect::new(inner.x + 5, y, gw, 1), pct / 100.0, &theme.mem, theme.surface_alt);
+        slim_gauge(buf, Rect::new(inner.x + 5, y, gw, 1), pct / 100.0, &theme.mem, depth.track(theme.surface_alt));
         put(buf, inner.x + 5 + gw, y, text, 7, style(theme.text));
     }
     if inner.height > 3 {
@@ -505,7 +516,7 @@ fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, stat
     }
 }
 
-fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
+fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, depth: ColorDepth) {
     let inner = panel(
         buf,
         area,
@@ -526,7 +537,7 @@ fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, t
         }
         let ratio = d.used as f64 / d.total.max(1) as f64;
         put(buf, inner.x, y, &d.mount, label_w, style(theme.text_dim));
-        slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.load, theme.surface_alt);
+        slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.load, depth.track(theme.surface_alt));
         let text = format!("{:>3.0}% {:>9}", ratio * 100.0, Bytes(d.total).to_string());
         put(
             buf,
@@ -545,7 +556,7 @@ fn draw_storage(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, t
         }
         put(buf, inner.x, y, &t.label, label_w, style(theme.text_dim));
         let ratio = (f64::from(t.celsius) - 25.0) / 75.0;
-        slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.temp, theme.surface_alt);
+        slim_gauge(buf, Rect::new(inner.x + label_w + 1, y, gw, 1), ratio, &theme.temp, depth.track(theme.surface_alt));
         let colour = theme.temp.at(ratio.clamp(0.0, 1.0));
         put(
             buf,
@@ -573,7 +584,15 @@ fn state_colour(state: ProcState, theme: &Theme) -> Rgb {
     }
 }
 
-fn draw_processes(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
+fn draw_processes(
+    buf: &mut Buffer,
+    area: Rect,
+    model: &Model,
+    shown: &Snapshot,
+    theme: &Theme,
+    depth: ColorDepth,
+    state: &mut ViewState,
+) {
     let pv = &model.procs;
     let arrow = if pv.descending { "↓" } else { "↑" };
     let mut rest = vec![
@@ -706,7 +725,13 @@ fn draw_processes(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
             &format!("{:.1}", p.cpu),
             style(if p.cpu > 0.05 { cpu_colour } else { theme.muted }),
         );
-        slim_gauge(buf, Rect::new(col_bar, ry, bar_w - 1, 1), load.min(1.0), &theme.load, bg.mix(theme.border, 0.5));
+        slim_gauge(
+            buf,
+            Rect::new(col_bar, ry, bar_w - 1, 1),
+            load.min(1.0),
+            &theme.load,
+            depth.track(bg.mix(theme.border, 0.5)),
+        );
         put_right(buf, col_mem + mem_w, ry, &Bytes(p.memory).to_string(), style(theme.text_dim));
         if wide {
             // The sparkline keeps only the newest samples that fit.
@@ -908,6 +933,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::style::Color;
 
     fn demo_model(frames: usize) -> Model {
         let mut source = SyntheticSource::new(42);
@@ -961,6 +987,31 @@ mod tests {
         let header = narrow.lines().next().unwrap();
         assert!(header.contains("Linux 6.12 (synthetic)") && !header.contains("Synthetic Workstation"), "{header}");
         assert!(!narrow.contains("test #"), "a clipped right title leaked:\n{narrow}");
+    }
+
+    #[test]
+    fn without_colour_the_screen_still_tells_things_apart() {
+        let mut model = demo_model(120);
+        model.update(Msg::Key(KeyCode::Left.into()));
+        for theme in Theme::all() {
+            let mut terminal = Terminal::new(TestBackend::new(180, 50)).unwrap();
+            let mut state = ViewState::default();
+            terminal.draw(|f| view(f, &model, &theme, ColorDepth::Monochrome, &mut state)).unwrap();
+            let buf = terminal.backend().buffer();
+            assert!(buf.content.iter().all(|c| c.fg == Color::Reset && c.bg == Color::Reset), "{}", theme.name);
+
+            let reversed = |y: u16| (0..180).filter(move |&x| buf[(x, y)].modifier.contains(Modifier::REVERSED));
+            let badge: String = reversed(0).map(|x| buf[(x, 0)].symbol()).collect();
+            assert_eq!(badge, " ⏸ T−1s ", "{}", theme.name);
+            assert!((1..18).all(|y| reversed(y).count() <= 2), "only the time cursor's column is reversed");
+            assert!((2..17).any(|y| reversed(y).count() == 2), "in the CPU chart and in the heatmap");
+
+            let screen = terminal.backend().to_string();
+            assert!(!screen.contains('▀') && screen.contains('░') && screen.contains('▒'), "{screen}");
+            let ram = screen.lines().find(|l| l.contains("RAM ")).unwrap();
+            let gauge = ram.split('│').nth(1).unwrap();
+            assert!(gauge.contains("▄ ") || gauge.contains("▖ "), "the track is not drawn as filled: {ram}");
+        }
     }
 
     #[test]

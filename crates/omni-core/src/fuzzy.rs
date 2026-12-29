@@ -189,7 +189,8 @@ impl FuzzyMatcher {
 
     /// Writes the char indices of the optimal alignment into `out`.
     ///
-    /// `out` is cleared first and left empty if there is no match.
+    /// `out` is cleared first and left empty if there is no match, or none
+    /// within the first [`MAX_LEN`] characters.
     pub fn positions(&mut self, haystack: &str, out: &mut Vec<usize>) {
         out.clear();
         if self.needle.is_empty() || !self.is_match(haystack) {
@@ -205,6 +206,10 @@ impl FuzzyMatcher {
             return;
         }
         self.run_dp();
+        if self.m[n * m - 1] == SCORE_MIN {
+            // The match needs characters past MAX_LEN: there is no alignment.
+            return;
+        }
 
         out.resize(n, 0);
         let mut match_required = false;
@@ -268,6 +273,16 @@ mod tests {
         assert_eq!(out, [0, 4, 11, 12]);
         m.set_needle("xyz");
         m.positions("abc", &mut out);
+        assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn a_match_past_max_len_scores_lowest_and_highlights_nothing() {
+        let hay = std::format!("{}zsh", "a".repeat(MAX_LEN - 1)); // only the z is scored
+        let mut m = FuzzyMatcher::new("zsh");
+        assert_eq!(m.score(&hay), Some(SCORE_MIN));
+        let mut out = std::vec![7];
+        m.positions(&hay, &mut out);
         assert_eq!(out.len(), 0);
     }
 

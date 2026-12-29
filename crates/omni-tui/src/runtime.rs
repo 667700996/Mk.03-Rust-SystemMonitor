@@ -2,31 +2,56 @@
 //! terminal meet.
 //!
 //! * Input is read on a dedicated thread and forwarded over a channel, so
-//!   the loop is a single blocking `select!` over **input**, **samples** and
-//!   a slow **ticker** — no polling, no busy-waiting, ~0 % CPU when idle.
+//!   the loop is a single blocking `select!` over **input**, **samples**,
+//!   **termination signals** and a slow **ticker** — no polling, no
+//!   busy-waiting, ~0 % CPU when idle.
 //! * After waking, every message already queued is drained before drawing,
 //!   so a burst of key repeats or a resize storm costs one frame, not fifty.
 //! * Each frame's wall time (including terminal I/O) is fed back into the
 //!   model, which is how the header can show the renderer's own p99.
 
 use crate::app::{Effect, Model, Msg};
+use crate::signals::ExitSignals;
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState};
 use anyhow::{Result, bail};
-use crossbeam_channel::{Receiver, RecvError, TryRecvError, bounded, select, tick};
+use crossbeam_channel::{Receiver, RecvError, bounded, select, tick};
 use omni_collect::signal;
 use omni_collect::{Sampler, SamplerEvent};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
+use std::iter;
 use std::time::{Duration, Instant};
 
 /// Most messages handled between two frames.
 const MAX_BATCH: usize = 256;
 
+/// Why the event loop ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    /// The user quit.
+    Quit,
+    /// This signal asked the process to terminate.
+    Signal(i32),
+}
+
+#[derive(Debug)]
 enum Wake {
     Input(Event),
     Sampler(SamplerEvent),
     Tick,
+}
+
+/// `first` and whatever else is already waiting, without blocking: at most
+/// [`MAX_BATCH`] messages. A message is taken off its channel only when it is
+/// yielded, so whatever exceeds the batch stays queued for the next one.
+fn batch<'a>(
+    first: Wake,
+    input: &'a Receiver<Event>,
+    sampler: &'a Receiver<SamplerEvent>,
+) -> impl Iterator<Item = Wake> + 'a {
+    let waiting = || input.try_recv().map(Wake::Input).or_else(|_| sampler.try_recv().map(Wake::Sampler)).ok();
+    iter::once(first).chain(iter::from_fn(waiting)).take(MAX_BATCH)
 }
 
 fn spawn_input_reader() -> Receiver<Event> {
@@ -44,14 +69,15 @@ fn spawn_input_reader() -> Receiver<Event> {
     rx
 }
 
-/// Runs the UI until the user quits.
+/// Runs the UI until the user quits or a signal ends it.
 pub fn run(
     terminal: &mut DefaultTerminal,
     sampler: &Sampler,
+    signals: &ExitSignals,
     mut model: Model,
     themes: &[Theme],
     depth: ColorDepth,
-) -> Result<()> {
+) -> Result<Exit> {
     let input = spawn_input_reader();
     let ticker = tick(Duration::from_millis(500));
     let mut view = ViewState::default();
@@ -72,12 +98,11 @@ pub fn run(
                 Ok(ev) => Wake::Sampler(ev),
                 Err(RecvError) => bail!("the sampler thread stopped unexpectedly"),
             },
+            recv(signals.received()) -> signal => return Ok(Exit::Signal(signal?)),
             recv(ticker) -> _ => Wake::Tick,
         };
 
-        let mut pending = Some(first);
-        for _ in 0..MAX_BATCH {
-            let Some(wake) = pending.take() else { break };
+        for wake in batch(first, &input, sampler.events()) {
             let msg = match wake {
                 Wake::Input(Event::Key(k)) => Some(Msg::Key(k)),
                 Wake::Input(Event::Mouse(m)) => view.hit_test(m),
@@ -101,7 +126,7 @@ pub fn run(
                 let is_tick = matches!(msg, Msg::Tick);
                 dirty |= !is_tick;
                 match model.update(msg) {
-                    Some(Effect::Quit) => return Ok(()),
+                    Some(Effect::Quit) => return Ok(Exit::Quit),
                     Some(Effect::SetInterval(d)) => sampler.set_interval(d),
                     Some(Effect::Signal(target, how)) => {
                         let outcome = signal::terminate(target.key, how);
@@ -110,14 +135,41 @@ pub fn run(
                     None => {}
                 }
             }
-            // Drain whatever else is already waiting, without blocking.
-            pending = match input.try_recv() {
-                Ok(ev) => Some(Wake::Input(ev)),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => match sampler.events().try_recv() {
-                    Ok(ev) => Some(Wake::Sampler(ev)),
-                    Err(_) => None,
-                },
-            };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossbeam_channel::unbounded;
+
+    #[test]
+    fn a_full_batch_loses_no_message() {
+        // Regression: the message after a full batch was taken off its channel
+        // and then dropped.
+        let (input_tx, input) = unbounded();
+        let (sampler_tx, sampler) = unbounded();
+        let sent = 2 * MAX_BATCH as u16 + 10;
+        for i in 0..sent {
+            input_tx.send(Event::Resize(i, 0)).unwrap();
+        }
+        sampler_tx.send(SamplerEvent::Finished).unwrap();
+
+        let (mut sizes, mut seen, mut finished) = (Vec::new(), Vec::new(), 0);
+        while let Ok(first) = input.try_recv() {
+            let wakes: Vec<Wake> = batch(Wake::Input(first), &input, &sampler).collect();
+            sizes.push(wakes.len());
+            for wake in wakes {
+                match wake {
+                    Wake::Input(Event::Resize(i, _)) => seen.push(i),
+                    Wake::Sampler(SamplerEvent::Finished) => finished += 1,
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+        assert_eq!(sizes, [MAX_BATCH, MAX_BATCH, 11], "ten inputs and the sampler's message are left");
+        assert_eq!(seen, (0..sent).collect::<Vec<_>>());
+        assert_eq!(finished, 1);
     }
 }

@@ -93,7 +93,7 @@ impl Welford {
     /// Population variance (n denominator).
     #[must_use]
     pub fn population_variance(&self) -> Option<f64> {
-        (self.n > 0).then(|| self.m2 / self.n as f64)
+        (self.n > 0).then_some(self.m2 / self.n as f64)
     }
 
     /// Square root of [`sample_variance`](Self::sample_variance).

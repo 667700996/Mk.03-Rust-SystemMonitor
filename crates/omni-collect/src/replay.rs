@@ -73,8 +73,9 @@ impl Source for ReplaySource {
             (Some(next), Some(last)) => next.timestamp_ms.saturating_sub(last),
             _ => 0,
         };
-        Duration::from_secs_f64(gap_ms as f64 / 1000.0 / self.speed)
-            .clamp(Duration::from_millis(10), Duration::from_secs(10))
+        // Clamped before the conversion: a tiny speed makes the quotient larger
+        // than a `Duration` can hold, which `from_secs_f64` answers with a panic.
+        Duration::from_secs_f64((gap_ms as f64 / 1000.0 / self.speed).clamp(0.01, 10.0))
     }
 
     fn kind(&self) -> SourceKind {
@@ -107,5 +108,26 @@ mod tests {
         }
         assert_eq!(out, frames);
         assert_eq!(replay.tail(), Some(Tail::Clean));
+    }
+
+    #[test]
+    fn extreme_speeds_are_clamped_instead_of_panicking() {
+        let mut synth = SyntheticSource::new(2);
+        let frames: Vec<_> = (0..2).map(|_| synth.sample().unwrap()).collect();
+        let bytes = encode_all(synth.host(), &frames);
+        let delay = |speed: f64| {
+            let mut replay = ReplaySource::from_bytes(bytes.clone(), speed).unwrap();
+            replay.sample();
+            replay.next_delay(Duration::ZERO)
+        };
+        for slow in [0.001, 1e-20, f64::MIN_POSITIVE, f64::from_bits(1)] {
+            assert_eq!(delay(slow), Duration::from_secs(10), "speed {slow:e}");
+        }
+        for fast in [1e6, f64::MAX, f64::INFINITY] {
+            assert_eq!(delay(fast), Duration::from_millis(10), "speed {fast:e}");
+        }
+        for ignored in [0.0, -2.0, f64::NAN] {
+            assert_eq!(delay(ignored), Duration::from_secs(1), "speed {ignored} means 1");
+        }
     }
 }

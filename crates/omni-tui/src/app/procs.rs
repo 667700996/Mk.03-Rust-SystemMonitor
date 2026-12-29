@@ -211,7 +211,9 @@ impl ProcessView {
                 // PIDs match by prefix, so "12" finds 12, 120, 1234…
                 (!self.query.is_empty() && p.pid.to_string().starts_with(self.query.trim())).then_some(0.5)
             });
-            scores.push(s.map(|s| if s.is_finite() { s as f32 } else { f32::MAX }));
+            // The infinities are meaningful and survive the cast: +∞ is an exact
+            // match, −∞ one that needs letters past the matcher's `MAX_LEN`.
+            scores.push(s.map(|s| s as f32));
         }
 
         let key = self.sort;
@@ -465,6 +467,21 @@ mod tests {
         v.set_query("7".into());
         v.rebuild(&s);
         assert_eq!(pids(&v, &s), [7]);
+    }
+
+    #[test]
+    fn a_match_past_the_scored_prefix_ranks_last() {
+        let long = format!("{}zsh", "a".repeat(omni_core::fuzzy::MAX_LEN));
+        let s = snapshot(vec![
+            p(1, None, &long, 99.0, 0),
+            p(2, None, "zsh-helper", 1.0, 0),
+            p(3, None, "zsh", 0.0, 0),
+            p(4, None, "z-a-s-a-h", 2.0, 0),
+        ]);
+        let mut v = ProcessView::default();
+        v.set_query("zsh".into());
+        v.rebuild(&s);
+        assert_eq!(pids(&v, &s), [3, 2, 4, 1]);
     }
 
     #[test]

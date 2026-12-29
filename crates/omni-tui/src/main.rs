@@ -6,8 +6,11 @@ use omni_collect::{LiveSource, RecordingWriter, ReplaySource, Sampler, Source, S
 use omni_tui::app::procs::SortKey;
 use omni_tui::app::{Config, Model};
 use omni_tui::cli::{Cli, ColorMode};
+use omni_tui::runtime::{self, Exit};
+use omni_tui::signals::{self, ExitSignals};
 use omni_tui::ui::theme::{ColorDepth, Theme};
-use omni_tui::{headless, runtime, terminal::TerminalGuard};
+use omni_tui::{headless, terminal::TerminalGuard};
+use ratatui::crossterm::style::force_color_output;
 use std::fs::File;
 use std::io::BufWriter;
 use std::time::Duration;
@@ -66,10 +69,17 @@ fn main() -> Result<()> {
     };
 
     let model = Model::new(source.host().clone(), source.kind(), &config);
+    // crossterm drops colours by itself when NO_COLOR is set; `depth` has already
+    // taken that into account, and an explicit --color outranks it.
+    force_color_output(depth != ColorDepth::Monochrome);
+    let exit_signals = ExitSignals::install()?;
     let sampler = Sampler::spawn(source, interval, recorder);
     let mut guard = TerminalGuard::enter()?;
-    let result = runtime::run(guard.terminal(), &sampler, model, &themes, depth);
+    let result = runtime::run(guard.terminal(), &sampler, &exit_signals, model, &themes, depth);
     drop(guard);
     drop(sampler);
-    result
+    if let Exit::Signal(signal) = result? {
+        signals::terminate(signal)?;
+    }
+    Ok(())
 }

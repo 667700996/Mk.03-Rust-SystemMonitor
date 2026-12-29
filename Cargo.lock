@@ -591,6 +591,7 @@ dependencies = [
  "omni-core",
  "proptest",
  "ratatui",
+ "signal-hook",
 ]
 
 [[package]]

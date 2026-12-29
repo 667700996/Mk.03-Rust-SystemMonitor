@@ -70,7 +70,7 @@ The tour opens paused inside a compile storm that has already passed. It steps b
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/stats-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/media/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stats-dark.svg">
-  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller with delta coding; about 4 per cent of one core; under 1 ms to draw a frame; a 1.5 MiB binary; 128 tests; 3 fuzz targets; 0 lines of unsafe Rust; 0 dependencies in the algorithm crate.">
+  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller with delta coding; about 4 per cent of one core; under 1 ms to draw a frame; a 1.5 MiB binary; 135 tests; 3 fuzz targets; 0 lines of unsafe Rust; 0 dependencies in the algorithm crate.">
 </picture>
 
 </div>
@@ -88,7 +88,7 @@ The tour opens paused inside a compile storm that has already passed. It steps b
 - **Under 1&nbsp;ms.** The time to lay out and diff a full 200&nbsp;×&nbsp;60 frame of the synthetic workstation, a Criterion median on
   an Apple M4 ([Performance](#-performance)).
 - **1.5&nbsp;MiB.** The stripped release binary on macOS arm64 ([Development](#-development)).
-- **128 tests and 3 fuzz targets.** The targets run under libFuzzer ([Quality and correctness](#-quality-and-correctness)).
+- **135 tests and 3 fuzz targets.** The targets run under libFuzzer ([Quality and correctness](#-quality-and-correctness)).
 - **0 lines of unsafe Rust and 0 dependencies.** The first counts omni's own crates, the second the `no_std` algorithm
   crate ([Codebase](#-codebase)).
 
@@ -531,7 +531,7 @@ omni --replay today.omni \
 
 ## ◆ Architecture
 
-_Underneath, three threads feed one pure reducer, so live, recorded and replayed sessions take the same path to the screen._
+_Underneath, every thread feeds one pure reducer, so live, recorded and replayed sessions take the same path to the screen._
 
 In these diagrams blue is `omni-tui`, teal `omni-collect` and purple `omni-core`. A cyan outline on black is input or output, red an error, and a dashed outline something an outside crate provides.
 
@@ -554,12 +554,13 @@ The three crates, what each holds and what it depends on:
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 flowchart TB
     accTitle: Crates and their dependencies
-    accDescr: omni-tui (cli, runtime, terminal, app, ui, headless) depends on omni-collect and omni-core. omni-collect (Source trait, Sampler, recording, signal) depends on omni-core. omni-core (codec, math, rng, fmt, ring, window, stats, quantile, anomaly, fuzzy, braille) has no dependencies. External crates: omni-tui uses ratatui (and crossterm through it), clap and anyhow. omni-collect uses sysinfo. Both use crossbeam-channel.
+    accDescr: omni-tui (cli, runtime, terminal, signals, app, ui, headless) depends on omni-collect and omni-core. omni-collect (Source trait, Sampler, recording, signal) depends on omni-core. omni-core (codec, math, rng, fmt, ring, window, stats, quantile, anomaly, fuzzy, braille) has no dependencies. External crates: omni-tui uses ratatui (and crossterm through it), clap, anyhow and, on Unix, signal-hook. omni-collect uses sysinfo. Both use crossbeam-channel.
     subgraph tui["omni-tui · the binary"]
         direction LR
         cli["cli<br/>clap flags"] --> rt["runtime<br/>select! loop"]
         rt --> app["app<br/>Model · Msg · Effect"]
         rt --> term["terminal<br/>raw mode · RAII guard"]
+        sgs["signals<br/>SIGTERM · SIGHUP"] --> rt
         app --> ui["ui<br/>view · widgets · themes"]
         hl["headless<br/>SVG export · inspect"] --> app
     end
@@ -577,7 +578,7 @@ flowchart TB
     tui --> collect --> core
     tui --> core
     rat["ratatui · crossterm"]:::ext
-    cl["clap · anyhow"]:::ext
+    cl["clap · anyhow<br/>signal-hook on Unix"]:::ext
     sys["sysinfo"]:::ext
     cb["crossbeam-channel"]:::ext
     tui -.-> rat
@@ -585,7 +586,7 @@ flowchart TB
     collect -.-> sys
     tui -.-> cb
     collect -.-> cb
-    class cli,rt,term,app,ui,hl tui
+    class cli,rt,term,sgs,app,ui,hl tui
     class src,smp,rec,sig collect
     class alg,low core
     classDef tui fill:#1D4ED8,stroke:#5EE7FF,color:#FFFFFF
@@ -613,27 +614,29 @@ flowchart TB
 
 The input and events channels are bounded (the capacity is in each box), so input and snapshots cannot queue
 without bound. Only `SetInterval` and the `Shutdown` sent when the sampler is dropped use the
-unbounded control channel. The three threads and the channels between them:
+unbounded control channel. The four threads (three on Windows, which has no such signals) and the channels between them:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 flowchart TB
     accTitle: Threads and channels
-    accDescr: Three threads. omni-input reads crossterm events into the input channel, bounded at 128. The main thread selects on that channel, a 500 ms ticker and the sampler, calls Model::update and draws to the terminal. omni-sampler runs the sampler loop over a Source and a RecordingWriter that writes file.omni. Snapshots reach the main thread on the events channel, bounded at 2, and control messages (SetInterval, Shutdown) go back on the control channel.
+    accDescr: Four threads. omni-input reads crossterm events into the input channel, bounded at 128. On Unix, omni-signals passes SIGTERM, SIGHUP and SIGINT on through a channel bounded at 1. The main thread selects on both channels, a 500 ms ticker and the sampler, calls Model::update and draws to the terminal. omni-sampler runs the sampler loop over a Source and a RecordingWriter that writes file.omni. Snapshots reach the main thread on the events channel, bounded at 2, and control messages (SetInterval, Shutdown) go back on the control channel.
     os(["operating system"]):::io --> source
     source["omni-sampler thread<br/>Source: live · synthetic · replay"] --> samp["omni-sampler thread<br/>Sampler loop"]
     samp --> writer["omni-sampler thread<br/>RecordingWriter"] --> file[("file.omni")]:::io
     kb(["keyboard · mouse · resize"]):::io --> inp["omni-input thread<br/>crossterm event::read"]
+    kill(["SIGTERM · SIGHUP · SIGINT"]):::io --> sgt["omni-signals thread<br/>Unix only"] --> c4[["signals channel<br/>bounded, 1"]]:::ext
     samp --> c2[["events channel<br/>bounded, 2"]]:::ext
     inp --> c1[["input channel<br/>bounded, 128"]]:::ext
     c2 --> loop["main thread<br/>runtime::run, select!"]
     c1 --> loop
+    c4 --> loop
     tick[["ticker channel<br/>crossbeam tick · 500 ms"]]:::ext --> loop
     loop --> model["main thread<br/>Model::update"] --> draw["main thread<br/>terminal.draw"]
     draw --> tty(["terminal"]):::io
     loop --> c3[["control channel<br/>unbounded · SetInterval · Shutdown"]]:::ext
     c3 --> samp
-    class inp,loop,model,draw tui
+    class inp,sgt,loop,model,draw tui
     class samp,source,writer collect
     classDef tui fill:#1D4ED8,stroke:#5EE7FF,color:#FFFFFF
     classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
@@ -641,12 +644,12 @@ flowchart TB
     classDef ext fill:#2E3550,stroke:#8B93B0,color:#E6E9F2,stroke-width:1.5px,stroke-dasharray:5 4
 ```
 
-<sub>Teal is `omni-collect` (the sampler loop, the source and the recording writer); blue is `omni-tui` (the input thread, the select loop, the model and drawing).</sub>
+<sub>Teal is `omni-collect` (the sampler loop, the source and the recording writer); blue is `omni-tui` (the input and signal threads, the select loop, the model and drawing).</sub>
 
 ### The life of one sample
 
 From the operating system to a pixel, one snapshot crosses two threads and is folded into every
-statistic once (unless the event loop drops it, a [rare exception](#replay-exceptions)). The path of that snapshot, step by step:
+statistic once. The path of that snapshot, step by step:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","actorBkg":"#252C4A","actorBorder":"#8088A6","actorTextColor":"#FFFFFF","actorLineColor":"#8088A6","signalColor":"#8088A6","signalTextColor":"#1C2333","labelBoxBkgColor":"#4B5580","labelBoxBorderColor":"#8088A6","labelTextColor":"#FFFFFF","loopTextColor":"#1C2333","noteBkgColor":"#252C4A","noteTextColor":"#FFFFFF","noteBorderColor":"#8088A6","activationBkgColor":"#0E7490","activationBorderColor":"#5EE7FF","sequenceNumberColor":"#0B0D17","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"sequence":{"wrap":true,"messageFontSize":14,"noteFontSize":14,"actorFontSize":14,"width":140,"actorMargin":40,"messageMargin":40},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.messageText,.loopText,.loopText tspan,.sectionTitle,.sectionTitle tspan{stroke:#FBFAF7 !important;stroke-width:9px !important;paint-order:stroke !important;stroke-linejoin:round !important}rect.rect{stroke:#D5D9E6;rx:12px}@media (prefers-color-scheme:dark){.messageText,.loopText,.loopText tspan,.sectionTitle,.sectionTitle tspan{fill:#FFFFFF !important;stroke:#0F121F !important}rect.rect{fill:#0F121F !important;stroke:#2E3550}}","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
@@ -821,10 +824,10 @@ The fold under each gives the reason, the principle (with the formula, where the
 
 ### The event loop
 
-_The main thread blocks in one `select!` over three channels, drains everything already waiting and draws once per batch._
+_The main thread blocks in one `select!` over four channels, drains everything already waiting and draws once per batch._
 
 **Source.** [`runtime.rs`](crates/omni-tui/src/runtime.rs)<br>
-**Tests.** [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)
+**Tests.** [`runtime.rs`](crates/omni-tui/src/runtime.rs) · [`signals.rs`](crates/omni-tui/src/signals.rs) · [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)
 
 One wake-up of the loop, from the wait to the draw:
 
@@ -832,9 +835,10 @@ One wake-up of the loop, from the wait to the draw:
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 flowchart TB
     accTitle: One wake-up of the event loop
-    accDescr: The loop waits in select on input, the sampler and the tick, maps the event to a Msg and calls Model::update. An Effect may quit, change the interval through the control channel or send a signal. While another message is already waiting it keeps updating, at most 256 messages per draw, then draws once if any non-tick message arrived, the terminal was resized or a tick has a footer message to expire.
-    wait{{"select! on input · sampler · tick<br/>→ Msg (mouse via hit_test)"}} --> upd["Model::update"]
+    accDescr: The loop waits in select on input, the sampler, termination signals and the tick. A signal ends the loop. Anything else it maps to a Msg for Model::update. An Effect may quit, change the interval through the control channel or send a signal. While another message is already waiting it keeps updating, at most 256 messages per draw, then draws once if any non-tick message arrived, the terminal was resized or a tick has a footer message to expire.
+    wait{{"select! on input · sampler<br/>· signals · tick<br/>→ Msg (mouse via hit_test)"}} --> upd["Model::update"]
     upd -->|"Effect::Quit"| exit(["restore terminal, exit"]):::io
+    wait -->|"SIGTERM, SIGHUP<br/>or SIGINT"| exit
     upd -->|"any other effect runs:<br/>SetInterval → control&nbsp;channel,<br/>Signal → signal::terminate"| more
     more{"another message<br/>waiting? ≤ 256"} -->|"yes, try_recv"| upd
     more -->|"queue empty,<br/>or 256 handled"| dirty{"redraw?"}
@@ -857,23 +861,24 @@ flowchart TB
 events, and react to a keystroke within one frame without ever spinning.
 
 **Principle.** The main thread ([`runtime.rs`](crates/omni-tui/src/runtime.rs)) blocks in a single
-`crossbeam_channel::select!` over three receivers. When one
+`crossbeam_channel::select!` over four receivers. When input or a sample
 fires it drains everything already waiting (up to `MAX_BATCH` = 256 messages), applies each to the
 reducer, executes the returned effects and then draws **once**. A tick that changes nothing does not
 redraw: only a visible footer message makes the 500&nbsp;ms ticker dirty the frame.
 
 **Structure.** Terminal state is RAII: [`TerminalGuard`](crates/omni-tui/src/terminal.rs) enters raw mode, the
 alternate screen and mouse capture, and restores all three on drop _and_ from a chained panic hook,
-so a panic prints a readable message on a restored terminal.
+so a panic prints a readable message on a restored terminal. On macOS and Linux, SIGTERM, SIGHUP and SIGINT
+arrive as messages ([`signals.rs`](crates/omni-tui/src/signals.rs)): the loop returns, the terminal is restored, and only then does the signal end the process.
 
 **Cost.** Between samples, the thread sleeps in `select!` except for the ticker's two wake-ups a
 second; each sample wakes it for one reducer call and one full redraw. A batch of _k_ ≤ 256 messages costs _k_ reducer calls and one frame.
 
-**Tests.** [`runtime.rs`](crates/omni-tui/src/runtime.rs) itself has none. The
+**Tests.** `a_full_batch_loses_no_message` queues more than two full batches and requires every message to arrive once and in order. `signals_become_messages_instead_of_killing_the_process` raises SIGTERM and SIGHUP. The
 [state-machine test](crates/omni-tui/tests/state_machine.rs) drives the same `Model::update`, hit map and
 `view` the loop calls, one message per render.
 
-**Limits.** The 257th message of a batch is currently dropped. The input thread can refill its channel that fast while the mouse moves, and a dropped sample is a [replay exception](#replay-exceptions).
+**Limits.** The loop around the batch has no test of its own. The restored terminal after a signal was checked by hand, in a pseudo-terminal on macOS ([Known limits](#known-limits)).
 
 </details>
 
@@ -1529,8 +1534,8 @@ compares the matcher with a naive oracle. Setting the leading or trailing gap pe
 `.` to 0 passes the suite; only the doctest holds the inner gap penalty.
 
 **Limits.** The letters must appear in order, so a swapped or mistyped letter finds nothing. Only the first 256 characters
-of a name are scored. A longer name still matches, but if the match needs a later letter its score is −∞, which the
-process table ranks with the exact matches.
+of a name are scored. A longer name still matches, but if the match needs a later letter its score is −∞: the row ranks
+below every other match and shows no highlighted letters.
 
 </details>
 
@@ -1674,7 +1679,7 @@ nearest colour of the 6&nbsp;×&nbsp;6&nbsp;×&nbsp;6 cube and a step of the 24-
 \end{aligned}
 ```
 
-Widgets never know which depth they are drawing for.
+With `NO_COLOR` set, the same pass removes every colour instead and turns the header badge and the time cursor to reverse video. Only then do widgets draw differently: the heatmap uses shades from `·` to `█`, and a gauge leaves its empty part blank.
 
 **Cost.** Looking up a gradient colour is one index into its 256-entry table. The 256-colour pass rounds each channel to
 the nearest cube level, picks the grey step at or below the channel mean (the darkest, 8, for a lower mean) and compares only those two candidates: a few integer
@@ -1688,7 +1693,7 @@ also clears. Gradients hit their stops, but nothing tests how the theme gradient
 them ([Untested decisions](#untested-decisions)). Black, white, red and mid-grey map to the expected xterm entries
 (16, 231, 196, 244). These pin the cube's corners and one grey step, nothing more. Evenly spaced cube
 levels, a grey step rounded to the nearest instead of down or a grey ramp without its clamp at the
-last step all pass (without that clamp, paper's surface colour #FBFAF7 maps to entry 0, black).
+last step all pass (without that clamp, paper's surface colour #FBFAF7 maps to entry 0, black). `without_colour_the_screen_still_tells_things_apart` draws every theme without colour and checks the badge, the cursor, the heatmap and a gauge.
 
 </details>
 
@@ -1707,7 +1712,7 @@ The pipeline from the model to the three outputs:
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 flowchart TB
     accTitle: The rendering pipeline
-    accDescr: The model goes through ui::view into a ratatui buffer of cells. ColorDepth either passes 24-bit colour through or quantises to 256 colours. The buffer then goes to the terminal (which receives only changed cells), to a TestBackend for tests and benchmarks or to the SVG exporter.
+    accDescr: The model goes through ui::view into a ratatui buffer of cells. ColorDepth passes 24-bit colour through, quantises to 256 colours or removes colour. The buffer then goes to the terminal (which receives only changed cells), to a TestBackend for tests and benchmarks or to the SVG exporter.
     model["&Model"] --> view["ui::view<br/>layout · widgets · theme"]
     view --> buf["ratatui Buffer<br/>cells of glyph + fg + bg"]
     buf --> depth{"ColorDepth?"}
@@ -1756,8 +1761,8 @@ buffer then goes to the terminal, a test buffer or the SVG exporter, as the pipe
 - **SVG export.** It places every run with an explicit `textLength` on an 8.4&nbsp;×&nbsp;18&nbsp;px cell grid and draws
   full, half and eighth blocks, and the `▖` quadrant, as `<rect>`s, so fills tile without seams at any zoom.
 
-**Cost.** Hand-drawn panels to maintain instead of a library's charts: about 235 lines of widget code
-([`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) without its tests, comments and blank lines) and about 720 lines of panel drawing and layout (`view` and the `draw_*` functions) in
+**Cost.** Hand-drawn panels to maintain instead of a library's charts: about 256 lines of widget code
+([`widgets.rs`](crates/omni-tui/src/ui/widgets.rs) without its tests, comments and blank lines) and about 740 lines of panel drawing and layout (`view` and the `draw_*` functions) in
 [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs).
 
 **Tests.** `exports_a_deterministic_svg` in [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) renders the
@@ -2384,7 +2389,7 @@ Five flags cover most sessions: `--demo`, `--record`, `--replay`, `--inspect` an
 | `-t`, `--theme <name>` | `nebula` | Colour theme: `nebula`, `aurora`, `ember` or `paper`. |
 | `--tree` | off | Start in process-tree view. |
 | `--sort <key>` | `cpu` | Initial sort column: `cpu`, `mem`, `pid` or `name`. |
-| `--color <depth>` | `auto` | Colour depth: `auto`, `truecolor` or `256`. SVG export always writes 24-bit colour. |
+| `--color <depth>` | `auto` | Colour depth: `auto`, `truecolor` or `256`; the last two outrank [`NO_COLOR`](#environment). SVG export always writes 24-bit colour. |
 | `--export-svg <file>` | none | Render one frame headlessly and exit (synthetic source unless `--replay`). |
 | `--frames <n>` | `150` | Samples to collect before `--export-svg` renders. |
 | `--rewind <n>` | `0` | Samples to travel back before rendering. |
@@ -2397,15 +2402,16 @@ Five flags cover most sessions: `--demo`, `--record`, `--replay`, `--inspect` an
 
 ### Environment
 
-omni needs no environment variable; three can change what it does.
+omni needs no environment variable; four can change what it does.
 
 <details>
-<summary><b>The three variables</b></summary>
+<summary><b>The four variables</b></summary>
 
 <br>
 
 | Name | Default | What it does |
 |---|---|---|
+| `NO_COLOR` | not set | Any non-empty value turns colour off under `--color auto` and outranks `COLORTERM` and `TERM_PROGRAM`, as [the convention](https://no-color.org) asks. Bold, underline, reverse video and shades carry the meaning instead. |
 | `COLORTERM` | not set | A value containing `truecolor` or `24bit` forces 24-bit colour under `--color auto`, even in Apple Terminal; elsewhere 24-bit colour is already the default. |
 | `TERM_PROGRAM` | not set | The value `Apple_Terminal` selects the 256-colour palette under `--color auto`, because, as the code's comment says, Apple Terminal mangles 24-bit escapes. The 24-bit support reported for Apple Terminal in macOS 26 is untested here. |
 | `OMNI_MONKEY_CASES` | `24` | Number of random sessions in the state-machine test; CI uses 2,000. |
@@ -2603,12 +2609,12 @@ The storage and sensors panel shows the source's time per sample as `collect` (s
 
 ## ◆ Quality and correctness
 
-_128 tests and three fuzz targets check that the numbers, the recordings and the rewound view are right._
+_135 tests and three fuzz targets check that the numbers, the recordings and the rewound view are right._
 
-The 128 are 117 unit, property and end-to-end tests plus 11 doctests; Windows runs 127, because the Unix-only signal test is compiled out there.
+The 135 are 124 unit, property and end-to-end tests plus 11 doctests; Windows runs 133, because the two Unix-only signal tests are compiled out there.
 
 ```sh
-# 117 unit, property and
+# 124 unit, property and
 # end-to-end tests
 cargo test --workspace \
   --all-targets --locked
@@ -2632,7 +2638,7 @@ block-beta
     space:3 fz["fuzz · 3 targets<br/>60 s each in CI"]:3 space:3
     space:2 e2e["end-to-end · 6<br/>CLI 4 · replay 1 · state machine 1,<br/>itself the 18th property test"]:5 space:2
     space prop["property · 17 in-crate<br/>each against an oracle<br/>or an invariant"]:7 space
-    unit["unit · 94, plus 11 doctests<br/>hand-picked examples, one function at a time"]:9
+    unit["unit · 101, plus 11 doctests<br/>hand-picked examples, one function at a time"]:9
     class fz collect
     class e2e io
     class prop core
@@ -2653,7 +2659,7 @@ in a cyan outline and teal fuzzing.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/test-pyramid-dark.svg">
-  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid: 94 unit tests and 11 doctests at the base, 17 in-crate property tests above them, 6 end-to-end tests above those and 3 fuzz targets, run for 60 seconds each in CI, at the top.">
+  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid: 101 unit tests and 11 doctests at the base, 17 in-crate property tests above them, 6 end-to-end tests above those and 3 fuzz targets, run for 60 seconds each in CI, at the top.">
 </picture>
 
 </details>
@@ -2784,7 +2790,7 @@ Every push to `main` and every pull request starts seven jobs ([`ci.yml`](.githu
 the OS and fuzz-target matrices expand them to 11 runs. They build with `RUSTFLAGS=-D warnings`
 and `RUSTDOCFLAGS=-D warnings`; the nightly fuzz build clears `RUSTFLAGS`.
 
-One run, [50771616667](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/runs/50771616667) on commit [`5add7fa`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/5add7fa), started at 09:36:54 UTC. Each bar is one job, from start to finish; ✗ marks the one that fails:
+One run, [50771616667](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/runs/50771616667) on commit [`5add7fa`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/5add7fa), started at 09:36:54 UTC. Each bar is one job, from start to finish; ✗ marks the one that failed:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#FBFAF7","titleColor":"#1C2333","xAxisLabelColor":"#1C2333","xAxisTitleColor":"#1C2333","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#1C2333","yAxisTitleColor":"#1C2333","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#1D4ED8, #FBFAF7"},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}.background{stroke:#D5D9E6 !important;rx:12px}@media (prefers-color-scheme:dark){.background{fill:#0F121F !important;stroke:#2E3550 !important}text{fill:#FFFFFF !important}.bar-plot-0 rect{fill:#5EE7FF !important;stroke:#5EE7FF !important}.bar-plot-1 rect{fill:#0F121F !important;stroke:#0F121F !important}}","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
@@ -2799,7 +2805,7 @@ xychart-beta horizontal
 ```
 
 > [!NOTE]
-> The **lint** job has failed in all 17 runs on `main` up to [`c7227e1`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/c7227e1), so no run is green yet ([Known limits](#limit-ci-lint)). Every other job that started has passed.
+> The **lint** job failed in all 17 runs on `main` up to [`c7227e1`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/c7227e1), each time on lints that a newer Clippy reports. The code they point at is fixed, and the job now runs on Rust 1.87 instead of the latest stable. Every other job that started has passed.
 >
 > Live status: [![CI](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/667700996/Mk.03-Rust-SystemMonitor/actions/workflows/ci.yml)
 
@@ -2814,26 +2820,23 @@ The seven jobs:
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 flowchart LR
     accTitle: CI jobs
-    accDescr: A push to main or a pull request starts seven jobs, 11 runs with the matrices. One is lint, which fails on every run so far. Tests on Ubuntu, macOS and Windows. The state machine with 2,000 sessions under the deep profile. An MSRV check on 1.87. A no_std build of omni-core for thumbv7em-none-eabihf. Benchmark compilation. Sixty seconds of fuzzing for each of three targets on nightly.
+    accDescr: A push to main or a pull request starts seven jobs, 11 runs with the matrices. Formatting, Clippy and rustdoc on Rust 1.87. Tests on Ubuntu, macOS and Windows. The state machine with 2,000 sessions under the deep profile. An MSRV check on 1.87. A no_std build of omni-core for thumbv7em-none-eabihf. Benchmark compilation. Sixty seconds of fuzzing for each of three targets on nightly.
     push(["push to main<br/>pull request"]) --> lint & test & monkey & msrv & nostd & fuzz & bench
-    lint["lint ✗ · fmt, Clippy pedantic, doc"]
+    lint["lint · 1.87<br/>fmt, Clippy pedantic, doc"]
     test["test · Ubuntu, macOS, Windows<br/>all targets + doctests"]
     monkey["state machine · 2,000 sessions, --profile deep"]
     msrv["MSRV · cargo check on 1.87"]
     nostd["no_std · omni-core for thumbv7em-none-eabihf"]
     fuzz["fuzz · nightly, 60 s each<br/>decode_recording, fuzzy_match, varint"]
     bench["bench · every suite compiles"]
-    class lint bad
-    classDef bad fill:#BE123C,stroke:#FF4D6D,color:#FFFFFF
 ```
-
-<sub>Red, marked ✗, is the job that fails; the slate jobs pass.</sub>
 
 No run on `main` had passed by [`c7227e1`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/c7227e1), the 17th: every one failed **lint**. The first four, from
 [`d8bb3be`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/d8bb3be) to [`0639112`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/0639112), stopped on Clippy lints in `omni-core` that
 [`7879622`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/7879622) fixed, the next
 11 on `needless_range_loop` and the last two on `unnecessary_lazy_evaluations`, which Clippy 1.100
-had not reported ([Known limits](#limit-ci-lint)).
+had not reported. Both are fixed now, and the job is pinned to Rust 1.87 like the MSRV check, so a new Clippy cannot turn
+an unchanged `main` red.
 
 `test (macos-latest)` never started in six of the 17 ([`d8bb3be`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/d8bb3be), [`d02bd26`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/d02bd26), [`8c597c9`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/8c597c9), [`3386c00`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/3386c00), [`3600628`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/3600628) and [`c7227e1`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/c7227e1)): it waited 15 minutes for a runner and was cancelled
 with no step run. Every other job passed in every run.
@@ -2855,7 +2858,7 @@ _Colour is never the only sign of an event, every action has a key, and a record
 | No mouse | Every action has a [key](#keyboard-and-mouse); the mouse is optional. |
 | Plain text | `omni --inspect` summarises a recording without drawing a screen. |
 | Light backgrounds | The `paper` theme is made for light terminals; <kbd>Shift</kbd>+<kbd>T</kbd> switches live. |
-| Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback) maps every colour in one pass. |
+| Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback) maps every colour in one pass; with [`NO_COLOR`](#environment) set there is none, and glyphs, bold and reverse video carry the meaning. |
 | Small terminals | A [compact layout](#compact-layout) takes over below 120&nbsp;×&nbsp;34; below 60&nbsp;×&nbsp;16 a message gives the minimum size. |
 | Slower updates | <kbd>+</kbd> lengthens the interval to 10&nbsp;s, and `-i` to 60&nbsp;s. |
 | Reading this page | Every informative image has alt text, and `prefers-reduced-motion` replaces the moving demo with a still. |
@@ -2866,9 +2869,8 @@ _Colour is never the only sign of an event, every action has a key, and a record
 <br>
 
 - **Screen readers.** The live view redraws cells and emits no text a screen reader can follow. Nothing is planned for it; the inspect summary is the alternative.
-- **`NO_COLOR`.** The convention is not honoured yet; it is [planned](#next).
 - **Low contrast.** Secondary grey text is 1.7–2.5:1, and CPU% and temperatures fall below 4.5:1 in places. Events after the time cursor fade to as little as 1.1:1.
-- **Colour-only cues.** The core heatmap shows load by colour, with only the busiest core named in text. The time cursor is a faint tint.
+- **Colour-only cues.** The core heatmap shows load by colour, with only the busiest core named in text. The time cursor is a faint tint. Without colour (`NO_COLOR`) the heatmap uses shades and the cursor reverse video.
 - **Motion.** Pausing holds the panels but not the scrolling charts. The REC dot alternates on every sample and cannot be turned off.
 - **Mouse capture.** No flag turns it off, so selecting text needs the terminal's bypass key.
 - **Short-lived messages.** The result of a refused signal shows only in the footer, for about 4&nbsp;s.
@@ -2898,7 +2900,7 @@ own thread or channel. _Held by:_ nothing automated; `Cargo.lock` lists no tokio
 - **Delta frames instead of a general compressor.** _Why:_ no dependency, frame-by-frame streaming, crash-safe tail. _Cost:_ no random access (a reader decodes from the start) and no resynchronisation: a damaged frame ends the readable stream. The file is still compressible: `gzip -9` halves the synthetic hour (1,279,255 to 646,101&nbsp;bytes) and `xz -9` takes it to 487,220 (the Mac recording was not compressed). _Held by:_ `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
 - **One `write_all` and flush per frame.** _Why:_ if omni crashes, at most one partial frame is left. _Cost:_ a syscall per sample. omni does
 not `fsync`, so a power loss or kernel panic can lose what the OS had not yet written. _Held by:_ no test directly; `truncated_recording_recovers_intact_frames` checks only the reader side, on a file cut short in memory.
-- **Hand-written widgets.** _Why:_ ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. _Cost:_ about 340 lines of widget code, plus about 720 lines of panel drawing and layout in `ui/mod.rs`. _Held by:_ 7 widget and 5 view unit tests, none of which holds the merge by maximum.
+- **Hand-written widgets.** _Why:_ ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. _Cost:_ about 360 lines of widget code, plus about 740 lines of panel drawing and layout in `ui/mod.rs`. _Held by:_ 7 widget and 6 view unit tests, none of which holds the merge by maximum.
 - **`(pid, start_time)` as identity.** _Why:_ a re-sort or a new process cannot redirect a signal or the selection, and PID reuse is caught
 unless it happens within the same second ([the PID-reuse limit](#signals-that-guard-against-pid-reuse)). _Cost:_ a start-time lookup before signalling. _Held by:_ `only_signals_the_original_process` for signals and `selection_follows_identity_across_resorts` for a re-sorted selection; nothing holds the selection against a reused PID.
 - **A `deep` profile, and no Miri.** _Why:_ release-speed runs that still trap on overflow and debug assertions; Miri checks for undefined behaviour, which forbidden `unsafe` rules out in omni's own code ([Continuous integration](#continuous-integration)). _Cost:_ a third build profile. _Held by:_ the CI [state-machine job](#the-reducer-under-random-abuse), which runs under it; nothing checks the profile's settings.
@@ -2913,7 +2915,7 @@ unless it happens within the same second ([the PID-reuse limit](#signals-that-gu
 - **Quantisation at the source.** Recordings are lossless for every integer field and for every percentage, load average and temperature below 65,536 ([Quantised at the source](#quantised-at-the-source)). `arbitrary_sessions_roundtrip` holds the codec's losslessness on values that are already quantised, for full process records only: no test reuses a PID with a new start time, parent or name.
 - **Whole snapshots in the history.** The Mac self-cost run's footprint grew by 31&nbsp;MiB, from 6.9 to 38&nbsp;MiB, while 600 samples of about 850 processes filled the history; the 56&nbsp;B model accounts for about 27&nbsp;MiB of it. The time-travel test checks the behaviour, not the representation.
 - **Scoring before learning.** A burst is flagged once and its remaining samples arrive in the refractory period. The widened spread is the main reason the runaway-core detector misses about two thirds of the 51 seed-1 runaways it is allowed to report. In experiments outside the repository, skipping just the flagged sample when learning changed nothing. Not learning any value above the threshold caught 44 of those 51, but a lasting change of level was then never learned and was reported again after every refractory period. `detects_cpu_surge_once_and_marks_chart` passes in either order. Nothing holds learning every sample: the suite also passes when values above the threshold are not learned ([Untested decisions](#untested-decisions)).
-- **Hand-written widgets.** The counts leave out tests, comments and blank lines: `widgets.rs` has 235, `omni-core`'s `braille.rs` 104, and the 720 are `view` and the `draw_*` functions. Merging by minimum passes the suite. SVG export is checked for determinism and, in two `svg.rs` tests, for escaping, `textLength` and the full and eighth blocks' rectangles. It is not checked against a stored image, for the half blocks or for `▖`.
+- **Hand-written widgets.** The counts leave out tests, comments and blank lines: `widgets.rs` has 256, `omni-core`'s `braille.rs` 104, and the 740 are `view` and the `draw_*` functions. Merging by minimum passes the suite. SVG export is checked for determinism and, in two `svg.rs` tests, for escaping, `textLength` and the full and eighth blocks' rectangles. It is not checked against a stored image, for the half blocks or for `▖`.
 
 </details>
 
@@ -2948,9 +2950,9 @@ The module documentation of most algorithms names its source; this table names a
 
 ## ◆ Codebase
 
-_The three crates and the fuzz targets hold 45 Rust files, and about a quarter of their code lines are tests._
+_The three crates and the fuzz targets hold 46 Rust files, and about a quarter of their code lines are tests._
 
-Tests are 1,831 of 7,687 code lines, blanks and comments aside; the capture tool under `docs/media/tools`
+Tests are 1,951 of 7,931 code lines, blanks and comments aside; the capture tool under `docs/media/tools`
 is not counted. No line is `unsafe`: each library crate declares `#![forbid(unsafe_code)]`, and the workspace's lint
 table forbids it in every workspace crate, the binary included. The fuzz crate sits outside
 the workspace and has no unsafe code. `omni-core` has no dependencies
@@ -2960,11 +2962,11 @@ outside its tests and benchmarks. [`codebase-map.md`](docs/codebase-map.md) list
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#FBFAF7","titleColor":"#1C2333","xAxisLabelColor":"#1C2333","xAxisTitleColor":"#1C2333","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#1C2333","yAxisTitleColor":"#1C2333","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#1D4ED8"},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"xyChart":{"height":300},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}.background{stroke:#D5D9E6 !important;rx:12px}@media (prefers-color-scheme:dark){.background{fill:#0F121F !important;stroke:#2E3550 !important}text{fill:#FFFFFF !important}.bar-plot-0 rect{fill:#5EE7FF !important;stroke:#5EE7FF !important}}","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 xychart-beta horizontal
     accTitle: Lines of Rust by kind
-    accDescr: Of 9,909 lines, 5,615 are library and binary code, 1,831 test code, 1,361 comments and 861 blank lines. The benches, the synth example and the fuzz targets hold the other 241.
-    title "The 9,909 lines of Rust, by kind"
-    x-axis ["code · 5,615", "tests · 1,831", "comments · 1,361", "blank · 861", "bench, fuzz · 241"]
+    accDescr: Of 10,227 lines, 5,739 are library and binary code, 1,951 test code, 1,410 comments and 886 blank lines. The benches, the synth example and the fuzz targets hold the other 241.
+    title "The 10,227 lines of Rust, by kind"
+    x-axis ["code · 5,739", "tests · 1,951", "comments · 1,410", "blank · 886", "bench, fuzz · 241"]
     y-axis "lines" 0 --> 6000
-    bar [5615, 1831, 1361, 861, 241]
+    bar [5739, 1951, 1410, 886, 241]
 ```
 
 <details>
@@ -2974,15 +2976,15 @@ xychart-beta horizontal
 
 | Part | Files | Code |
 |---|---:|---:|
-| `omni-core` source | 12 | 1,243 |
-| `omni-core` tests (inline) |  | 552 |
-| `omni-collect` source | 9 | 1,411 |
-| `omni-collect` tests (inline) |  | 342 |
-| `omni-tui` source | 14 | 2,961 |
-| `omni-tui` tests (3 files + inline) | 3 | 937 |
+| `omni-core` source | 12 | 1,246 |
+| `omni-core` tests (inline) |  | 561 |
+| `omni-collect` source | 9 | 1,408 |
+| `omni-collect` tests (inline) |  | 362 |
+| `omni-tui` source | 15 | 3,085 |
+| `omni-tui` tests (3 files + inline) | 3 | 1,028 |
 | benches (3) and the `synth` example | 4 | 181 |
 | fuzz targets | 3 | 60 |
-| **total** | **45** | **7,687** |
+| **total** | **46** | **7,931** |
 
 <sub>Counted by a small script: a line is test code if it is in `tests/` or at or after a top-level
 `#[cfg(test)]` or `#[cfg(all(test, …))]` in a source file. (Every test module here is the last item of its file.) A line whose
@@ -2996,9 +2998,7 @@ trimmed text starts with `//` is a comment.</sub>
 
 _These are the commands CI runs, so a change can be checked locally before it is pushed._
 
-CI lints with the
-latest stable toolchain (Clippy 1.101 at [`c7227e1`](https://github.com/667700996/Mk.03-Rust-SystemMonitor/commit/c7227e1)), which flags more than 1.87 does: run
-`rustup update stable` and add `+stable` to the Clippy and rustdoc lines to see what CI will see. CI
+CI runs `fmt`, Clippy and rustdoc on Rust 1.87, the MSRV; a newer Clippy may flag more. CI
 sets `RUSTFLAGS` and `RUSTDOCFLAGS` to deny warnings for every job (the fuzz job clears `RUSTFLAGS`
 only), and so does the block's first line.
 
@@ -3041,7 +3041,7 @@ cargo bench --workspace \
 | `bench` | release with `debug = true` (stripped again: see [Known limits](#limit-bench-strip)) | Criterion |
 | `deep` | release without LTO, 16 codegen units, overflow checks and debug assertions on | long randomised test runs |
 
-The `release` binary is 1,554,048&nbsp;bytes (1.5&nbsp;MiB) on macOS arm64 with rustc 1.87, built with:
+The `release` binary is 1,570,736&nbsp;bytes (1.5&nbsp;MiB) on macOS arm64 with rustc 1.87, built with:
 
 ```sh
 cargo build --release --locked
@@ -3094,7 +3094,7 @@ The present README and fixes for a newer Clippy and Cargo followed from 2026-12-
 
 ## ◆ Roadmap
 
-_The next work is a green CI run and safer recording; the limits behind it are listed first._
+_The next work is safer recording and a test for every detector; the limits behind it are listed first._
 
 ### Known limits
 
@@ -3103,10 +3103,8 @@ These are the limits that matter most when you decide whether to use omni:
 - **Run by hand only on macOS.** CI runs the test suite on Linux and Windows too, but nobody has yet used the live screen there.
 - **Detectors are tuned by hand.** Their thresholds are constants, not configurable and not tuned on real telemetry. Three of the five kinds have no test of their own.
 - **History lives in memory.** Time travel reaches back as far as `--history` allows, at about 56&nbsp;B per process per sample.
-- **A replay can differ by one sample.** A batch of 257 or more messages drops one.
 - **Some keys are dangerous.** <kbd>Shift</kbd>+<kbd>K</kbd> twice kills the selected process.
 - **Installing needs a Rust toolchain.** There are no prebuilt binaries.
-- **The lint job fails in CI.** A newer Clippy reports lints that are not fixed yet.
 
 The full list names the file each limit lives in, where there is one. A limit without an entry under [Next](#next) has no planned fix.
 
@@ -3127,18 +3125,16 @@ The full list names the file each limit lives in, where there is one. A limit wi
 <a name="replay-exceptions"></a><a name="limit-whole-file"></a><a name="limit-inspect-events"></a><a name="limit-truncated"></a>
 
 <details>
-<summary><b>Recordings and replay: 9 limits</b></summary>
+<summary><b>Recordings and replay: 7 limits</b></summary>
 
 <br>
 
 - **Overwriting a recording.** Recording replaces an existing file of the same name without asking (`File::create`). Source: [`main.rs`](crates/omni-tui/src/main.rs).
-- **Replay exception 1 of 2, a dropped message.** When 257 or more messages arrive in one batch, the event loop drops the last one it took off a channel. That is a key, a mouse event or a resize; rarely, it is one of the sampler's messages: a sample, the end of a replay or a recorder failure. A dropped sample is still in the recording, so live and replay differ by one sample, and a replay can drop one too. Source: [`runtime.rs`](crates/omni-tui/src/runtime.rs#L79-L120).
-- **Replay exception 2 of 2, very large values.** Recorded values from 65,536.02 to 83,886.02 (a CPU% on a host with more than 655 logical cores, or such a load average on any host) can come back one 0.01 step high, from a tie between the two `f32` roundings. A value that rounds to −0.0 comes back as +0.0. Source: [`recording.rs`](crates/omni-collect/src/recording.rs).
+- **Replay exception, very large values.** Recorded values from 65,536.02 to 83,886.02 (a CPU% on a host with more than 655 logical cores, or such a load average on any host) can come back one 0.01 step high, from a tie between the two `f32` roundings. A value that rounds to −0.0 comes back as +0.0. Source: [`recording.rs`](crates/omni-collect/src/recording.rs).
 - **Whole files in memory.** Inspecting and replaying a recording both read the whole file into memory (the statistics themselves are streaming). Source: [`headless.rs`](crates/omni-tui/src/headless.rs), [`replay.rs`](crates/omni-collect/src/replay.rs).
 - **At most 256 events in a summary.** Inspecting keeps only the last 256 events, so for a longer recording the inspect summary's counts stop at 256 and its event list does not start at the beginning. Source: [`headless.rs`](crates/omni-tui/src/headless.rs).
 - **Damage reported as truncation.** A damaged frame length (the CRC covers only the payload), or a CRC-valid frame that fails a length check, is reported as `Truncated`, not `Corrupt`. Source: [`recording.rs`](crates/omni-collect/src/recording.rs).
 - **No index in a recording.** A `.omni` file has no index: reading starts from the first frame. No fix is planned, because each delta frame needs the one before it. Source: [`recording.rs`](crates/omni-collect/src/recording.rs).
-- **Tiny replay speeds.** A tiny positive replay speed (such as `1e-20`) overflows the `Duration` of the delay before the 10&nbsp;ms–10&nbsp;s clamp and panics the sampler thread. Source: [`replay.rs`](crates/omni-collect/src/replay.rs).
 - **The `window` label in a replay.** The CPU chart's `window` label multiplies the sample count by the sampling interval omni was started with (1&nbsp;s by default), not by the recorded cadence, during replay. Source: [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs).
 
 </details>
@@ -3159,33 +3155,31 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 </details>
 
-<a name="limit-raw-mode"></a><a name="limit-windows-signals"></a>
+<a name="limit-windows-signals"></a>
 
 <details>
-<summary><b>Terminal, keys and signals: 7 limits</b></summary>
+<summary><b>Terminal, keys and signals: 6 limits</b></summary>
 
 <br>
 
 - **Keyboard and mouse hazards.** <kbd>Shift</kbd>+<kbd>K</kbd> twice or held, or <kbd>k</kbd> twice with Caps Lock or a locked Shift, can send SIGKILL. Mouse capture cannot be turned off. The help overlay does not list the quit keys and cuts off its key descriptions below 74 columns ([Accessibility](#-accessibility)). Source: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs), [`terminal.rs`](crates/omni-tui/src/terminal.rs), [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs).
-- **Raw mode after a kill.** There is no handler for SIGTERM or SIGHUP: a killed omni, or a closed terminal window, leaves the terminal in raw mode ([FAQ and troubleshooting](#-faq-and-troubleshooting)). Source: [`terminal.rs`](crates/omni-tui/src/terminal.rs).
+- **Raw mode after `kill -9`.** SIGKILL cannot be caught, so it leaves the terminal in raw mode ([FAQ and troubleshooting](#-faq-and-troubleshooting)). Source: [`signals.rs`](crates/omni-tui/src/signals.rs).
 - **Signals on Windows.** Windows has no SIGTERM, so "terminate" is a hard kill there. Source: [`signal.rs`](crates/omni-collect/src/signal.rs).
 - **Remaining PID races.** PID reuse within the same second as the original start, or between the start-time check and the signal, is not caught; the guard's test runs on Unix only; on Linux, `pidfd_send_signal` would close the second race. Source: [`signal.rs`](crates/omni-collect/src/signal.rs).
-- **Search in very long names.** Only the first 256 characters of a name are scored, and a match that needs a later letter ranks with the exact ones ([Fuzzy search](#fuzzy-search)). Source: [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs), [`procs.rs`](crates/omni-tui/src/app/procs.rs).
-- **`NO_COLOR`.** The convention is not honoured. Source: [`theme.rs`](crates/omni-tui/src/ui/theme.rs).
+- **Search in very long names.** Only the first 256 characters of a name are scored, and a match that needs a later letter ranks last ([Fuzzy search](#fuzzy-search)). Source: [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs).
 - **Screen readers and contrast.** There is no screen-reader output. Secondary text and the CPU% and temperature colours fall as low as 1.7:1 in 24-bit colour and 1.3:1 in 256 colours, and faded future events down to 1.1:1 ([Accessibility](#-accessibility)); the inspect summary's plain text is the alternative. Nothing is planned for the live view. Source: [`theme.rs`](crates/omni-tui/src/ui/theme.rs).
 
 </details>
 
-<a name="limit-ci-lint"></a><a name="limit-bench-strip"></a>
+<a name="limit-bench-strip"></a>
 
 <details>
-<summary><b>Tests, CI and installation: 7 limits</b></summary>
+<summary><b>Tests, CI and installation: 6 limits</b></summary>
 
 <br>
 
 - **Hand-run only on macOS.** The live terminal UI has been run by hand only on macOS. CI on Linux and Windows runs the test suite, which never enters raw mode or runs the event loop. [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) runs the binary only to print its version and help, export an SVG, reject two kinds of bad input and print an inspect summary of a clean and of a torn recording. The bad input is a file that is not a recording, and demo mode combined with replay.
-- **The failing lint job.** The `lint` CI job (named `fmt · clippy · doc` on the run page) fails: CI's unpinned `stable` Clippy reports a lint and `-D warnings` makes it an error. Clippy 1.100 stopped on `needless_range_loop` in `omni-collect`; Clippy 1.101 stops one crate earlier, in `omni-core`, on a `bool::then` closure it reports as unnecessary. The job stops there, so whether Clippy 1.101 accepts the other two crates and whether `cargo doc` passes in CI are not yet known (both pass locally on 1.87). Source: [`stats.rs:96`](crates/omni-core/src/stats.rs#L96) · [`recording.rs:256`](crates/omni-collect/src/recording.rs#L256).
-- **The untested event loop.** The event loop itself (batching, one draw per batch, effects) has no test of its own; the state machine drives the same reducer and view one message at a time. Source: [`runtime.rs`](crates/omni-tui/src/runtime.rs).
+- **The untested event loop.** Of the event loop, only the batching has a test. One draw per batch, the effects and the exit on a signal have none; the state machine drives the same reducer and view one message at a time. Source: [`runtime.rs`](crates/omni-tui/src/runtime.rs).
 - **The racing replay test.** The replay-equivalence test's exact frame count races the sampler's writer, so it can fail on a loaded machine (2 of 86 local runs). Source: [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs).
 - **Test gaps.** The `EwmStats` variance is tested only on constant input, so nothing checks that it forgets old samples. The view has no golden-image test, and no stored recording pins the file format's byte layout. The state-machine test never drives the signal flow or 24-bit colour. Several decisions are held by no test (see [Untested decisions](#untested-decisions)). Source: [`tests/`](crates/omni-tui/tests).
 - **Stripped bench binaries.** The bench profile asks for debug info but inherits `strip = true` from `release`, so a profiler sees no omni symbols in a bench binary. Source: [`Cargo.toml`](Cargo.toml).
@@ -3201,12 +3195,12 @@ These fixes come first; none is implemented yet, and each carries the label of i
 
 - **Overwriting a recording.** Refuse an existing path unless told to overwrite.
 - **Untested detectors.** A test per detector, including one below 90%.
-- **The failing lint job.** Fix `stats.rs:96` and `recording.rs:256`; pin the toolchain so a new Clippy cannot turn `main` red again.
-- **Replay exception 1 of 2, a dropped message.** Carry the message into the next batch.
-- **Raw mode after a kill.** Restore the terminal on SIGTERM and SIGHUP.
+- **The racing replay test.** Compare the frames the test received with the file's first frames instead of requiring an equal count.
+- **Damage reported as truncation.** Report both cases as `Corrupt`.
+- **At most 256 events in a summary.** Count every anomaly and print the busiest minute it already computes.
 
 <details>
-<summary><b>The other 13 planned fixes</b></summary>
+<summary><b>The other 8 planned fixes</b></summary>
 
 <br>
 
@@ -3214,14 +3208,9 @@ These fixes come first; none is implemented yet, and each carries the label of i
 - **Stripped bench binaries.** Set `strip = false` for the bench profile.
 - **Late deadlines.** Pace from the previous deadline.
 - **The refresh gate.** Time the 900&nbsp;ms from the start of the refresh.
-- **Replay exception 2 of 2, very large values.** Round through `f64`, and extend the property test past 65,536.
+- **Replay exception, very large values.** Round through `f64`, and extend the property test past 65,536.
 - **Whole files in memory.** Stream from a `Read` instead of a byte buffer.
-- **At most 256 events in a summary.** Count every anomaly and print the busiest minute it already computes.
-- **Damage reported as truncation.** Report both cases as `Corrupt`.
-- **`NO_COLOR`.** Honour the convention.
-- **The racing replay test.** Compare the frames the test received with the file's first frames instead of requiring an equal count.
 - **Test gaps.** A variance test against a two-pass reference, snapshot tests of the main screens, a live-mode strategy; none yet for the other gaps.
-- **Tiny replay speeds.** Clamp the speed before dividing.
 - **The `window` label in a replay.** Take the span from the recorded timestamps.
 
 </details>
@@ -3324,13 +3313,13 @@ breakdown for the Mac recording and for the synthetic hour.
 </details>
 
 <details>
-<summary><b>The terminal is garbled after omni was killed</b></summary>
+<summary><b>The terminal is garbled after `kill -9`</b></summary>
 
 <br>
 
-omni restores the terminal when it exits normally and when it panics. It installs no handler for SIGTERM or SIGHUP, so `kill` or closing the terminal window ends it without that
-step; `kill -9` cannot be caught by any program. Type `reset`
-and press <kbd>Enter</kbd>. This is listed under [Known limits](#limit-raw-mode).
+omni restores the terminal when it exits, when it panics and, on macOS and Linux, when SIGTERM, SIGHUP or SIGINT ends it.
+`kill -9` cannot be caught by any program. After that, type `reset`
+and press <kbd>Enter</kbd>.
 
 </details>
 
@@ -3403,6 +3392,7 @@ Released under the [MIT License](LICENSE), © 2025 [Hwan](https://github.com/667
   [crossterm](https://crates.io/crates/crossterm) for the terminal,
   [sysinfo](https://crates.io/crates/sysinfo) for the operating system,
   [crossbeam-channel](https://crates.io/crates/crossbeam-channel) for the threads,
+  [signal-hook](https://crates.io/crates/signal-hook) for termination signals,
   [clap](https://crates.io/crates/clap) for the command line and [anyhow](https://crates.io/crates/anyhow) for errors. Tested with [proptest](https://crates.io/crates/proptest),
   [Criterion](https://crates.io/crates/criterion) and
   [cargo-fuzz](https://crates.io/crates/cargo-fuzz).

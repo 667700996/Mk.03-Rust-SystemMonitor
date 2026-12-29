@@ -16,7 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to the MSRV: with -D warnings, a new Clippy release would
+      # otherwise turn an unchanged main red.
+      - uses: dtolnay/rust-toolchain@1.87
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2

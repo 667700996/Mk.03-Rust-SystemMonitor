@@ -46,8 +46,6 @@ Each entry is a change after which every test still passed.
   - The live source not quantising its readings.
   - Scrubbing to the newest sample resuming live after a replay has finished.
   - The interval keys working during a replay.
-  - The replay delay's 10&nbsp;ms–10&nbsp;s clamp removed.
-  - 0 or NaN for `--speed` not replaced by 1.
 - **Sampling.** The sampler's next deadline set from after the snapshot is sent rather than from the sample's start, so collection time would drift.
 - **Time travel and selection.**
   - A paused cursor sliding with each eviction, as the state machine checks only that it never dangles.
@@ -57,7 +55,6 @@ Each entry is a change after which every test still passed.
   - A step back on a one-sample history not pausing.
   - Process traces of 6 samples instead of 90.
 - **Search.**
-  - The results sorted by the sort key alone instead of by match.
   - A PID-prefix match scoring above every name match instead of its fixed 0.5.
   - The fuzzy matcher's bonus after a `.`, or its leading or trailing gap penalty, set to 0.
   - Tree-search context rows drawn as bright as matching rows.
@@ -86,7 +83,6 @@ Each entry is a change after which every test still passed.
   - The 256-colour pass doing nothing.
   - The colour cube's levels evenly spaced instead of xterm's.
   - The 256-colour grey step rounded to the nearest, or its clamp at the last step dropped (paper's surface would turn black).
-  - `auto` picking 24-bit colour in Apple Terminal.
 - **Heatmap and export.**
   - The heatmap merging neighbouring cores by minimum instead of maximum.
   - The SVG export drawing `▀` as the lower half, which would swap the two cores in each packed heatmap row of an export (rows pack two cores only when the cores outnumber the heatmap's rows).

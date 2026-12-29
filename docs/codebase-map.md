@@ -11,7 +11,7 @@ crates/
 │   ├── src/stats.rs       328  Welford, Chan merge, Ewma, EwmStats (West)
 │   ├── src/quantile.rs    242  P2Quantile (Jain and Chlamtac)
 │   ├── src/anomaly.rs     171  SpikeDetector
-│   ├── src/fuzzy.rs       298  FuzzyMatcher (fzy)
+│   ├── src/fuzzy.rs       313  FuzzyMatcher (fzy)
 │   ├── src/braille.rs     225  BrailleCanvas, Bresenham
 │   ├── src/codec.rs       275  LEB128, zig-zag, CRC-32, Reader
 │   ├── src/math.rs        165  correctly rounded sqrt, abs, floor, clamp
@@ -25,26 +25,27 @@ crates/
 │   ├── src/source.rs      126  Source trait, string interner
 │   ├── src/live.rs        238  LiveSource (sysinfo)
 │   ├── src/synthetic.rs   406  SyntheticSource
-│   ├── src/replay.rs      111  ReplaySource
-│   ├── src/recording.rs   756  Encoder, Decoder, RecordingWriter, RecordingReader
+│   ├── src/replay.rs      133  ReplaySource
+│   ├── src/recording.rs   755  Encoder, Decoder, RecordingWriter, RecordingReader
 │   ├── src/sampler.rs     272  Sampler thread
 │   ├── src/signal.rs       75  PID-reuse-safe terminate
 │   ├── examples/synth.rs   32  write a synthetic session without a terminal
 │   └── benches/codec.rs    40
 └── omni-tui/                   the `omni` binary
-    ├── src/lib.rs          19  crate docs, module list
-    ├── src/main.rs         75  wiring
+    ├── src/lib.rs          21  crate docs, module list
+    ├── src/main.rs         85  wiring
     ├── src/cli.rs         132  clap flags
-    ├── src/runtime.rs     123  select! event loop
-    ├── src/terminal.rs     44  TerminalGuard (RAII, panic hook)
+    ├── src/runtime.rs     175  select! event loop
+    ├── src/signals.rs     74  SIGTERM, SIGHUP and SIGINT as messages
+    ├── src/terminal.rs     53  TerminalGuard (RAII, panic hook)
     ├── src/headless.rs    201  --export-svg, --inspect
     ├── src/app/mod.rs     685  Model, Msg, Effect, reducer
     ├── src/app/history.rs 347  History, Series, process traces
-    ├── src/app/procs.rs   478  ProcessView, rows, tree guides
+    ├── src/app/procs.rs   495  ProcessView, rows, tree guides
     ├── src/app/events.rs  228  EventLog and the detectors
-    ├── src/ui/mod.rs     1009  view, layout, panels, hit map
-    ├── src/ui/widgets.rs  411  area chart, heatmap, bars, sparklines
-    ├── src/ui/theme.rs    441  OKLab, gradients, themes, ColorDepth
+    ├── src/ui/mod.rs     1060  view, layout, panels, hit map
+    ├── src/ui/widgets.rs  437  area chart, heatmap, bars, sparklines
+    ├── src/ui/theme.rs    482  OKLab, gradients, themes, ColorDepth
     ├── src/ui/svg.rs      240  Buffer → SVG
     ├── tests/cli.rs        84  the built binary
     ├── tests/replay_equivalence.rs 100

@@ -251,14 +251,13 @@ impl Decoder {
         self.ctx.uptime = uptime;
 
         let cores = r.len(1)?;
-        let same_shape = cores == self.ctx.cores.len();
-        let mut per_core = Vec::with_capacity(cores);
-        for i in 0..cores {
-            let base = if same_shape { i64::from(self.ctx.cores[i]) } else { 0 };
-            let q = checked_u32(base, r.ivarint()?, "cpu")?;
-            per_core.push(q);
+        if cores != self.ctx.cores.len() {
+            // A different core count restarts the deltas from zero.
+            self.ctx.cores = vec![0; cores];
         }
-        self.ctx.cores = per_core;
+        for q in &mut self.ctx.cores {
+            *q = checked_u32(i64::from(*q), r.ivarint()?, "cpu")?;
+        }
         let per_core = self.ctx.cores.iter().map(|&q| dq100(u64::from(q))).collect();
         let total = dq100(r.uvarint()?);
         let load = [dq100(r.uvarint()?), dq100(r.uvarint()?), dq100(r.uvarint()?)];

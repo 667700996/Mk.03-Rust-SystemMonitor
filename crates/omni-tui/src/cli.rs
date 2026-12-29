@@ -51,7 +51,7 @@ pub struct Cli {
     #[arg(long, value_parser = ["cpu", "mem", "pid", "name"], default_value = "cpu")]
     pub sort: String,
 
-    /// Colour depth.
+    /// Colour depth; `auto` turns it off if `NO_COLOR` is set.
     #[arg(long, value_enum, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
 

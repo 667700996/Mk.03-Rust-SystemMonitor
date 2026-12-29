@@ -12,7 +12,7 @@
 //!
 //! All scratch memory lives in [`Scratch`] and is reused across frames.
 
-use super::theme::{Gradient, Rgb, Theme};
+use super::theme::{ColorDepth, Gradient, Rgb, Theme};
 use omni_core::{BrailleCanvas, Ring};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -163,11 +163,26 @@ pub fn area_chart(
     }
 }
 
+/// The heatmap's colour scale as glyphs, for terminals without colour.
+#[must_use]
+pub fn shade(t: f64) -> char {
+    const SHADES: [char; 5] = ['·', '░', '▒', '▓', '█'];
+    SHADES[((t.clamp(0.0, 1.0) * 4.0).round() as usize).min(4)]
+}
+
 /// Draws a heatmap of `series` (one per row, oldest → newest left → right),
 /// two series per terminal row using upper-half blocks. When there are more
 /// series than pixel rows, adjacent series are merged by their maximum, so a
-/// single pegged core is never averaged away.
-pub fn heatmap(buf: &mut Buffer, area: Rect, series: &[Ring<f32>], cursor: Option<usize>, theme: &Theme) {
+/// single pegged core is never averaged away. Without colour the two series of
+/// a cell share one [`shade`], again of their maximum.
+pub fn heatmap(
+    buf: &mut Buffer,
+    area: Rect,
+    series: &[Ring<f32>],
+    cursor: Option<usize>,
+    theme: &Theme,
+    depth: ColorDepth,
+) {
     if area.width == 0 || area.height == 0 || series.is_empty() {
         return;
     }
@@ -185,16 +200,23 @@ pub fn heatmap(buf: &mut Buffer, area: Rect, series: &[Ring<f32>], cursor: Optio
             })
             .reduce(f32::max)
     };
-    let colour =
-        |v: Option<f32>| -> Rgb { v.map_or(theme.surface, |v| theme.heat.at((f64::from(v) / 100.0).powf(0.8))) };
+    let scale = |v: f32| (f64::from(v) / 100.0).powf(0.8);
+    let colour = |v: Option<f32>| -> Rgb { v.map_or(theme.surface, |v| theme.heat.at(scale(v))) };
     // Vertically centre the bands.
     let used_rows = bands.div_ceil(2);
     let top = area.y + ((area.height as usize - used_rows.min(area.height as usize)) / 2) as u16;
     for r in 0..used_rows.min(area.height as usize) {
         for c in 0..cols {
-            let upper = colour(value(2 * r, c));
-            let lower = if 2 * r + 1 < bands { colour(value(2 * r + 1, c)) } else { theme.surface };
+            let (upper, lower) = (value(2 * r, c), if 2 * r + 1 < bands { value(2 * r + 1, c) } else { None });
             let cell = &mut buf[(area.x + c as u16, top + r as u16)];
+            if depth == ColorDepth::Monochrome {
+                cell.set_char(upper.into_iter().chain(lower).reduce(f32::max).map_or(' ', |v| shade(scale(v))));
+                if cursor == Some(c) {
+                    cell.set_bg(theme.cursor.color());
+                }
+                continue;
+            }
+            let (upper, lower) = (colour(upper), colour(lower));
             cell.set_char('▀');
             cell.set_fg(upper.color());
             cell.set_bg(if cursor == Some(c) { lower.mix(theme.text, 0.35) } else { lower }.color());
@@ -231,8 +253,9 @@ pub fn gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient, trac
 /// A half-height bar with half-cell resolution: `▄` for whole cells, `▖`
 /// for the final half. Unlike full-height blocks, slim bars stacked in
 /// consecutive rows stay visually separate. The unfilled track is drawn in
-/// the same half-height glyph so filled and empty parts align.
-pub fn slim_gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient, track: Rgb) {
+/// the same half-height glyph so filled and empty parts align, or left blank
+/// if it has no colour.
+pub fn slim_gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient, track: Option<Rgb>) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -250,8 +273,10 @@ pub fn slim_gauge(buf: &mut Buffer, area: Rect, ratio: f64, gradient: &Gradient,
                 cell.set_fg(gradient.at((c as f64 + 0.25) / width as f64).color());
             }
             _ => {
-                cell.set_char('▄');
-                cell.set_fg(track.color());
+                if let Some(track) = track {
+                    cell.set_char('▄');
+                    cell.set_fg(track.color());
+                }
             }
         }
     }
@@ -381,7 +406,7 @@ mod tests {
     #[test]
     fn slim_gauge_has_half_cell_resolution() {
         let theme = Theme::nebula();
-        let buf = render(|b, a| slim_gauge(b, Rect { height: 1, ..a }, 0.32, &theme.load, theme.surface));
+        let buf = render(|b, a| slim_gauge(b, Rect { height: 1, ..a }, 0.32, &theme.load, Some(theme.surface)));
         assert_eq!(row(&buf, 0), "▄▄▖▄▄▄▄▄");
         assert_eq!(buf[(7, 0)].fg, theme.surface.color(), "track");
         assert_ne!(buf[(0, 0)].fg, theme.surface.color(), "fill");
@@ -394,7 +419,8 @@ mod tests {
         let mut b = Ring::with_capacity(8);
         a.extend([100.0; 8]);
         b.extend([0.0; 8]);
-        let buf = render(|buf, area| heatmap(buf, Rect { height: 1, ..area }, &[a, b], None, &theme));
+        let buf =
+            render(|buf, area| heatmap(buf, Rect { height: 1, ..area }, &[a, b], None, &theme, ColorDepth::TrueColor));
         let cell = &buf[(7, 0)];
         assert_eq!(cell.symbol(), "▀");
         assert_eq!(cell.fg, theme.heat.at(1.0).color());
