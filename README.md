@@ -28,7 +28,7 @@
 
 **omni** is a system monitor you can scrub in both directions. Step back up to ten minutes, and the processes, gauges and events of that second return. Press <kbd>→</kbd> at the live edge, and the cursor walks on into a forecast of the next 60 samples. It is for people who watch builds and servers from a terminal and ask what _just_ happened, and what comes next.
 
-Each forecast is a band meant to hold nine outcomes in ten, and a proof limits its misses on any data at all. Rewind, and omni draws the forecast it made at that moment over what then happened. It keeps 600 samples of every metric, names the program behind a jump in CPU use, and replays recorded sessions through the code that drew them live. Give it an earlier recording of the same job, and it lines the two up and shows what is different at any moment.
+Each forecast is a band meant to hold nine outcomes in ten, and a proof limits its misses on any data at all. Rewind, and omni draws the forecast it made at that moment over what then happened. It keeps 600 samples of every metric, names the program that rose the most when CPU use jumps, and replays recorded sessions through the code that drew them live. Give it an earlier recording of the same job, and it lines the two up and shows what is different at any moment.
 
 ```sh
 git clone https://github.com/667700996/Mk.03-Rust-SystemMonitor.git
@@ -146,7 +146,7 @@ _Most monitors forget a spike once it scrolls past; omni keeps the whole screen 
 
 - **The past is a first-class view.** Every sample stays in a ring under a sequence number that never changes, so the view can return to any retained moment while new samples arrive. A [time-travel test](crates/omni-tui/src/app/mod.rs) pins one moment and checks it while data keeps flowing.
 - **A forecast should answer for itself.** omni finds earlier moments that look like this one and draws what may follow as a band, not a line. Each miss widens the band, so its error rate is bounded whatever the data do. A [property test](crates/omni-core/src/forecast.rs) checks that bound on arbitrary series, and a second test on an adversary that sees every band before it moves.
-- **Unusual is relative.** omni scores each reading in standard deviations from a learned baseline. A spike is scored before it is learned, so it cannot hide in its own average. A [CPU-surge test](crates/omni-tui/src/app/events.rs#L204) checks that one jump raises one event, on its first sample.
+- **Unusual is relative.** omni scores each reading in standard deviations from a learned baseline. A spike is scored before it is learned, so it cannot hide in its own average. A [CPU-surge test](crates/omni-tui/src/app/events.rs#L213) checks that one jump raises one event, on its first sample.
 - **What you saw can be shown again.** Readings are rounded where they are collected, so a recording stores the numbers the screen used. The [replay-equivalence test](crates/omni-tui/tests/replay_equivalence.rs) records a session, replays it and compares snapshots, statistics, anomaly titles and screen text.
 
 <p align="right"><a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
@@ -1601,15 +1601,15 @@ comparison per sample.
 only in bidirectional mode and ignores noise. (Without a warm-up the second sample could already fire; the first never can.) The `SpikeDetector` doctest flags a 50-point jump that learning it first would hide. In `events.rs` only the CPU surge and memory pressure have
 tests of their own, but no test checks memory pressure's exact 90% threshold or its critical severity. Runaway core, download burst and thermal rise have none. The replay test's
 180-sample session raises only two download bursts and one CPU surge, and the test checks that a
-replayed session produces the same event titles, not that they are right. No test raises a runaway
-core or a thermal rise, and the synthetic hours on this page never raise a thermal rise. Nothing holds
+replayed session produces the same event titles, not that they are right. Demo sessions raise runaway cores
+in several tests, but none checks them. No test raises a thermal rise, and the synthetic hours on this page never raise a thermal rise. Nothing holds
 either the warm-up's length or the σ floor alone: cutting every warm-up to 2 samples, or removing the
-floor, still passes the suite; doing both fails three tests. With `--no-fail-fast` Cargo shows all three; otherwise it stops at the first failing test binary.
+floor, still passes the suite; doing both fails four tests. With `--no-fail-fast` Cargo shows all four; otherwise it stops at the first failing test binary.
 Shortening every refractory period, even to a quarter, also passes; only removing them fails two tests,
 `detects_cpu_surge_once_and_marks_chart` and `sustained_burst_reports_once`.
 
 **Limits.** Every constant in the detector table was set by hand, and every detector result on this page
-comes from the synthetic source; none has been checked against real telemetry
+comes from the synthetic source; on real telemetry only the cause of a surge has been looked at, on one Mac
 ([Known limits](#limit-detector-constants)).
 
 **Against a fixed alarm.** On this source the CPU-surge detector does no better than an alarm that
@@ -3075,12 +3075,12 @@ own thread or channel. _Held by:_ nothing automated; `Cargo.lock` lists no tokio
 - **Quantisation at the source.** _Why:_ a recording loses nothing the screen showed, so replay equals live, with rare exceptions ([Known limits](#replay-exceptions)). _Cost:_ values stored to 0.01% and 0.1&nbsp;°C. _Held by:_ replay equivalence, `roundtrip_is_bit_exact`, `records_what_it_emits` and `replays_frames_with_recorded_cadence`, which all fail if `quantize_pct` stops rounding.
 - **A sequence number as the cursor.** _Why:_ survives eviction and new samples. _Cost:_ a clamp on every read of the shown sample, and a re-seek when the cursor's own sample is evicted. _Held by:_ `evicted_cursor_is_clamped` and the state machine, for the clamp; nothing holds a paused cursor in place under eviction (see [Untested decisions](#untested-decisions)).
 - **Whole snapshots in the history.** _Why:_ any retained moment is drawn straight from its own snapshot, so the past and the present go through the same view code. _Cost:_ about 56&nbsp;B per process per retained sample, against about 4&nbsp;B in a delta-coded frame. _Held by:_ the history's type (`Ring<Arc<Snapshot>>`, [`history.rs`](crates/omni-tui/src/app/history.rs)) and `time_travel_pins_a_moment_while_data_keeps_flowing`.
-- **A forecast that is guarded, not trusted.** _Why:_ no model fits every machine, so the promise rests on counting misses, not on the model. _Cost:_ after a run of misses a band can grow to the whole scale, and on real load two unguarded methods scored the same. _Held by:_ `the_guarantee_survives_an_adversary_who_sees_every_band` and a property test on arbitrary series. Two tests hold the bands' narrowness, on a constant load and on a rhythm; nothing holds it on real load.
+- **A forecast that is guarded, not trusted.** _Why:_ no model fits every machine, so the promise rests on counting misses, not on the model. _Cost:_ after a run of misses a band can grow to the whole scale, and on real load two unguarded methods scored about the same. _Held by:_ `the_guarantee_survives_an_adversary_who_sees_every_band` and a property test on arbitrary series. Two tests hold the bands' narrowness, on a constant load and on a rhythm; nothing holds it on real load.
 - **Scoring before learning.** _Why:_ a spike cannot hide in its own baseline. _Cost:_ every sample is then learned, the flagged one included, so a level that stays high becomes the new baseline. A compile storm also widens each core's spread for tens of samples. _Held by:_ the `SpikeDetector` doctest, which flags a 50-point jump after calm samples, and `drops_need_bidirectional_mode`.
 - **Delta frames instead of a general compressor.** _Why:_ no dependency, frame-by-frame streaming, crash-safe tail. _Cost:_ no random access (a reader decodes from the start) and no resynchronisation: a damaged frame ends the readable stream. The file is still compressible: `gzip -9` halves the synthetic hour (1,279,255 to 646,101&nbsp;bytes) and `xz -9` takes it to 487,220 (the Mac recording was not compressed). _Held by:_ `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
 - **One `write_all` and flush per frame.** _Why:_ if omni crashes, at most one partial frame is left. _Cost:_ a syscall per sample. omni does
 not `fsync`, so a power loss or kernel panic can lose what the OS had not yet written. _Held by:_ no test directly; `truncated_recording_recovers_intact_frames` checks only the reader side, on a file cut short in memory.
-- **Hand-written widgets.** _Why:_ ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. _Cost:_ about 445 lines of widget code, plus about 920 lines of panel drawing and layout in `ui/mod.rs`. _Held by:_ 9 widget and 9 view unit tests, none of which holds the merge by maximum.
+- **Hand-written widgets.** _Why:_ ratatui's `Chart`, `Canvas` and `Sparkline` cannot shade a body under a Braille crest or merge neighbouring cores' heatmap rows by maximum. _Cost:_ about 495 lines of widget code, plus about 980 lines of panel drawing and layout in `ui/mod.rs`. _Held by:_ 9 widget and 15 view unit tests, none of which holds the merge by maximum.
 - **`(pid, start_time)` as identity.** _Why:_ a re-sort or a new process cannot redirect a signal or the selection, and PID reuse is caught
 unless it happens within the same second ([the PID-reuse limit](#signals-that-guard-against-pid-reuse)). _Cost:_ a start-time lookup before signalling. _Held by:_ `only_signals_the_original_process` for signals and `selection_follows_identity_across_resorts` for a re-sorted selection; nothing holds the selection against a reused PID.
 - **A `deep` profile, and no Miri.** _Why:_ release-speed runs that still trap on overflow and debug assertions; Miri checks for undefined behaviour, which forbidden `unsafe` rules out in omni's own code ([Continuous integration](#continuous-integration)). _Cost:_ a third build profile. _Held by:_ the CI [state-machine job](#the-reducer-under-random-abuse), which runs under it; nothing checks the profile's settings.
@@ -3095,7 +3095,7 @@ unless it happens within the same second ([the PID-reuse limit](#signals-that-gu
 - **Quantisation at the source.** Recordings are lossless for every integer field and for every percentage, load average and temperature below 65,536 ([Quantised at the source](#quantised-at-the-source)). `arbitrary_sessions_roundtrip` holds the codec's losslessness on values that are already quantised, for full process records only: no test reuses a PID with a new start time, parent or name.
 - **Whole snapshots in the history.** The Mac self-cost run's footprint grew by 31&nbsp;MiB, from 6.9 to 38&nbsp;MiB, while 600 samples of about 850 processes filled the history; the 56&nbsp;B model accounts for about 27&nbsp;MiB of it. The time-travel test checks the behaviour, not the representation.
 - **Scoring before learning.** A burst is flagged once and its remaining samples arrive in the refractory period. The widened spread is the main reason the runaway-core detector misses about two thirds of the 51 seed-1 runaways it is allowed to report. In experiments outside the repository, skipping just the flagged sample when learning changed nothing. Not learning any value above the threshold caught 44 of those 51, but a lasting change of level was then never learned and was reported again after every refractory period. `detects_cpu_surge_once_and_marks_chart` passes in either order. Nothing holds learning every sample: the suite also passes when values above the threshold are not learned ([Untested decisions](#untested-decisions)).
-- **Hand-written widgets.** The counts leave out tests, comments and blank lines: `widgets.rs` has 341, `omni-core`'s `braille.rs` 104, and the 920 are `view` and the `draw_*` functions. Merging by minimum passes the suite. SVG export is checked for determinism and, in two `svg.rs` tests, for escaping, `textLength` and the full and eighth blocks' rectangles. It is not checked against a stored image, for the half blocks or for `▖`.
+- **Hand-written widgets.** The counts leave out tests, comments and blank lines: `widgets.rs` has 392, `omni-core`'s `braille.rs` 104, and the 980 are `view` and the `draw_*` functions. Merging by minimum passes the suite. SVG export is checked for determinism and, in two `svg.rs` tests, for escaping, `textLength` and the full and eighth blocks' rectangles. It is not checked against a stored image, for the half blocks or for `▖`.
 
 </details>
 
@@ -3298,7 +3298,7 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 - **Which periods it knows.** 20 to 300 samples, seen at least twice. A slower rhythm is left to the twins, and one that drifts by a few samples has no period at all. Source: [`rhythm.rs`](crates/omni-core/src/rhythm.rs).
 - **Irregular load.** Where nothing repeats, the twins help little, and the usual range scores 8–10% better. The rhythm expert costs up to 2% there, and up to 4% when the gaps vary by ten samples.
-- **Memory.** On the real recordings, two unguarded one-line methods beat omni's memory bands.
+- **Memory.** On two of the three real recordings, two unguarded one-line methods beat omni's memory bands; on the third, one did.
 - **What the bound does not say.** It holds per horizon, counted from the start of the session, and the band keeps it by growing to the whole scale if it must. Sixty samples ahead, it allows 74 misses before it means much.
 - **Samples, not seconds.** The reach is 60 samples: a minute at 1&nbsp;Hz, 15&nbsp;s at 4&nbsp;Hz. A forecast learns from at most the last 600 samples, however long `--history` is.
 - **The program list.** It needs three separate similar episodes. On the Mac recordings it never beat "the same as now", so omni showed that instead.
@@ -3310,7 +3310,7 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 <br>
 
-- **Untested detectors.** Runaway core, download burst and thermal rise have no tests of their own. No test raises a runaway core or a thermal rise, and none shows the detector catching a reading a fixed threshold would miss. Source: [`events.rs`](crates/omni-tui/src/app/events.rs).
+- **Untested detectors.** Runaway core, download burst and thermal rise have no tests of their own. Demo sessions raise runaway cores in several tests, but none checks them; no test raises a thermal rise, and none shows the detector catching a reading a fixed threshold would miss. Source: [`events.rs`](crates/omni-tui/src/app/events.rs).
 - **Hand-set detector constants.** The detectors' spans (which also set their warm-ups), z thresholds, noise floors, refractory periods and fixed lines (the 60% runaway gate, the 90% critical line, the 90/85% memory band) are hand-set constants. They are not configurable and were not tuned on real telemetry (see [Anomaly detection](#anomaly-detection)). The Mac recording (32 frames) is shorter than the CPU detector's 45-sample warm-up, and the Mac runs that measured omni's own cost recorded only omni's own CPU time and memory, not its event journal. Source: [`events.rs`](crates/omni-tui/src/app/events.rs).
 - **Smaller anomalies after a storm.** After a compile storm the detectors' widened spread hides smaller anomalies. The runaway-core detector catches about a third of the planted runaways it is allowed to report (those with a sample whose total is under 60%, as [The synthetic workstation](#the-synthetic-workstation) explains). Source: [`events.rs`](crates/omni-tui/src/app/events.rs).
 - **The program a surge names.** It is the one that rose the most, which is not proof that it began it. Programs are told apart by name only. In a 4&nbsp;Hz recording of a Mac at work, all five listed surges were explained by less than half, because omni cannot read every process. Source: [`cause.rs`](crates/omni-tui/src/app/cause.rs).
@@ -3371,7 +3371,7 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 <br>
 
-- **Hand-run only on macOS.** The live terminal UI has been run by hand only on macOS. CI on Linux and Windows runs the test suite, which never enters raw mode or runs the event loop. [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) runs the binary only to print its version and help, export an SVG, reject two kinds of bad input and print an inspect summary of a clean and of a torn recording. The bad input is a file that is not a recording, and demo mode combined with replay.
+- **Hand-run only on macOS.** The live terminal UI has been run by hand only on macOS. CI on Linux and Windows runs the test suite, which never enters raw mode or runs the event loop. [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) runs only the binary's headless commands: version and help, SVG exports (with a forecast and with a comparison among them), the inspect summary of a clean and of a torn recording, a backtest and the refusal of bad input.
 - **The untested event loop.** Of the event loop, only the batching has a test. One draw per batch, the effects and the exit on a signal have none; the state machine drives the same reducer and view one message at a time. Source: [`runtime.rs`](crates/omni-tui/src/runtime.rs).
 - **The racing replay test.** The replay-equivalence test's exact frame count races the sampler's writer, so it can fail on a loaded machine (2 of 86 local runs). Source: [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs).
 - **Test gaps.** The `EwmStats` variance is tested only on constant input, so nothing checks that it forgets old samples. The view has no golden-image test, and no stored recording pins the file format's byte layout. The state-machine test never drives the signal flow or 24-bit colour. Several decisions are held by no test (see [Untested decisions](#untested-decisions)). Source: [`tests/`](crates/omni-tui/tests).
@@ -3576,6 +3576,7 @@ Released under the [MIT License](LICENSE), © 2025 [Hwan](https://github.com/667
   [cargo-fuzz](https://crates.io/crates/cargo-fuzz).
 - **Fonts.** The README artwork uses glyph outlines from
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font License 1.1).
+- **Contact.** [hwan@onnuripg.com](mailto:hwan@onnuripg.com)
 
 <p align="right"><a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 

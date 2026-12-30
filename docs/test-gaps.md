@@ -23,9 +23,9 @@ Each entry is a change after which every test still passed.
 
 - **Detectors and events.**
   - A detector **not** learning values above its threshold, as no test holds one at a changed level past its refractory period.
-  - Every detector's warm-up cut to 2 samples (on its own; with the σ floor also removed, three tests fail).
+  - Every detector's warm-up cut to 2 samples (on its own; with the σ floor also removed, four tests fail).
   - The σ floor removed (on its own).
-  - Every CPU surge marked critical, as the one surge test peaks at 97%.
+  - Every CPU surge marked critical, as the one test of a surge's severity peaks at 97%.
   - Every refractory period shortened, even to a quarter (only removing them fails two tests).
   - The detectors skipped while paused, so anomalies during a pause would be lost.
   - The per-core detectors not rebuilt when the core count changes.
