@@ -1,13 +1,15 @@
 //! Commands that run without a terminal UI: SVG export and recording analysis.
 
 use crate::app::events::{EventLog, Severity};
-use crate::app::{Config, Model, Msg};
+use crate::app::laws::Trial;
+use crate::app::{Config, Effect, Model, Msg};
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState, svg};
 use anyhow::{Context, Result};
 use omni_collect::Source;
 use omni_collect::recording::{RecordingReader, Tail};
 use omni_core::fmt::{Bytes, Rate, Uptime};
+use omni_core::law::Law;
 use omni_core::{P2Quantile, SlidingMax, Welford};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -32,7 +34,10 @@ pub fn render_svg(mut source: Box<dyn Source>, shot: Shot, theme: &Theme, config
     let mut model = Model::new(source.host().clone(), source.kind(), config);
     for _ in 0..shot.frames {
         let Some(snapshot) = source.sample() else { break };
-        model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+        if let Some(Effect::Hold(hold)) = model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None }) {
+            let answer = source.hold(&hold.keys, hold.limit);
+            model.update(Msg::Held(answer));
+        }
     }
     // No frame times are fed in: a headless render has no terminal to time,
     // and inventing numbers would make the picture lie. The header omits them.
@@ -155,6 +160,23 @@ pub fn inspect(path: &Path) -> Result<String> {
         let _ = writeln!(out, "    … and {more} more");
     }
     Ok(out)
+}
+
+/// Judges a recording by `laws`: how many of them it broke, and a printable report.
+pub fn check(path: &Path, laws: Vec<Law>) -> Result<(usize, String)> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut reader = RecordingReader::new(bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    let mut trial = Trial::new(laws);
+    for s in reader.by_ref() {
+        trial.take(&s);
+    }
+    anyhow::ensure!(trial.samples() > 0, "{}: there is no sample to judge", path.display());
+    let (broken, report) = trial.close();
+    let tail = match reader.tail() {
+        Some(Tail::Clean) | None => "",
+        Some(_) => "warning: the recording is damaged at its end; what could be read was judged\n",
+    };
+    Ok((broken, format!("{} · {report}{tail}", path.display())))
 }
 
 #[cfg(test)]

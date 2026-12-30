@@ -44,6 +44,23 @@ impl ExitSignals {
     }
 }
 
+/// Makes this process outlive the signals that would end it, for as long as it has
+/// somebody to let go of.
+#[cfg(unix)]
+pub fn withstand() -> io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    for signal in [SIGTERM, SIGHUP, SIGINT] {
+        signal_hook::flag::register(signal, std::sync::Arc::default())?;
+    }
+    Ok(())
+}
+
+/// There are no such signals here.
+#[cfg(not(unix))]
+pub fn withstand() -> io::Result<()> {
+    Ok(())
+}
+
 /// Ends the process as `signal` does by default, so that a parent process sees
 /// the signal and not an ordinary exit.
 #[cfg(unix)]

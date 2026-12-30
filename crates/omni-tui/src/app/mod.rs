@@ -18,17 +18,23 @@
 
 pub mod cause;
 pub mod events;
+pub mod experiment;
 pub mod history;
+pub mod laws;
 pub mod outlook;
 pub mod procs;
 pub mod reference;
 
 use events::{EventLog, Severity};
+use experiment::{Experiment, Hold, SLOWEST, State, Subject};
 use history::History;
+use laws::Laws;
+use omni_collect::hold::HoldError;
 use omni_collect::signal::{Outcome, Termination};
 use omni_collect::{HostInfo, ProcessKey, RecordingStats, Snapshot, SourceKind};
-use omni_core::P2Quantile;
+use omni_core::{P2Quantile, Pcg32};
 use omni_core::forecast::HORIZON;
+use omni_core::law::Law;
 use outlook::Outlook;
 use procs::{ProcessView, SortKey};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -58,8 +64,67 @@ pub enum Mode {
     Search,
     /// Awaiting confirmation to signal a process.
     Confirm(KillTarget),
+    /// Awaiting confirmation to experiment on a process.
+    Try(Subject),
     /// The help overlay.
     Help,
+    /// Writing a law.
+    Law(LawPrompt),
+}
+
+/// A law while it is being written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LawPrompt {
+    /// The text so far.
+    pub text: String,
+    /// What it would mean, or what is wrong with it.
+    pub answer: String,
+    /// How it was read, where that takes parentheses to say.
+    pub reading: Option<String>,
+    /// Whether it can be laid down as it stands.
+    pub ready: bool,
+}
+
+impl LawPrompt {
+    /// Tries the text on the past.
+    fn consider(&mut self, history: &History, laws: usize) {
+        self.ready = false;
+        self.reading = None;
+        self.answer = if let Some(which) = repealed(&self.text, laws) {
+            self.ready = !which.is_empty();
+            if which.is_empty() { "there is no such law" } else { "repeals it" }.to_owned()
+        } else {
+            match laws::read(&self.text) {
+                Ok(law) => {
+                    self.ready = true;
+                    let whole = law.to_string();
+                    self.reading = whole.contains('(').then_some(whole);
+                    let past = laws::watch(law, history);
+                    let ((tested, broken), times) = (past.score(), past.times_broken());
+                    match (tested, broken) {
+                        _ if !past.remarks().is_empty() => past.remarks().join("; "),
+                        (0, _) => "never tested in the samples kept".to_owned(),
+                        (_, 0) => format!("held at all {tested} samples it was tested at"),
+                        _ => format!("held at {} of {tested} samples, broken {times}×", tested - broken),
+                    }
+                }
+                Err(_) if self.text.trim().is_empty() => {
+                    "for example: cpu > 80 for 5s -> cpu < 50 within 30s".to_owned()
+                }
+                Err(e) => e,
+            }
+        };
+    }
+}
+
+/// "drop 2" and "drop all" repeal laws, which are none if there is no such law.
+fn repealed(text: &str, laws: usize) -> Option<std::ops::Range<usize>> {
+    let which = text.trim().strip_prefix("drop ")?.trim();
+    if which == "all" {
+        return Some(0..laws);
+    }
+    let n: usize = which.parse().ok()?;
+    Some(if (1..=laws).contains(&n) { n - 1..n } else { 0..0 })
 }
 
 /// Inputs to [`Model::update`].
@@ -82,12 +147,16 @@ pub enum Msg {
     Rendered(Duration),
     /// The result of an [`Effect::Signal`].
     Signalled(KillTarget, Termination, Outcome),
+    /// The sampler's answer to an [`Effect::Hold`].
+    Held(Result<usize, HoldError>),
     /// The user clicked a process row.
     SelectRow(usize),
     /// The user scrolled the process table.
     Scroll(isize),
     /// The user clicked a chart at this sequence number.
     Seek(u64),
+    /// The user scrolled a chart by this many dots.
+    Step(i64),
     /// Periodic wake-up (expires transient messages).
     Tick,
 }
@@ -99,6 +168,8 @@ pub enum Effect {
     SetInterval(Duration),
     /// Deliver a signal.
     Signal(KillTarget, Termination),
+    /// Pause processes for a moment, or let them go.
+    Hold(Hold),
     /// Exit.
     Quit,
 }
@@ -156,6 +227,14 @@ pub struct Config {
     pub ahead: u16,
     /// A recording to compare a replay with.
     pub reference: Option<Arc<Reference>>,
+    /// Laws to hold the machine to from the start.
+    pub laws: Vec<Law>,
+    /// Start with charts of `2^zoom` samples a dot.
+    pub zoom: u32,
+    /// Experiment on the program of this name or PID as soon as it runs.
+    pub attempt: Option<String>,
+    /// Decides which half of a pair comes first in experiments.
+    pub coin: u64,
 }
 
 impl Default for Config {
@@ -171,6 +250,10 @@ impl Default for Config {
             forecast: true,
             ahead: 0,
             reference: None,
+            laws: Vec::new(),
+            zoom: 0,
+            attempt: None,
+            coin: 0,
         }
     }
 }
@@ -194,12 +277,22 @@ pub struct Model {
     pub mode: Mode,
     /// Time-travel cursor (a sequence number); `None` follows live data.
     pub cursor: Option<u64>,
+    /// Charts show `2^zoom` samples a dot.
+    pub zoom: u32,
     /// The newest sample the charts show: it stands still while paused.
     edge: u64,
     /// Forecasts, unless they are switched off.
     pub outlook: Option<Outlook>,
     /// The recording a replay is compared with.
     pub reference: Option<Arc<Reference>>,
+    /// The laws in force.
+    pub laws: Laws,
+    /// The experiment that is being made, or the last one.
+    pub experiment: Option<Experiment>,
+    /// Show the experiment.
+    pub card: bool,
+    attempt: Option<String>,
+    coin: Pcg32,
     /// Show how the programs differ from the reference, not the selected process.
     pub versus: bool,
     /// How far past the newest sample the user has scrubbed.
@@ -229,7 +322,10 @@ impl Model {
         }
         let procs = ProcessView::new(config.tree, config.sort);
         let history = History::new(config.history);
+        let mut laws = Laws::default();
+        config.laws.iter().for_each(|law| laws.add(law.clone(), &history));
         Self {
+            laws,
             host,
             source,
             interval: config.interval,
@@ -242,7 +338,12 @@ impl Model {
             events,
             mode: Mode::Normal,
             cursor: None,
+            zoom: config.zoom,
             edge: 0,
+            experiment: None,
+            card: false,
+            attempt: config.attempt.clone(),
+            coin: Pcg32::new(config.coin, 0xC014),
             theme: config.theme,
             theme_count: config.theme_count.max(1),
             flash: None,
@@ -326,14 +427,16 @@ impl Model {
         self.rebuild_rows();
     }
 
-    fn step_cursor(&mut self, delta: i64) {
+    /// Moves by dots of the charts: to the busiest moment of the one that is `dots` away.
+    fn step_cursor(&mut self, dots: i64) {
         let Some(latest) = self.history.latest_seq() else { return };
         let from = self.cursor.unwrap_or(latest);
-        if from < latest {
+        if from < latest || (dots < 0 && self.ahead() == 0 && latest > 0) {
             // Long strides stop at the present, whichever side they come from.
-            self.seek(Some(from.saturating_add_signed(delta).min(latest)));
+            self.seek(self.history.step(from, self.scale(), dots));
             return;
         }
+        let delta = dots << self.zoom;
         let ahead = self.ahead() as i64;
         if ahead == 0 && delta > 0 && self.outlook.is_some() && !self.foreseeable() {
             self.flash(Severity::Info, "no forecast yet — it needs 30 samples");
@@ -345,6 +448,24 @@ impl Model {
         if delta < 0 && ahead == 0 && self.cursor.is_none() {
             // Stepping back from live on a one-sample history still pauses.
             self.cursor = Some(latest);
+        }
+    }
+
+    /// The zoom of the charts: the one chosen or, back where samples are only remembered in larger groups, theirs.
+    #[must_use]
+    pub fn scale(&self) -> u32 {
+        let past = self.cursor.and_then(|_| self.shown_seq());
+        past.map_or(self.zoom, |seq| self.history.resolution(seq).max(self.zoom))
+    }
+
+    /// Doubles or halves how many samples a dot of the charts stands for.
+    fn set_zoom(&mut self, zoom: u32) {
+        // Any further, and all there is would be a few dots.
+        let most = (self.history.latest_seq().unwrap_or(0) / 48).checked_ilog2().map_or(0, |z| z + 1);
+        if zoom > self.zoom && zoom > most {
+            self.flash(Severity::Info, "that is everything since the first sample");
+        } else {
+            self.zoom = zoom;
         }
     }
 
@@ -364,6 +485,10 @@ impl Model {
             self.flash(Severity::Info, "replay runs at its recorded cadence (use --speed)");
             return None;
         }
+        if self.experimenting() {
+            self.flash(Severity::Info, "the interval stays as it is during an experiment");
+            return None;
+        }
         let ms = self.interval.as_millis() as u64;
         let next = if up {
             INTERVALS_MS.iter().copied().find(|&p| p > ms).unwrap_or(ms)
@@ -376,6 +501,65 @@ impl Model {
         self.interval = Duration::from_millis(next);
         self.flash(Severity::Info, format!("sampling every {}", fmt_interval(self.interval)));
         Some(Effect::SetInterval(self.interval))
+    }
+
+    /// Whether an experiment is being made.
+    #[must_use]
+    pub fn experimenting(&self) -> bool {
+        self.experiment.as_ref().is_some_and(Experiment::is_running)
+    }
+
+    /// The process that an experiment would be about, or why there can be none now.
+    fn subject(&self) -> Result<Subject, String> {
+        if self.source == SourceKind::Replay {
+            return Err("what is past cannot be experimented on".into());
+        }
+        if self.experimenting() {
+            return Err("one experiment at a time — E ends this one".into());
+        }
+        if self.paused() || self.ahead() > 0 {
+            return Err("resume live view (space) before an experiment".into());
+        }
+        if self.interval > SLOWEST {
+            return Err(format!("experiments need a sample every {} or faster (press -)", fmt_interval(SLOWEST)));
+        }
+        let (Some(key), Some(shot)) = (self.procs.selected(), self.shown()) else {
+            return Err("select a process first".into());
+        };
+        Subject::choose(shot, key, self.host.observer_pid)
+    }
+
+    fn begin_experiment(&mut self, subject: Subject) -> Option<Effect> {
+        let (seq, shot) = (self.history.latest_seq()?, Arc::clone(self.history.latest()?));
+        self.note(Severity::Info, "Experiment begun", format!("what does {} cause?", subject.name));
+        let (experiment, hold) = Experiment::begin(subject, seq, &shot, self.interval, &mut self.coin);
+        self.experiment = Some(experiment);
+        self.card = true;
+        hold.map(Effect::Hold)
+    }
+
+    /// Tells how the experiment ended, if `hold` is what it left behind.
+    fn conclude(&mut self, hold: Option<Hold>) -> Option<Effect> {
+        let name = self.experiment.as_ref().map(|e| Arc::clone(&e.subject().name))?;
+        match self.experiment.as_ref()?.state() {
+            State::Running => {}
+            State::Done(found) => {
+                let verdict = found.verdict();
+                self.note(Severity::Info, "Experiment made", format!("{name} {verdict}"));
+            }
+            State::Ended(why) => {
+                let why = why.clone();
+                self.flash(Severity::Warn, format!("experiment given up — {why}"));
+                self.note(Severity::Warn, "Experiment given up", why);
+            }
+        }
+        hold.map(Effect::Hold)
+    }
+
+    /// Writes an event of omni's own into the journal.
+    fn note(&mut self, severity: Severity, title: &str, detail: String) {
+        let at = self.history.latest().map_or(0, |s| s.timestamp_ms);
+        self.events.push(self.history.latest_seq().unwrap_or(0), at, severity, title, detail);
     }
 
     /// The reducer: applies `msg` and returns the side effect it requires, if any.
@@ -398,6 +582,12 @@ impl Model {
                     outlook.observe(seq, &self.history);
                 }
                 self.events.observe(seq, &snapshot);
+                for (i, found) in self.laws.observe(&snapshot) {
+                    let watched = &self.laws.list()[i];
+                    let detail = format!("{} · {}", watched.explain(&found.worst), watched.law().text());
+                    let title = format!("Law {} broken", i + 1);
+                    self.events.push(seq, snapshot.timestamp_ms, Severity::Crit, title, detail);
+                }
                 self.recording = recording;
                 if self.cursor.is_none() {
                     self.procs.rebuild(&snapshot);
@@ -407,7 +597,7 @@ impl Model {
                         self.seek(Some(c));
                     }
                 }
-                None
+                self.experiment_on(seq, &snapshot)
             }
             Msg::SourceFinished => {
                 self.finished = true;
@@ -459,6 +649,10 @@ impl Model {
                 self.flash(severity, text);
                 None
             }
+            Msg::Held(answer) => {
+                let hold = self.experiment.as_mut()?.held(&answer)?;
+                self.conclude(Some(hold))
+            }
             Msg::SelectRow(i) => {
                 if let Some(s) = self.shown().cloned() {
                     self.procs.select_index(i, &s);
@@ -470,7 +664,17 @@ impl Model {
                 None
             }
             Msg::Seek(seq) => {
-                self.seek(Some(seq));
+                let (latest, zoom) = (self.history.latest_seq().unwrap_or(0), self.scale());
+                // A dot of many samples leads to its busiest one. The last dot of a paused chart may have grown since.
+                let whole = zoom > 0 && seq < latest && seq >> zoom != self.edge >> zoom;
+                self.seek(if whole { self.history.busiest(zoom, seq >> zoom) } else { Some(seq) });
+                if whole && self.shown_seq().is_some_and(|shown| shown >> zoom != seq >> zoom) {
+                    self.flash(Severity::Info, "the nearest moment that is kept whole");
+                }
+                None
+            }
+            Msg::Step(dots) => {
+                self.step_cursor(dots);
                 None
             }
             Msg::Tick => {
@@ -480,6 +684,27 @@ impl Model {
                         self.flash = None;
                     }
                 }
+                None
+            }
+        }
+    }
+
+    /// Lets the experiment have a new sample, or begins the one asked for at the start.
+    fn experiment_on(&mut self, seq: u64, shot: &Snapshot) -> Option<Effect> {
+        if let Some(experiment) = self.experiment.as_mut().filter(|e| e.is_running()) {
+            let hold = experiment.observe(seq, shot, self.interval);
+            return if experiment.is_running() { hold.map(Effect::Hold) } else { self.conclude(hold) };
+        }
+        let text = self.attempt.take()?;
+        let Some(key) = Subject::find(shot, &text) else {
+            self.flash(Severity::Info, format!("the experiment waits for {text}"));
+            self.attempt = Some(text);
+            return None;
+        };
+        match Subject::choose(shot, key, self.host.observer_pid) {
+            Ok(subject) => self.begin_experiment(subject),
+            Err(why) => {
+                self.flash(Severity::Warn, why);
                 None
             }
         }
@@ -495,9 +720,24 @@ impl Model {
         match self.mode.clone() {
             Mode::Search => self.on_search_key(key),
             Mode::Confirm(target) => self.on_confirm_key(key, target),
+            Mode::Try(subject) => match key.code {
+                KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
+                    self.mode = Mode::Normal;
+                    self.begin_experiment(subject)
+                }
+                KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => {
+                    self.mode = Mode::Normal;
+                    None
+                }
+                _ => None,
+            },
             Mode::Help => {
                 self.mode = Mode::Normal;
                 matches!(key.code, KeyCode::Char('q')).then_some(Effect::Quit)
+            }
+            Mode::Law(prompt) => {
+                self.on_law_key(key, prompt);
+                None
             }
             Mode::Normal => self.on_normal_key(key),
         }
@@ -511,18 +751,13 @@ impl Model {
                 self.mode = Mode::Normal;
                 query.clear();
             }
-            KeyCode::Backspace => {
-                query.pop();
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => query.clear(),
-            KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                let trimmed = query.trim_end().len();
-                query.truncate(query[..trimmed].rfind(' ').map_or(0, |i| i + 1));
-            }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => query.push(c),
             KeyCode::Down => self.move_selection(1),
             KeyCode::Up => self.move_selection(-1),
-            _ => return None,
+            _ => {
+                if !edit_line(&mut query, key) {
+                    return None;
+                }
+            }
         }
         if query != self.procs.query() {
             self.procs.set_query(query);
@@ -532,6 +767,65 @@ impl Model {
             }
         }
         None
+    }
+
+    fn on_law_key(&mut self, key: KeyEvent, mut prompt: LawPrompt) {
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                return;
+            }
+            KeyCode::Enter if prompt.text.trim().is_empty() => {
+                self.mode = Mode::Normal;
+                return;
+            }
+            KeyCode::Enter if prompt.ready => {
+                self.mode = Mode::Normal;
+                if let Some(which) = repealed(&prompt.text, self.laws.list().len()) {
+                    which.rev().for_each(|i| drop(self.laws.remove(i)));
+                } else if let Ok(law) = laws::read(&prompt.text) {
+                    self.laws.add(law, &self.history);
+                }
+                return;
+            }
+            _ => {
+                if !edit_line(&mut prompt.text, key) {
+                    return;
+                }
+            }
+        }
+        prompt.consider(&self.history, self.laws.list().len());
+        self.mode = Mode::Law(prompt);
+    }
+
+    /// Goes to the last break of law `i` before the moment on display, or else to its newest. Of a break from long ago
+    /// there may be no whole moment left; then it is the nearest one.
+    fn visit_break(&mut self, i: usize) {
+        let Some(law) = self.laws.list().get(i) else {
+            let text = if i == 0 {
+                "no laws yet — press : to write one".to_owned()
+            } else {
+                format!("there is no law {}", i + 1)
+            };
+            return self.flash(Severity::Info, text);
+        };
+        let shown = self.shown_seq().unwrap_or(0);
+        let moment = |b: &laws::Break| {
+            let tries = [b.seq, b.seq + b.samples / 2, b.seq + b.samples - 1].map(|seq| self.history.clamp_seq(seq));
+            let within = |seq: &u64| (b.seq..b.seq + b.samples).contains(seq);
+            tries.into_iter().flatten().find(within).map(|seq| (seq, true)).or(tries[0].map(|seq| (seq, false)))
+        };
+        let mut moments = law.breaks().iter().rev().filter_map(moment);
+        let newest = moments.clone().next();
+        match moments.find(|&(seq, _)| self.cursor.is_some() && seq < shown).or(newest) {
+            Some((seq, within)) => {
+                self.seek(Some(seq));
+                if !within {
+                    self.flash(Severity::Info, "the nearest moment that is kept whole");
+                }
+            }
+            None => self.flash(Severity::Info, format!("law {} has not been broken", i + 1)),
+        }
     }
 
     fn on_confirm_key(&mut self, key: KeyEvent, target: KillTarget) -> Option<Effect> {
@@ -561,6 +855,12 @@ impl Model {
                 }
             }
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help,
+            KeyCode::Char(':') => {
+                let mut prompt = LawPrompt::default();
+                prompt.consider(&self.history, self.laws.list().len());
+                self.mode = Mode::Law(prompt);
+            }
+            KeyCode::Char(n @ '1'..='9') => self.visit_break(n as usize - '1' as usize),
             KeyCode::Char('/') => {
                 // There is a table to search in the present and the past only.
                 self.ahead = 0;
@@ -603,6 +903,9 @@ impl Model {
                 self.ahead = 0;
                 self.flash(Severity::Info, if self.outlook.is_some() { "forecast on" } else { "forecast off" });
             }
+            KeyCode::Char('z') => self.set_zoom(self.zoom + 1),
+            KeyCode::Char('Z') => self.set_zoom(self.zoom.saturating_sub(1)),
+            KeyCode::Char('0') => self.set_zoom(0),
             KeyCode::Char('d') => self.visit_twin(),
             KeyCode::Char('v') if self.reference.is_some() => self.versus = !self.versus,
             KeyCode::Char('v') => self.flash(Severity::Info, "nothing to compare with — see --against"),
@@ -614,6 +917,21 @@ impl Model {
             KeyCode::End => self.seek(None),
             KeyCode::Char('+' | '=') => return self.adjust_interval(true),
             KeyCode::Char('-' | '_') => return self.adjust_interval(false),
+            KeyCode::Char('e') => match self.subject() {
+                Ok(subject) => self.mode = Mode::Try(subject),
+                Err(why) => self.flash(Severity::Warn, why),
+            },
+            KeyCode::Char('E') => {
+                if self.experimenting() {
+                    let hold = self.experiment.as_mut()?.end("you ended it".to_owned());
+                    return self.conclude(hold);
+                }
+                if self.experiment.is_some() {
+                    self.card = !self.card;
+                } else {
+                    self.flash(Severity::Info, "no experiment yet — e makes one with the selected process");
+                }
+            }
             KeyCode::Char('x' | 'X' | 'K') | KeyCode::Delete => {
                 if self.source != SourceKind::Live {
                     self.flash(Severity::Warn, format!("signals are disabled in {} mode", self.source.label()));
@@ -629,6 +947,24 @@ impl Model {
         }
         None
     }
+}
+
+/// Applies a key to a line of text. Returns whether it was one for editing.
+fn edit_line(line: &mut String, key: KeyEvent) -> bool {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Backspace => {
+            line.pop();
+        }
+        KeyCode::Char('u') if control => line.clear(),
+        KeyCode::Char('w') if control => {
+            let trimmed = line.trim_end().len();
+            line.truncate(line[..trimmed].rfind(' ').map_or(0, |i| i + 1));
+        }
+        KeyCode::Char(c) if !control => line.push(c),
+        _ => return false,
+    }
+    true
 }
 
 /// `250ms`, `1s`, `2.5s`.
@@ -815,6 +1151,34 @@ mod tests {
     }
 
     #[test]
+    fn a_spike_from_long_ago_is_seen_when_zoomed_out_and_can_be_visited() {
+        let mut m = Model::new(HostInfo::default(), SourceKind::Live, &Config::default());
+        for i in 0..3_000 {
+            m.update(sample(if i == 700 { 99.0 } else { 5.0 }, vec![]));
+        }
+        assert!(m.history.first_seq() > 700);
+        for _ in 0..12 {
+            key(&mut m, KeyCode::Char('z'));
+        }
+        assert_eq!(m.zoom, 6, "64 samples a dot, 47 dots");
+        assert!(m.flash.as_ref().unwrap().text.contains("everything"));
+        assert_eq!(m.history.cpu.dot(6, 700 >> 6, u64::MAX).unwrap().max, 99.0);
+        m.update(Msg::Seek((700 >> 6) * 64 + 63));
+        assert_eq!((m.cursor, m.shown().unwrap().cpu.total), (Some(700), 99.0));
+        // Each step is a dot, to either side, and there is an end to both.
+        key(&mut m, KeyCode::Left);
+        assert!(m.cursor.unwrap() < 640);
+        for code in [KeyCode::Right, KeyCode::Right] {
+            key(&mut m, code);
+        }
+        assert!((704..768).contains(&m.cursor.unwrap()), "{:?}", m.cursor);
+        key(&mut m, KeyCode::Char('0'));
+        assert_eq!((m.zoom, m.paused()), (0, true));
+        let steps = (0..400).take_while(|_| key(&mut m, KeyCode::Char('L')).is_none() && m.paused()).count();
+        assert!(!m.paused() && steps < 240, "and back in the present, ten samples or more at a time: {steps}");
+    }
+
+    #[test]
     fn evicted_cursor_is_clamped() {
         let mut m = Model::new(HostInfo::default(), SourceKind::Live, &Config { history: 3, ..Config::default() });
         for i in 0..3 {
@@ -825,8 +1189,9 @@ mod tests {
         for i in 3..6 {
             m.update(sample(i as f32, vec![]));
         }
-        assert_eq!(m.cursor, Some(3));
-        assert_eq!(m.shown().unwrap().cpu.total, 3.0);
+        // Samples 0 and 1 are no longer kept one by one: the busier one stands for both.
+        assert_eq!(m.cursor, Some(1));
+        assert_eq!(m.shown().unwrap().cpu.total, 1.0);
     }
 
     #[test]
@@ -876,5 +1241,94 @@ mod tests {
         assert_eq!(fmt_interval(Duration::from_millis(250)), "250ms");
         assert_eq!(fmt_interval(Duration::from_secs(2)), "2s");
         assert_eq!(fmt_interval(Duration::from_millis(2500)), "2.5s");
+    }
+
+    fn type_line(m: &mut Model, text: &str) {
+        text.chars().for_each(|c| assert_eq!(key(m, KeyCode::Char(c)), None));
+    }
+
+    #[test]
+    fn a_law_is_tried_on_the_past_while_it_is_written() {
+        let mut m = model(SourceKind::Live);
+        for i in 0..40 {
+            m.update(sample(if (10..15).contains(&i) { 95.0 } else { 20.0 }, vec![proc(1, "cc", 5.0)]));
+        }
+        key(&mut m, KeyCode::Char(':'));
+        type_line(&mut m, "cpu < 9");
+        let answer = |m: &Model| match &m.mode {
+            Mode::Law(prompt) => (prompt.ready, prompt.answer.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(answer(&m), (true, "held at 0 of 40 samples, broken 1×".to_owned()));
+        type_line(&mut m, "0");
+        assert_eq!(answer(&m), (true, "held at 35 of 40 samples, broken 1×".to_owned()));
+        type_line(&mut m, " fro");
+        assert!(!answer(&m).0);
+        // An unfinished law cannot be laid down, and q is a letter here.
+        assert_eq!((key(&mut m, KeyCode::Enter), key(&mut m, KeyCode::Char('q'))), (None, None));
+        assert!(matches!(m.mode, Mode::Law(_)));
+        m.update(Msg::Key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL)));
+        key(&mut m, KeyCode::Enter);
+        assert_eq!((m.mode.clone(), m.laws.list().len()), (Mode::Normal, 1));
+
+        // The next break is news.
+        let events = m.events.events().len();
+        m.update(sample(97.0, vec![]));
+        m.update(sample(98.0, vec![]));
+        let news: Vec<_> = m.events.events().iter().skip(events).filter(|e| e.title == "Law 1 broken").collect();
+        assert_eq!((news.len(), news[0].severity, news[0].seq), (1, Severity::Crit, 40));
+        assert!(news[0].detail.starts_with("cpu was 97, not < 90"), "{}", news[0].detail);
+
+        for (text, answer_now, left) in [("drop 2", "there is no such law", 1), ("drop 1", "repeals it", 0)] {
+            key(&mut m, KeyCode::Char(':'));
+            type_line(&mut m, text);
+            assert_eq!(answer(&m).1, answer_now);
+            key(&mut m, KeyCode::Enter);
+            key(&mut m, KeyCode::Esc);
+            assert_eq!(m.laws.list().len(), left, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_digit_walks_back_through_the_breaks_of_a_law() {
+        let mut m = model(SourceKind::Live);
+        m.laws.add(Law::parse("cpu < 50").unwrap(), &m.history);
+        m.laws.add(Law::parse("mem < 50").unwrap(), &m.history);
+        for i in 0..60 {
+            m.update(sample(if i % 20 >= 17 { 95.0 } else { 20.0 }, vec![]));
+        }
+        let mut visits = Vec::new();
+        for _ in 0..4 {
+            key(&mut m, KeyCode::Char('1'));
+            visits.push(m.cursor);
+        }
+        assert_eq!(visits, [Some(57), Some(37), Some(17), Some(57)]);
+        let kept = m.history.capacity() as u64;
+        for _ in 0..kept - 60 + 38 {
+            m.update(sample(20.0, vec![]));
+        }
+        assert_eq!(m.history.first_seq(), 38);
+        let mut visits = Vec::new();
+        for _ in 0..3 {
+            key(&mut m, KeyCode::Char('1'));
+            visits.push(m.cursor);
+        }
+        assert_eq!(visits, [Some(37), Some(17), Some(57)], "seen or forgotten, a break can be visited");
+        for _ in 0..400 {
+            m.update(sample(20.0, vec![]));
+        }
+        // By now not every sample is kept whole, but the busiest ones are.
+        let mut visits = Vec::new();
+        for _ in 0..3 {
+            key(&mut m, KeyCode::Char('1'));
+            visits.push(m.cursor.unwrap());
+        }
+        visits.sort_unstable();
+        assert!(visits.iter().zip([17..20, 37..40, 57..60]).all(|(seq, broken)| broken.contains(seq)), "{visits:?}");
+        assert_eq!(m.shown().unwrap().cpu.total, 95.0);
+        key(&mut m, KeyCode::Char('2'));
+        assert!(m.flash.as_ref().unwrap().text.contains("law 2 has not been broken"));
+        key(&mut m, KeyCode::Char('3'));
+        assert!(m.flash.as_ref().unwrap().text.contains("no law 3"));
     }
 }

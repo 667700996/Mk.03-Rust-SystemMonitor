@@ -11,6 +11,8 @@
 
 use omni_collect::recording::encode_all;
 use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
+use omni_core::Law;
+use omni_tui::app::laws::Standing;
 use omni_tui::app::reference::Reference;
 use omni_tui::app::{Config, Effect, Mode, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
@@ -36,7 +38,7 @@ fn key_code() -> impl Strategy<Value = KeyCode> {
     prop_oneof![
         4 => prop::sample::select(vec![
             'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
-            '+', '-', 'T', 'a', 'r', 'u', 'q', 'f', 'd', 'v',
+            '+', '-', 'T', 'a', 'r', 'u', 'q', 'f', 'd', 'v', ':', '1', '2', '3', '<', '>', 'z', 'z', 'Z', '0',
         ])
         .prop_map(KeyCode::Char),
         2 => prop::sample::select(vec![
@@ -74,6 +76,8 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
         prop_assert!(edge <= latest && (m.cursor.is_some() || edge == latest));
         prop_assert!(m.cursor.is_none_or(|c| c <= edge && edge - c < span as u64));
     }
+    // However far charts are zoomed out, there is something on them.
+    prop_assert!(m.zoom == 0 || m.history.latest_seq().unwrap_or(0) >> m.zoom >= 24);
     // The future is only entered from the newest sample, with a forecast in hand.
     prop_assert!(m.ahead() <= omni_core::forecast::HORIZON);
     if m.ahead() > 0 {
@@ -92,6 +96,19 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
         }
         (None, None) => prop_assert!(rows.is_empty() || m.shown().is_none()),
         other => prop_assert!(false, "index and key disagree: {other:?}"),
+    }
+    // Every retained sample has a standing before every law, and only the last ones are open.
+    for law in m.laws.list() {
+        let retained = m.history.first_seq()..m.history.latest_seq().map_or(0, |s| s + 1);
+        let (mut open, mut all) = (0, 0);
+        for seq in retained {
+            let standing = law.at(seq);
+            prop_assert!(standing.is_some(), "sample {seq} was not judged");
+            open += u64::from(standing == Some(Standing::Open));
+            all += 1;
+        }
+        prop_assert!(open == 0 || law.due().is_some(), "{open} of {all} open, but none is due");
+        prop_assert!(law.score().1 <= law.score().0 && law.times_broken() <= law.score().1);
     }
     prop_assert!(m.theme < 4);
     prop_assert!(m.history.len() <= m.history.capacity());
@@ -121,7 +138,10 @@ static REFERENCE: LazyLock<Arc<Reference>> = LazyLock::new(|| {
 fn session(seed: u64, history: usize, primed: usize, against: bool, actions: Vec<Action>) -> Result<(), TestCaseError> {
     let mut source = SyntheticSource::new(seed);
     let reference = against.then(|| Arc::clone(&REFERENCE));
-    let config = Config { history, theme_count: 4, reference, ..Config::default() };
+    // Whoever compares is under the law, too: one is broken often, one looks far ahead.
+    let laws = if against { vec!["cpu < 50", "cpu > 40 -> temp < 60 within 30s"] } else { Vec::new() };
+    let laws = laws.into_iter().map(|text| Law::parse(text).unwrap()).collect();
+    let config = Config { history, theme_count: 4, reference, laws, ..Config::default() };
     let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
     let themes = Theme::all();
     let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();

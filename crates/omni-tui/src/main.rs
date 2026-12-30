@@ -1,8 +1,11 @@
 //! `omni` — a real-time system observatory for the terminal.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use omni_collect::{LiveSource, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
+use omni_collect::{LiveSource, hold, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
+use omni_core::Law;
+use omni_tui::app::experiment::SLOWEST;
+use omni_tui::app::laws;
 use omni_tui::app::procs::SortKey;
 use omni_tui::app::reference::Reference;
 use omni_tui::app::{Config, Model};
@@ -13,13 +16,56 @@ use omni_tui::ui::theme::{ColorDepth, Theme};
 use omni_tui::{backtest, headless, terminal::TerminalGuard};
 use ratatui::crossterm::style::force_color_output;
 use std::fs::File;
-use std::io::BufWriter;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{BufReader, BufWriter};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
+/// The laws on the command line, then those in the file.
+fn laws(cli: &Cli) -> Result<Vec<Law>> {
+    let mut all = cli.law.clone();
+    if let Some(path) = &cli.laws {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        all.extend(laws::parse_file(&text).with_context(|| format!("in {}", path.display()))?);
+    }
+    Ok(all)
+}
 
+/// The status `--check` reports trouble with: 1 is taken, it means "broken".
+const TROUBLE: u8 = 2;
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    if cli.warden {
+        return match signals::withstand() {
+            Ok(()) => {
+                hold::warden(BufReader::new(std::io::stdin()), std::io::stdout());
+                ExitCode::SUCCESS
+            }
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+    let outcome = if let Some(path) = &cli.check {
+        let judged = laws(&cli).and_then(|laws| {
+            ensure!(!laws.is_empty(), "--check needs a law: give one with --law or --laws");
+            headless::check(path, laws)
+        });
+        judged.map(|(broken, report)| {
+            print!("{report}");
+            ExitCode::from(u8::from(broken > 0))
+        })
+    } else {
+        run(&cli).map(|()| ExitCode::SUCCESS)
+    };
+    outcome.unwrap_or_else(|e| {
+        eprintln!("Error: {e:?}");
+        ExitCode::from(if cli.check.is_some() { TROUBLE } else { 1 })
+    })
+}
+
+fn run(cli: &Cli) -> Result<()> {
     if let Some(path) = &cli.inspect {
         print!("{}", headless::inspect(path)?);
         return Ok(());
@@ -38,9 +84,11 @@ fn main() -> Result<()> {
         ColorMode::Ansi256 => ColorDepth::Ansi256,
     };
     let interval = Duration::from_millis(cli.interval);
+    ensure!(cli.attempt.is_none() || interval <= SLOWEST, "--try needs a sample every 2 s or faster (--interval)");
     let mut config = Config {
         interval,
         history: cli.history as usize,
+        zoom: cli.zoom,
         theme,
         theme_count: themes.len(),
         recording_to: cli.record.as_ref().map(|p| p.display().to_string()),
@@ -57,6 +105,11 @@ fn main() -> Result<()> {
             (Some(against), Some(replay)) => Some(Arc::new(Reference::open(against, replay)?)),
             _ => None,
         },
+        laws: laws(cli)?,
+        attempt: cli.attempt.clone(),
+        // The demo is the same every time. Elsewhere nobody can foresee the coins: the standard library
+        // keys its hash maps with numbers from the operating system.
+        coin: if cli.demo || cli.export_svg.is_some() { cli.seed } else { RandomState::new().build_hasher().finish() },
     };
 
     let source: Box<dyn Source> = if let Some(path) = &cli.replay {
@@ -64,7 +117,10 @@ fn main() -> Result<()> {
     } else if cli.demo || cli.export_svg.is_some() {
         Box::new(SyntheticSource::new(cli.seed))
     } else {
-        Box::new(LiveSource::new())
+        Box::new(match std::env::current_exe() {
+            Ok(program) => LiveSource::new().guarded_by(program),
+            Err(_) => LiveSource::new(),
+        })
     };
 
     if let Some(path) = &cli.export_svg {

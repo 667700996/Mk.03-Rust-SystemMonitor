@@ -17,6 +17,7 @@
 use super::theme::{ColorDepth, Gradient, Rgb, Theme};
 use omni_core::analog::FULL_SCALE;
 use omni_core::forecast::{Band, Fan};
+use omni_core::pyramid::Extent;
 use omni_core::{BrailleCanvas, Ring};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -43,20 +44,32 @@ pub struct TimeAxis {
     pub latest: u64,
     /// Time-travel cursor, if paused.
     pub cursor: Option<u64>,
+    /// A dot stands for `2^zoom` samples, the first of them a multiple of that.
+    pub zoom: u32,
 }
 
 impl TimeAxis {
     /// Pixel column of `seq` on a chart `width_px` wide, if visible.
     #[must_use]
     pub fn px_of(&self, seq: u64, width_px: usize) -> Option<usize> {
-        let age = usize::try_from(self.latest.checked_sub(seq)?).ok()?;
+        if seq > self.latest {
+            return None;
+        }
+        let age = usize::try_from((self.latest >> self.zoom).checked_sub(seq >> self.zoom)?).ok()?;
         (age < width_px).then(|| width_px - 1 - age)
     }
 
-    /// Sequence number shown at pixel column `px`.
+    /// Number of the dot at pixel column `px`, counted from the first sample on; `None` before that.
+    #[must_use]
+    pub fn dot_at(&self, px: usize, width_px: usize) -> Option<u64> {
+        (self.latest >> self.zoom).checked_sub(width_px.saturating_sub(1 + px) as u64)
+    }
+
+    /// The last sample of the dot at pixel column `px`.
     #[must_use]
     pub fn seq_at(&self, px: usize, width_px: usize) -> u64 {
-        self.latest.saturating_sub((width_px.saturating_sub(1 + px)) as u64)
+        let next = (self.dot_at(px, width_px).unwrap_or(0) + 1) << self.zoom;
+        (next - 1).min(self.latest)
     }
 }
 
@@ -75,13 +88,14 @@ pub struct ChartStyle<'a> {
     pub grid: &'a [f64],
 }
 
-/// Draws the samples of `values` up to the axis's edge as a Braille area chart
-/// filling `area`.
+/// Draws the dots of a series up to the axis's edge as a Braille area chart
+/// filling `area`. Where a dot stands for many samples, the line is their peak and
+/// the body is solid up to their mean, dotted above.
 #[allow(clippy::too_many_arguments)]
 pub fn area_chart(
     buf: &mut Buffer,
     area: Rect,
-    values: &Ring<f32>,
+    dot: impl Fn(u64) -> Option<Extent>,
     style: ChartStyle<'_>,
     axis: TimeAxis,
     marks: impl Iterator<Item = u64>,
@@ -98,17 +112,21 @@ pub fn area_chart(
     let (w, h) = (crest.width(), crest.height());
     let span = (style.hi - style.lo).max(f64::EPSILON);
 
-    // Map each visible sample to a pixel row (0 = top) and rasterise.
-    let shown = up_to(values, axis.latest, w);
-    let x0 = w - shown.len();
-    let mut prev: Option<(isize, isize)> = None;
-    for (k, &v) in shown.enumerate() {
-        let x = x0 + k;
+    // Map each visible dot to a pixel row (0 = top) and rasterise.
+    let row = |v: f32| {
         let t = ((f64::from(v) - style.lo) / span).clamp(0.0, 1.0);
         let level = (t * (h - 1) as f64).round() as usize;
-        let y = if style.inverted { level } else { h - 1 - level };
-        if t > 0.0 {
-            if style.inverted { fill.vline(x, 0, y) } else { fill.vline(x, y, h - 1) }
+        (t > 0.0, if style.inverted { level } else { h - 1 - level })
+    };
+    let mut prev: Option<(isize, isize)> = None;
+    for x in 0..w {
+        let Some(e) = axis.dot_at(x, w).and_then(&dot) else { continue };
+        let ((_, y), (some, mean)) = (row(e.max), row(e.mean()));
+        if some {
+            if style.inverted { fill.vline(x, 0, mean) } else { fill.vline(x, mean, h - 1) }
+        }
+        for between in (y.min(mean)..y.max(mean)).filter(|between| (between + x) % 2 == 0) {
+            fill.set(x, between);
         }
         let p = (x as isize, y as isize);
         match prev {
@@ -211,19 +229,6 @@ pub fn trace(
     }
 }
 
-/// How many of the retained `values` are newer than `seq`.
-#[must_use]
-pub fn newer_than(values: &Ring<f32>, seq: u64) -> usize {
-    (values.total_pushed().saturating_sub(seq + 1) as usize).min(values.len())
-}
-
-/// At most `span` retained `values`, the last of them number `seq`.
-pub fn up_to(values: &Ring<f32>, seq: u64, span: usize) -> impl ExactSizeIterator<Item = &f32> {
-    let newer = newer_than(values, seq);
-    let n = (values.len() - newer).min(span);
-    values.tail(n + newer).take(n)
-}
-
 /// Where a [`cloud`] sits in time.
 #[derive(Clone, Copy, Debug)]
 pub struct CloudAxis {
@@ -237,6 +242,8 @@ pub struct CloudAxis {
     pub origin: u64,
     /// The moment on display.
     pub cursor: u64,
+    /// A dot stands for `2^zoom` samples.
+    pub zoom: u32,
 }
 
 /// Ordered dithering: a dot is set where the chance exceeds its threshold / 16.
@@ -279,11 +286,13 @@ pub fn cloud(
     crest.reset(cols, rows);
     fill.reset(cols, rows);
     let (w, h) = (crest.width(), crest.height());
-    let px_of = |seq: u64| (usize::from(axis.past) * 2 + seq as usize).checked_sub(1 + axis.edge as usize);
+    let dot = |seq: u64| (seq >> axis.zoom) as usize;
+    let px_of = |seq: u64| (usize::from(axis.past) * 2 + dot(seq)).checked_sub(1 + dot(axis.edge));
     // Start in a cell of its own: the present stays solid.
     let start = px_of(axis.origin).map_or(0, |px| px / 2 + 1);
 
-    let mut missed = vec![false; cols];
+    // Outcomes per cell, and those of them outside the band.
+    let mut missed = vec![(0u32, 0u32); cols];
     let (mut end, mut prev) = (start, None::<(isize, isize)>);
     for (seq, band) in (axis.origin + 1..).zip(fan.bands()) {
         let Some(x) = px_of(seq).filter(|&x| x < w && x / 2 >= start) else { continue };
@@ -295,7 +304,10 @@ pub fn cloud(
             }
         }
         let actual = values.get_seq(seq).map(|&v| (f64::from(v) * 100.0).round());
-        missed[x / 2] |= actual.is_some_and(|v| v < f64::from(band.outer.0) || v > f64::from(band.outer.1));
+        if let Some(v) = actual {
+            missed[x / 2].0 += 1;
+            missed[x / 2].1 += u32::from(v < f64::from(band.outer.0) || v > f64::from(band.outer.1));
+        }
         let t = (actual.unwrap_or(f64::from(band.median)) / f64::from(FULL_SCALE)).clamp(0.0, 1.0);
         let p = (x as isize, (h - 1) as isize - (t * (h - 1) as f64).round() as isize);
         // The line breaks where knowledge ends: the median starts afresh.
@@ -321,7 +333,8 @@ pub fn cloud(
             cell.set_char(if line | dots == 0 { ' ' } else { omni_core::braille::to_char(line | dots) });
             let colour = match line {
                 0 => dim,
-                _ if missed[c] => theme.crit,
+                // More of them than the one in ten it allows itself.
+                _ if missed[c].1 * 10 > missed[c].0 => theme.crit,
                 _ if c < unknown => bright,
                 _ => theme.text,
             };
@@ -337,38 +350,29 @@ pub fn shade(t: f64) -> char {
     SHADES[((t.clamp(0.0, 1.0) * 4.0).round() as usize).min(4)]
 }
 
-/// Draws a heatmap of `series` (one per row, oldest → newest left → right),
+/// Draws a heatmap of `count` series (one per row, `at(series, column)` from left to right),
 /// two series per terminal row using upper-half blocks. When there are more
 /// series than pixel rows, adjacent series are merged by their maximum, so a
 /// single pegged core is never averaged away. Without colour the two series of
-/// a cell share one [`shade`], again of their maximum. The newest `newer` samples
-/// lie beyond the right edge of a paused view.
-#[allow(clippy::too_many_arguments)]
+/// a cell share one [`shade`], again of their maximum.
 pub fn heatmap(
     buf: &mut Buffer,
     area: Rect,
-    series: &[Ring<f32>],
-    newer: usize,
+    count: usize,
+    at: impl Fn(usize, usize) -> Option<f32>,
     cursor: Option<usize>,
     theme: &Theme,
     depth: ColorDepth,
 ) {
-    if area.width == 0 || area.height == 0 || series.is_empty() {
+    if area.width == 0 || area.height == 0 || count == 0 {
         return;
     }
     let pixel_rows = area.height as usize * 2;
-    let group = series.len().div_ceil(pixel_rows);
-    let bands = series.len().div_ceil(group);
+    let group = count.div_ceil(pixel_rows);
+    let bands = count.div_ceil(group);
     let cols = area.width as usize;
     let value = |band: usize, col: usize| -> Option<f32> {
-        let members = &series[band * group..((band + 1) * group).min(series.len())];
-        members
-            .iter()
-            .filter_map(|ring| {
-                let age = newer + cols - 1 - col;
-                ring.len().checked_sub(1 + age).and_then(|i| ring.get(i)).copied()
-            })
-            .reduce(f32::max)
+        (band * group..((band + 1) * group).min(count)).filter_map(|series| at(series, col)).reduce(f32::max)
     };
     let scale = |v: f32| (f64::from(v) / 100.0).powf(0.8);
     let colour = |v: Option<f32>| -> Rgb { v.map_or(theme.surface, |v| theme.heat.at(scale(v))) };
@@ -511,13 +515,40 @@ mod tests {
 
     #[test]
     fn time_axis_maps_both_ways() {
-        let axis = TimeAxis { latest: 100, cursor: None };
+        let axis = TimeAxis { latest: 100, cursor: None, zoom: 0 };
         assert_eq!(axis.px_of(100, 10), Some(9));
         assert_eq!(axis.px_of(91, 10), Some(0));
         assert_eq!(axis.px_of(90, 10), None);
         assert_eq!(axis.px_of(101, 10), None);
         assert_eq!(axis.seq_at(9, 10), 100);
         assert_eq!(axis.seq_at(0, 10), 91);
+
+        // Eight samples a dot: 96 to 103 share the last one, of which 100 is the newest there is.
+        let axis = TimeAxis { zoom: 3, ..axis };
+        assert_eq!((axis.px_of(100, 10), axis.px_of(96, 10), axis.px_of(95, 10)), (Some(9), Some(9), Some(8)));
+        assert_eq!((axis.seq_at(9, 10), axis.seq_at(8, 10), axis.dot_at(8, 10)), (100, 95, Some(11)));
+        assert_eq!((axis.px_of(24, 10), axis.px_of(23, 10), axis.dot_at(0, 14)), (Some(0), None, None));
+    }
+
+    #[test]
+    fn a_dot_of_many_samples_shows_their_peak_and_their_mean() {
+        let theme = Theme::nebula();
+        let mut dots = omni_core::Pyramid::new(16);
+        // One sample in eight is at the top.
+        (0..128).for_each(|i| dots.push(Extent::from(if i % 8 == 5 { 100.0 } else { 0.0 })));
+        let buf = render(|b, a| {
+            let style = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[] };
+            let axis = TimeAxis { latest: 127, cursor: None, zoom: 3 };
+            let none = std::iter::empty();
+            area_chart(b, a, |i| dots.get(3, i), style, axis, none, &theme, &mut Scratch::default());
+        });
+        // The line runs along the top; the mean, an eighth of the height, is the lower half of the bottom row.
+        let bits = |c: u16, r: u16| buf[(c, r)].symbol().chars().next().map_or(0, |c| c as u32 - 0x2800);
+        for c in 0..8 {
+            assert_eq!(bits(c, 0) & 0x09, 0x09, "the peak");
+            assert_eq!(bits(c, 1) & 0xE4, 0xE4, "the mean");
+            assert_eq!(bits(c, 1).count_ones(), 4 + 2, "and every other dot between them");
+        }
     }
 
     #[test]
@@ -530,9 +561,9 @@ mod tests {
             area_chart(
                 b,
                 a,
-                &ring,
+                |i| ring.get_seq(i).map(|&v| v.into()),
                 style,
-                TimeAxis { latest: 15, cursor: None },
+                TimeAxis { latest: 15, cursor: None, zoom: 0 },
                 std::iter::empty(),
                 &theme,
                 &mut Scratch::default(),
@@ -553,9 +584,9 @@ mod tests {
             area_chart(
                 b,
                 a,
-                &ring,
+                |i| ring.get_seq(i).map(|&v| v.into()),
                 style,
-                TimeAxis { latest: 3, cursor: None },
+                TimeAxis { latest: 3, cursor: None, zoom: 0 },
                 std::iter::once(3),
                 &theme,
                 &mut Scratch::default(),
@@ -588,7 +619,7 @@ mod tests {
         ring.extend([20.0; 38]);
         ring.extend([95.0; 2]);
         let buf = render(|b, a| {
-            let axis = CloudAxis { past: 4, edge: 39, latest: 39, origin: 35, cursor: 35 };
+            let axis = CloudAxis { past: 4, edge: 39, latest: 39, origin: 35, cursor: 35, zoom: 0 };
             cloud(b, a, &ring, &fan, axis, &theme.cpu, &theme, &mut Scratch::default());
         });
         // Cell 1 holds the origin, cell 3 the two outcomes far outside the band.
@@ -597,6 +628,26 @@ mod tests {
         assert_ne!(buf[(2, 1)].fg, theme.crit.color());
         assert_eq!(buf[(4, 1)].fg, theme.text.color(), "beyond now the line is the median");
         assert_ne!(buf[(7, 1)].symbol(), " ");
+    }
+
+    #[test]
+    fn a_cell_of_many_outcomes_is_red_if_more_missed_than_promised() {
+        let theme = Theme::nebula();
+        let mut forecaster = omni_core::Forecaster::new(64);
+        (0..36).for_each(|_| forecaster.push(2_000));
+        let fan = *forecaster.fan().unwrap();
+        // Sixteen samples a dot: the forecast of sample 31 for 32 to 63 is one cell. Three misses are fewer than
+        // the one in ten it allows itself, four are more.
+        for (misses, red) in [(3, false), (4, true)] {
+            let mut ring = Ring::with_capacity(64);
+            ring.extend((0..64).map(|i| if i >= 64 - misses { 95.0 } else { 20.0 }));
+            let buf = render(|b, a| {
+                let axis = CloudAxis { past: 8, edge: 63, latest: 63, origin: 31, cursor: 31, zoom: 4 };
+                cloud(b, a, &ring, &fan, axis, &theme.cpu, &theme, &mut Scratch::default());
+            });
+            let any = (0..8).any(|c| (0..2).any(|r| buf[(c, r)].fg == theme.crit.color()));
+            assert_eq!(any, red, "{misses} of 32 missed");
+        }
     }
 
     #[test]
@@ -618,12 +669,16 @@ mod tests {
     #[test]
     fn heatmap_packs_two_series_per_row() {
         let theme = Theme::nebula();
-        let mut a = Ring::with_capacity(8);
-        let mut b = Ring::with_capacity(8);
-        a.extend([100.0; 8]);
-        b.extend([0.0; 8]);
         let buf = render(|buf, area| {
-            heatmap(buf, Rect { height: 1, ..area }, &[a, b], 0, None, &theme, ColorDepth::TrueColor);
+            heatmap(
+                buf,
+                Rect { height: 1, ..area },
+                2,
+                |i, _| Some([100.0, 0.0][i]),
+                None,
+                &theme,
+                ColorDepth::TrueColor,
+            );
         });
         let cell = &buf[(7, 0)];
         assert_eq!(cell.symbol(), "▀");

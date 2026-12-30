@@ -59,6 +59,8 @@ pub struct Reference {
     /// Per sample of the replay: its counterpart, and the replay's own work so far.
     /// Shorter than the replay if the reference ended first.
     pairs: Vec<(u32, f64)>,
+    /// Per zoom level from the first on, and per dot: the highest CPU and memory among its counterparts.
+    peaks: Vec<Vec<(f32, f32)>>,
 }
 
 /// CPU time used so far.
@@ -75,6 +77,11 @@ impl Work {
         self.core_seconds += f64::from(s.cpu.total) / 100.0 * s.cpu.per_core.len() as f64 * step as f64 / 1_000.0;
         self.core_seconds
     }
+}
+
+/// The higher CPU and the higher memory of two.
+fn higher(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    (a.0.max(b.0), a.1.max(b.1))
 }
 
 /// The means of every `group` values, in hundredths of a percent.
@@ -124,8 +131,28 @@ impl Reference {
         let mut work = Work::default();
         let (cpu, done): (Vec<f32>, Vec<f64>) = frames(replay)?.map(|s| (s.cpu.total, work.add(&s))).unzip();
         let was: Vec<f32> = moments.iter().map(|m| m.cpu).collect();
-        let pairs = line_up(&cpu, &was, MOST_PAIRS).into_iter().zip(done).collect();
-        Ok(Self { name, moments, pairs })
+        let pairs: Vec<(u32, f64)> = line_up(&cpu, &was, MOST_PAIRS).into_iter().zip(done).collect();
+        let first = pairs.iter().filter_map(|&(i, _)| moments.get(i as usize)).map(|m| (m.cpu, m.mem)).collect();
+        let halve = |finer: &Vec<(f32, f32)>| {
+            let pair = |p: &[(f32, f32)]| p.iter().copied().reduce(higher);
+            (finer.len() > 1).then(|| finer.chunks(2).filter_map(pair).collect())
+        };
+        let peaks = std::iter::successors(Some(first), halve).skip(1).collect();
+        Ok(Self { name, moments, pairs, peaks })
+    }
+
+    /// The highest CPU and memory at the counterparts of the `2^zoom` samples of dot `index` that come before `end`.
+    #[must_use]
+    pub fn dot(&self, zoom: u32, index: u64, end: u64) -> Option<(f32, f32)> {
+        let samples = index << zoom..((index + 1) << zoom).min(end);
+        if zoom > 0 && samples.end == (index + 1) << zoom {
+            // Beyond the last level, everything is one dot.
+            let level = (zoom as usize).min(self.peaks.len());
+            if level > 0 {
+                return self.peaks[level - 1].get(usize::try_from(index).ok()?).copied();
+            }
+        }
+        samples.map_while(|seq| self.at(seq)).map(|m| (m.cpu, m.mem)).reduce(higher)
     }
 
     /// The moment of the reference that corresponds to sample `seq` of the replay.
@@ -140,14 +167,15 @@ impl Reference {
         Some((self.pairs.get(usize::try_from(seq).ok()?)?.1, self.at(seq)?.work))
     }
 
-    /// Programs by how much their CPU differs around sample `seq`, most first.
+    /// Programs by how much their CPU differs around sample `seq`, most first, and over how many samples that is:
+    /// further back, not every one is kept.
     #[must_use]
-    pub fn differences(&self, history: &History, seq: u64) -> Vec<Difference> {
+    pub fn differences(&self, history: &History, seq: u64) -> (Vec<Difference>, usize) {
         let mut sums: BTreeMap<Arc<str>, (f32, f32)> = BTreeMap::new();
-        let mut samples = 0.0;
+        let mut count = 0u8;
         for seq in seq.saturating_sub(SMOOTH - 1)..=seq {
             let (Some(now), Some(was)) = (history.snapshot(seq), self.at(seq)) else { continue };
-            samples += 1.0;
+            count += 1;
             for (name, cpu) in by_name(now) {
                 sums.entry(Arc::clone(name)).or_default().0 += cpu;
             }
@@ -155,10 +183,11 @@ impl Reference {
                 sums.entry(Arc::clone(name)).or_default().1 += cpu;
             }
         }
+        let samples = f32::from(count);
         let mean = |(name, (now, was))| Difference { name, now: now / samples, was: was / samples };
         let mut list: Vec<Difference> = sums.into_iter().map(mean).collect();
         list.sort_by(|a, b| (b.now - b.was).abs().total_cmp(&(a.now - a.was).abs()));
-        list
+        (list, usize::from(count))
     }
 }
 
@@ -196,8 +225,17 @@ pub(crate) mod tests {
             assert_eq!(reference.at(seq).unwrap().elapsed_ms, (seq - 17) * 1_000, "sample {seq}");
         }
         assert_eq!(reference.at(317), None);
+        // A dot of many samples stands for the highest of them, wherever it ends.
+        for (zoom, end) in (0..12).flat_map(|zoom| [(zoom, 200), (zoom, 317), (zoom, 900)]) {
+            for index in 0..=320u64 >> zoom {
+                let samples = (index << zoom..((index + 1) << zoom).min(end)).map_while(|seq| reference.at(seq));
+                let peak = samples.map(|m| (m.cpu, m.mem)).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+                assert_eq!(reference.dot(zoom, index, end), peak, "{zoom} {index} {end}");
+            }
+        }
         // Sample 192 lies ten samples and more into a storm; elsewhere nothing differs.
-        let list = reference.differences(&history, 192 + 17);
+        let (list, samples) = reference.differences(&history, 192 + 17);
+        assert_eq!(samples, 10);
         assert_eq!(&*list[0].name, "rustc");
         assert!(list[0].was > 100.0 && (list[0].now / list[0].was - 2.0).abs() < 0.01, "{:?}", list[0]);
         assert!(list[1..].iter().all(|d| d.now == d.was), "{:?}", list[1]);

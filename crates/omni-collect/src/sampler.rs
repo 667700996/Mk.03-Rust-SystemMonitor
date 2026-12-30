@@ -13,19 +13,23 @@
 //!   drift, and an interval change takes effect immediately rather than after
 //!   the current (possibly 10 s) wait.
 
-use crate::model::{HostInfo, Snapshot};
+use crate::hold::HoldError;
+use crate::model::{HostInfo, ProcessKey, Snapshot};
 use crate::recording::RecordingWriter;
 use crate::source::{Source, SourceKind};
-use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
+use crossbeam_channel::{Receiver, RecvError, Sender, bounded, select, unbounded};
+use std::collections::VecDeque;
 use std::io::Write;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Messages from the UI to the sampler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
     /// Change the sampling interval (live and synthetic sources).
     SetInterval(Duration),
+    /// Pause processes for at most this long, or let go; see [`Source::hold`].
+    Hold(Vec<ProcessKey>, Duration),
     /// Stop as soon as possible.
     Shutdown,
 }
@@ -51,6 +55,8 @@ pub enum SamplerEvent {
     },
     /// The recorder failed and was disabled; sampling continues.
     RecorderFailed(String),
+    /// The answer to a request to pause processes, or to let go.
+    Held(Result<usize, HoldError>),
     /// A finite source (replay) has no more data.
     Finished,
 }
@@ -81,7 +87,10 @@ impl Sampler {
         let (control, control_rx) = unbounded();
         let thread = std::thread::Builder::new()
             .name("omni-sampler".into())
-            .spawn(move || run(source.as_mut(), interval, recorder, &events_tx, &control_rx))
+            .spawn(move || {
+                let (events, control, answers) = (events_tx, control_rx, VecDeque::new());
+                Pace { source: source.as_mut(), interval, events, control, answers }.run(recorder);
+            })
             .expect("failed to spawn the sampler thread");
         Self { events, control, thread: Some(thread), host, kind }
     }
@@ -94,6 +103,11 @@ impl Sampler {
     /// Requests a new sampling interval.
     pub fn set_interval(&self, interval: Duration) {
         let _ = self.control.send(Control::SetInterval(interval));
+    }
+
+    /// Asks for processes to be paused; [`SamplerEvent::Held`] is the answer.
+    pub fn hold(&self, keys: Vec<ProcessKey>, limit: Duration) {
+        let _ = self.control.send(Control::Hold(keys, limit));
     }
 
     /// Facts about the observed machine.
@@ -116,97 +130,97 @@ impl Drop for Sampler {
     }
 }
 
-/// Sleeps until `deadline`, applying interval changes as they arrive: the
-/// new deadline is `started + pace(new_interval)`, so shortening a long
-/// interval takes effect at once. Returns `false` if the sampler should stop.
-fn wait_until(
-    deadline: &mut Instant,
-    started: Instant,
-    interval: &mut Duration,
-    control: &Receiver<Control>,
-    pace: &dyn Fn(Duration) -> Duration,
-) -> bool {
-    loop {
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        select! {
-            recv(control) -> msg => match msg {
-                Ok(Control::SetInterval(d)) => {
-                    *interval = d;
-                    *deadline = started + pace(d);
-                }
-                Ok(Control::Shutdown) | Err(_) => return false,
-            },
-            default(timeout) => return true,
-        }
-    }
+/// The sampler thread's state between two samples.
+struct Pace<'a> {
+    source: &'a mut dyn Source,
+    interval: Duration,
+    events: Sender<SamplerEvent>,
+    control: Receiver<Control>,
+    /// Answers the UI has not been given yet.
+    answers: VecDeque<SamplerEvent>,
 }
 
-/// Sends `event`, staying responsive to the control channel while blocked.
-/// Returns `false` if the sampler should stop.
-///
-/// `select!` evaluates a send arm's message only when that arm is chosen, so
-/// a control message that wins the race leaves `event` untouched for the
-/// next attempt.
-fn send(
-    events: &Sender<SamplerEvent>,
-    event: SamplerEvent,
-    control: &Receiver<Control>,
-    interval: &mut Duration,
-) -> bool {
-    loop {
-        select! {
-            send(events, event) -> res => return res.is_ok(),
-            recv(control) -> msg => match msg {
-                Ok(Control::SetInterval(d)) => *interval = d,
-                Ok(Control::Shutdown) | Err(_) => return false,
-            },
-        }
-    }
-}
-
-fn run<W: Write>(
-    source: &mut dyn Source,
-    mut interval: Duration,
-    mut recorder: Option<RecordingWriter<W>>,
-    events: &Sender<SamplerEvent>,
-    control: &Receiver<Control>,
-) {
-    let now = Instant::now();
-    let warmup = source.warmup();
-    let mut deadline = now + warmup;
-    if !wait_until(&mut deadline, now, &mut interval, control, &|_| warmup) {
-        return;
-    }
-    loop {
-        let started = Instant::now();
-        let Some(snapshot) = source.sample() else {
-            if send(events, SamplerEvent::Finished, control, &mut interval) {
-                // Idle until told to stop, so the UI can keep browsing history.
-                while let Ok(Control::SetInterval(_)) = control.recv() {}
+impl Pace<'_> {
+    /// Does what a message asks for. Returns `false` if the sampler should stop.
+    fn obey(&mut self, msg: Result<Control, RecvError>) -> bool {
+        match msg {
+            Ok(Control::SetInterval(d)) => self.interval = d,
+            Ok(Control::Hold(keys, limit)) => {
+                self.answers.push_back(SamplerEvent::Held(self.source.hold(&keys, limit)));
             }
-            return;
-        };
+            Ok(Control::Shutdown) | Err(_) => return false,
+        }
+        true
+    }
 
-        let mut recording = None;
-        if let Some(w) = recorder.as_mut() {
-            match w.write(&snapshot) {
-                Ok(_) => recording = Some(RecordingStats { frames: w.frames(), bytes: w.bytes_written() }),
-                Err(e) => {
-                    recorder = None;
-                    if !send(events, SamplerEvent::RecorderFailed(e.to_string()), control, &mut interval) {
-                        return;
+    /// Sleeps until `pace` after `started`, applying interval changes as they
+    /// arrive, so shortening a long interval takes effect at once.
+    /// Returns `false` if the sampler should stop.
+    fn wait(&mut self, started: Instant, pace: impl Fn(&Self) -> Duration) -> bool {
+        loop {
+            while let Some(answer) = self.answers.pop_front() {
+                if !self.send(answer) {
+                    return false;
+                }
+            }
+            let timeout = (started + pace(self)).saturating_duration_since(Instant::now());
+            select! {
+                recv(self.control) -> msg => if !self.obey(msg) {
+                    return false;
+                },
+                default(timeout) => return true,
+            }
+        }
+    }
+
+    /// Sends `event`, staying responsive to the control channel while blocked.
+    /// Returns `false` if the sampler should stop.
+    ///
+    /// `select!` evaluates a send arm's message only when that arm is chosen, so
+    /// a control message that wins the race leaves `event` untouched for the
+    /// next attempt.
+    fn send(&mut self, event: SamplerEvent) -> bool {
+        loop {
+            select! {
+                send(self.events, event) -> res => return res.is_ok(),
+                recv(self.control) -> msg => if !self.obey(msg) {
+                    return false;
+                },
+            }
+        }
+    }
+
+    fn run<W: Write>(mut self, mut recorder: Option<RecordingWriter<W>>) {
+        if !self.wait(Instant::now(), |this| this.source.warmup()) {
+            return;
+        }
+        loop {
+            let started = Instant::now();
+            let Some(snapshot) = self.source.sample() else {
+                if self.send(SamplerEvent::Finished) {
+                    // Idle until told to stop, so the UI can keep browsing history.
+                    while !matches!(self.control.recv(), Ok(Control::Shutdown) | Err(_)) {}
+                }
+                return;
+            };
+
+            let mut recording = None;
+            if let Some(w) = recorder.as_mut() {
+                match w.write(&snapshot) {
+                    Ok(_) => recording = Some(RecordingStats { frames: w.frames(), bytes: w.bytes_written() }),
+                    Err(e) => {
+                        recorder = None;
+                        if !self.send(SamplerEvent::RecorderFailed(e.to_string())) {
+                            return;
+                        }
                     }
                 }
             }
-        }
 
-        let event = SamplerEvent::Snapshot { snapshot: Box::new(snapshot), recording };
-        if !send(events, event, control, &mut interval) {
-            return;
-        }
-        deadline = started + source.next_delay(interval);
-        if !wait_until(&mut deadline, started, &mut interval, control, &|d| source.next_delay(d)) {
-            return;
+            let event = SamplerEvent::Snapshot { snapshot: Box::new(snapshot), recording };
+            if !self.send(event) || !self.wait(started, |this| this.source.next_delay(this.interval)) {
+                return;
+            }
         }
     }
 }
@@ -233,6 +247,28 @@ mod tests {
         s.set_interval(Duration::from_millis(20));
         next_snapshot(&s);
         next_snapshot(&s);
+    }
+
+    #[test]
+    fn a_paused_program_stands_still_between_two_samples() {
+        let s = Sampler::spawn::<Vec<u8>>(Box::new(SyntheticSource::new(1)), Duration::from_millis(20), None);
+        let cpu = |shot: &Snapshot| shot.processes.iter().find(|p| &*p.name == "node").map(|p| p.cpu).unwrap();
+        let before = next_snapshot(&s);
+        assert!(cpu(&before) > 0.0);
+        let node = before.processes.iter().find(|p| &*p.name == "node").unwrap().key();
+        let answer = |s: &Sampler| loop {
+            match s.events().recv_timeout(Duration::from_secs(10)).unwrap() {
+                SamplerEvent::Held(answer) => return answer,
+                SamplerEvent::Snapshot { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        s.hold(vec![node], Duration::from_secs(9));
+        assert_eq!(answer(&s), Ok(1));
+        assert_eq!(cpu(&next_snapshot(&s)), 0.0);
+        s.hold(Vec::new(), Duration::ZERO);
+        assert_eq!(answer(&s), Ok(1));
+        assert!(cpu(&next_snapshot(&s)) > 0.0);
     }
 
     #[test]

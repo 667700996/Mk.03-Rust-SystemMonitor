@@ -50,6 +50,16 @@ impl<T> Ring<T> {
         Self { buf: Vec::with_capacity(capacity), head: 0, capacity, pushed: 0 }
     }
 
+    /// Creates an empty ring whose next element gets sequence number `seq`, as if all before it had been evicted.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `capacity` is zero.
+    #[must_use]
+    pub fn starting_at(capacity: usize, seq: u64) -> Self {
+        Self { pushed: seq, ..Self::with_capacity(capacity) }
+    }
+
     /// Appends `value`, returning the evicted oldest element if the ring was full.
     pub fn push(&mut self, value: T) -> Option<T> {
         self.pushed += 1;

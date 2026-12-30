@@ -1,6 +1,7 @@
 //! The [`Source`] abstraction and the string interner sources share.
 
-use crate::model::{HostInfo, Snapshot};
+use crate::hold::HoldError;
+use crate::model::{HostInfo, ProcessKey, Snapshot};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +36,12 @@ pub trait Source: Send {
 
     /// A short label for the UI ("live", "demo", "replay").
     fn kind(&self) -> SourceKind;
+
+    /// Pauses the first of `keys` and its descendants, the others, for at most `limit` from now,
+    /// or lets everything go if there are none. Returns how many processes that were.
+    fn hold(&mut self, _keys: &[ProcessKey], _limit: Duration) -> Result<usize, HoldError> {
+        Err(HoldError::Unsupported)
+    }
 }
 
 /// What kind of data the UI is looking at.

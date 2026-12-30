@@ -4,7 +4,8 @@
 
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
 use omni_core::{
-    AnalogSearch, BrailleCanvas, Forecaster, FuzzyMatcher, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector, Welford,
+    AnalogSearch, BrailleCanvas, Forecaster, FuzzyMatcher, Law, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector,
+    Welford,
 };
 
 const NAMES: &[&str] = &[
@@ -37,6 +38,10 @@ fn stream(c: &mut Criterion) {
         let mut ring = Ring::with_capacity(600);
         b.iter(|| xs.iter().for_each(|&x| _ = ring.push(black_box(x))));
     });
+    let mut deep = omni_core::Pyramid::new(512);
+    (0..100_000).for_each(|i| deep.push(omni_core::pyramid::Extent::from(i as f32)));
+    g.bench_function("pyramid_push", |b| b.iter(|| deep.push(black_box(1.0f32).into())));
+    g.bench_function("pyramid_finest", |b| b.iter(|| deep.finest(black_box(0), black_box(5_000))));
     g.bench_function("sliding_max_600", |b| {
         let mut w = SlidingMax::new(600);
         b.iter(|| xs.iter().for_each(|&x| _ = w.push(black_box(x))));
@@ -79,6 +84,26 @@ fn forecast(c: &mut Criterion) {
     g.finish();
 }
 
+fn law(c: &mut Criterion) {
+    let mut g = c.benchmark_group("law");
+    // A minute of memory in one, a minute of waiting in the other; both cost the same per sample.
+    for (name, text) in [("past_1m", "avg(x, 1m) < 90 and x < 95 for 1m"), ("future_1m", "x > 80 -> x < 50 within 1m")]
+    {
+        let mut monitor = Law::parse(text).unwrap().monitor();
+        let (mut rng, mut now, mut out) = (Pcg32::new(3, 3), 0, Vec::new());
+        g.bench_function(name, |b| {
+            b.iter(|| {
+                now += 1_000;
+                out.clear();
+                monitor.push(now, &[f64::from(rng.below(100))], &mut out);
+                black_box(out.len())
+            });
+        });
+        g.bench_function(format!("{name}_pending"), |b| b.iter(|| black_box(monitor.pending()).len()));
+    }
+    g.finish();
+}
+
 fn fuzzy(c: &mut Criterion) {
     let mut g = c.benchmark_group("fuzzy");
     let corpus: Vec<String> = (0..1000).map(|i| format!("{}-{i}", NAMES[i % NAMES.len()])).collect();
@@ -118,5 +143,5 @@ fn braille(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, stream, forecast, fuzzy, braille);
+criterion_group!(benches, stream, forecast, law, fuzzy, braille);
 criterion_main!(benches);

@@ -1,6 +1,7 @@
 //! Command-line interface.
 
 use clap::{Parser, ValueEnum};
+use omni_core::Law;
 use std::path::PathBuf;
 
 /// A real-time system observatory for the terminal.
@@ -36,6 +37,18 @@ pub struct Cli {
     #[arg(long, value_name = "FILE", requires = "replay")]
     pub against: Option<PathBuf>,
 
+    /// A law the machine has to keep, such as "cpu > 80 -> cpu < 50 within 1m" (can be repeated).
+    #[arg(short, long, value_name = "LAW", value_parser = crate::app::laws::read)]
+    pub law: Vec<Law>,
+
+    /// A file with a law on every line; empty lines and lines with # are skipped.
+    #[arg(long, value_name = "FILE")]
+    pub laws: Option<PathBuf>,
+
+    /// Judge a .omni recording by the laws given and exit: with status 0 if all were kept, 1 if not.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest"])]
+    pub check: Option<PathBuf>,
+
     /// Playback speed multiplier for --replay.
     #[arg(long, default_value_t = 1.0)]
     pub speed: f64,
@@ -43,6 +56,18 @@ pub struct Cli {
     /// Samples kept for charts and time travel.
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(16..=100_000))]
     pub history: u64,
+
+    /// Start with charts of 2^N samples a dot (z and Z zoom out and in).
+    #[arg(long, value_name = "N", default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=20))]
+    pub zoom: u32,
+
+    /// Find out what a program causes: pause it at random moments and watch the others.
+    #[arg(long = "try", value_name = "NAME|PID", conflicts_with = "replay")]
+    pub attempt: Option<String>,
+
+    /// Pause processes on orders from another omni, and let go when it is gone.
+    #[arg(long, hide = true)]
+    pub warden: bool,
 
     /// Do not forecast CPU and memory (the f key switches it on and off).
     #[arg(long)]
@@ -116,6 +141,10 @@ Examples:
                                         what is different this time?
   omni --inspect today.omni             summarise a recording
   omni --backtest today.omni            how good would the forecasts have been?
+  omni -l 'cpu > 90 -> cpu < 60 within 30s'
+                                        hold this machine to a law
+  omni --check today.omni -l 'mem < 85' was it kept? (exit status 0 or 1)
+  omni --try postgres                   what does it cause? pause it at random and see
   omni --demo --export-svg shot.svg     render a frame to SVG
 
 Press ? inside omni for every key binding.";

@@ -31,6 +31,12 @@ $O --demo --frames 502 \
 $O --demo --frames 192 \
   --size 100x30 \
   --export-svg $S/compact.svg
+$O --demo --frames 407 \
+  -l "cpu > 80 -> cpu < 50 within 25s" \
+  -l "mem < 85" \
+  -l "temp < 80 for 5s" \
+  -l "rustc > 200 -> rustc < 10 within 40s" \
+  --export-svg $S/laws.svg
 ```
 
 The search, help and 256-colour shots, the demo frames, the byte measurements and the banner's data
@@ -46,7 +52,7 @@ cargo run -r -- shot \
   help nebula 120x36
 cargo run -r -- shot \
   ../../screens/ansi256.svg ansi256
-# 43 SVG frames + frames.txt
+# 50 SVG frames + frames.txt
 cargo run -r -- frames \
   /tmp/omni-frames
 # the same tour for narrow screens
@@ -105,8 +111,8 @@ Mono (OFL), so no font is needed to view them. Drawing them needs the JetBrains 
 
 Samples are counted from 0 throughout.
 
-The demo is `demo.webp`: 42 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
-real model and view through the capture tool, 25&nbsp;seconds and 2.2&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
-the 100&nbsp;×&nbsp;32 compact layout (1.3&nbsp;MiB). The frames of both are rasterised by headless Chrome
+The demo is `demo.webp`: 50 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
+real model and view through the capture tool, 32&nbsp;seconds and 2.5&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
+the 100&nbsp;×&nbsp;32 compact layout (1.4&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](media/tools/make_demo.py)).

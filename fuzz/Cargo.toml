@@ -27,6 +27,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "law"
+path = "fuzz_targets/law.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "varint"
 path = "fuzz_targets/varint.rs"
 test = false

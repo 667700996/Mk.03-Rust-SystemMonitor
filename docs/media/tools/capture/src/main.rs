@@ -129,7 +129,7 @@ fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
     eprintln!("wrote {} ({scene}, {}×{})", out.display(), size.0, size.1);
 }
 
-/// The animated demo: past now, the forecast coming true, its check, a twin, search, themes, tree.
+/// The animated demo: past now, the forecast coming true, its check, search, laws, themes, tree.
 fn frames(dir: &Path, size: (u16, u16)) {
     std::fs::create_dir_all(dir).expect("create dir");
     let mut s = Session::new(0, false);
@@ -175,7 +175,21 @@ fn frames(dir: &Path, size: (u16, u16)) {
         snap(&s, 1, &mut list);
     }
     s.key(KeyCode::Esc);
-    // 6. The other themes, live.
+    // 6. Two laws, tried on the past while they are written; then back to where one was broken.
+    let laws = [["cpu > 80", " -> cpu < 50", " within 25s"].as_slice(), &["temp < 80", " for 5s"]];
+    for law in laws {
+        s.key(KeyCode::Char(':'));
+        for (i, part) in law.iter().enumerate() {
+            s.type_str(part);
+            snap(&s, if i + 1 == law.len() { 4 } else { 1 }, &mut list);
+        }
+        s.key(KeyCode::Enter);
+    }
+    snap(&s, 3, &mut list);
+    s.key(KeyCode::Char('2'));
+    snap(&s, 5, &mut list);
+    s.key(KeyCode::Char(' '));
+    // 7. The other themes, live.
     for _ in 0..3 {
         s.key(KeyCode::Char('T'));
         for _ in 0..2 {
@@ -183,7 +197,7 @@ fn frames(dir: &Path, size: (u16, u16)) {
             snap(&s, 1, &mut list);
         }
     }
-    // 7. Process tree, back in the first theme.
+    // 8. Process tree, back in the first theme.
     s.key(KeyCode::Char('T'));
     s.key(KeyCode::Char('t'));
     s.sample(1);

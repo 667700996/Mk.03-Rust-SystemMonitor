@@ -11,13 +11,16 @@
 //! clock — so the same seed yields bit-identical telemetry on every machine.
 //! That powers `omni --demo`, the README screenshot and the golden UI tests.
 
+use crate::hold::HoldError;
 use crate::model::{
-    CpuSample, DiskSample, HostInfo, MemorySample, NetworkSample, ProcState, ProcessSample, SensorSample, Snapshot,
-    quantize_celsius, quantize_load, quantize_pct,
+    CpuSample, DiskSample, HostInfo, MemorySample, NetworkSample, ProcState, ProcessKey, ProcessSample, SensorSample,
+    Snapshot, quantize_celsius, quantize_load, quantize_pct,
 };
 use crate::source::{Interner, Source, SourceKind};
 use omni_core::Pcg32;
 use omni_core::rng::{fbm, value_noise};
+use std::collections::HashSet;
+use std::time::Duration;
 
 const GIB: u64 = 1 << 30;
 const MIB: u64 = 1 << 20;
@@ -86,6 +89,11 @@ const ROSTER: &[Resident] = &[
     r(1801, 1,    "NetworkManager",     0.1,   19, 260_000),
 ];
 
+/// The poller: a small program that keeps larger ones busy. Its row does not show it, an experiment does.
+const POLLER: u32 = 1701;
+/// Which programs answer the poller, and how much of their work is for it.
+const ANSWERING: &[(u32, f64)] = &[(402, 0.6), (455, 0.8), (501, 0.9), (531, 0.7), (532, 0.7), (1700, 0.85)];
+
 /// Deterministic synthetic telemetry.
 pub struct SyntheticSource {
     host: HostInfo,
@@ -102,6 +110,7 @@ pub struct SyntheticSource {
     load: [f64; 3],
     rx_total: u64,
     tx_total: u64,
+    held: HashSet<u32>,
 }
 
 impl SyntheticSource {
@@ -139,6 +148,7 @@ impl SyntheticSource {
             load: [1.2, 1.0, 0.9],
             rx_total: 412 * GIB,
             tx_total: 57 * GIB,
+            held: HashSet::new(),
         }
     }
 
@@ -161,6 +171,9 @@ impl SyntheticSource {
 
     fn manage_build(&mut self, intensity: f64, now: u64) {
         let cores = self.host.logical_cores as usize;
+        if self.cargo.is_some_and(|(pid, _)| self.held.contains(&pid)) {
+            return; // It starts and reaps nobody while it is paused.
+        }
         if intensity > 0.0 {
             if self.cargo.is_none() {
                 self.next_pid += 1;
@@ -238,6 +251,24 @@ impl SyntheticSource {
         out.sort_unstable_by_key(|p| p.pid);
         out
     }
+
+    /// Takes the work out of `processes` that is not done while some are paused, by them and by
+    /// those that work for them. Returns how much that was, in percent of a core.
+    fn relieve(&self, processes: &mut [ProcessSample]) -> f64 {
+        let mut spared = 0.0;
+        for p in processes {
+            let held = self.held.contains(&p.pid);
+            let idle = ANSWERING.iter().find(|_| self.held.contains(&POLLER)).and(ANSWERING.iter().find(|a| a.0 == p.pid));
+            let share = if held { 1.0 } else { idle.map_or(0.0, |a| a.1) };
+            if share > 0.0 {
+                let left = quantize_pct((f64::from(p.cpu) * (1.0 - share)) as f32);
+                spared += f64::from(p.cpu - left);
+                p.cpu = left;
+                p.state = if held { ProcState::Stopped } else { ProcState::Sleeping };
+            }
+        }
+        spared
+    }
 }
 
 impl Source for SyntheticSource {
@@ -276,7 +307,16 @@ impl Source for SyntheticSource {
         if let Some((c, left)) = self.spike {
             self.spike = left.checked_sub(1).filter(|&l| l > 0).map(|l| (c, l));
         }
-        let total = per_core.iter().map(|&v| f64::from(v)).sum::<f64>() / cores as f64;
+        let mut total = per_core.iter().map(|&v| f64::from(v)).sum::<f64>() / cores as f64;
+
+        self.manage_build(intensity, now);
+        let mut processes = self.processes(t, intensity, now, total / 100.0);
+        if !self.held.is_empty() {
+            let spared = self.relieve(&mut processes) / cores as f64;
+            let left = (1.0 - spared / total.max(f64::EPSILON)).max(0.0);
+            per_core.iter_mut().for_each(|v| *v = quantize_pct((f64::from(*v) * left) as f32));
+            total *= left;
+        }
 
         // Load average: exponentially decayed count of runnable tasks.
         let runnable = total / 100.0 * cores as f64 + 0.4 * value_noise(self.seed + 3, t);
@@ -307,9 +347,6 @@ impl Source for SyntheticSource {
         for (temp, target) in self.temps.iter_mut().zip(targets) {
             *temp += (target - *temp) * 0.12;
         }
-
-        self.manage_build(intensity, now);
-        let processes = self.processes(t, intensity, now, total / 100.0);
 
         let disk_growth = (tick * 37 * MIB) % (8 * GIB);
         let sensors = [("CPU Package", 0), ("GPU Edge", 1), ("NVMe Composite", 2)]
@@ -362,6 +399,12 @@ impl Source for SyntheticSource {
 
     fn kind(&self) -> SourceKind {
         SourceKind::Synthetic
+    }
+
+    /// Only a story, like the rest: nothing outside it is paused.
+    fn hold(&mut self, keys: &[ProcessKey], _limit: Duration) -> Result<usize, HoldError> {
+        let before = std::mem::replace(&mut self.held, keys.iter().map(|k| k.pid).collect());
+        Ok(if keys.is_empty() { before.len() } else { self.held.len() })
     }
 }
 

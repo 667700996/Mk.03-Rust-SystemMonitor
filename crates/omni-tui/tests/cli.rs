@@ -142,6 +142,42 @@ fn backtests_a_recording() {
 }
 
 #[test]
+fn a_recording_is_judged_by_its_exit_status() {
+    let dir = scratch("check");
+    let mut source = SyntheticSource::new(42);
+    let frames: Vec<_> = (0..200).map(|_| source.sample().unwrap()).collect();
+    let path = dir.join("s.omni");
+    std::fs::write(&path, encode_all(source.host(), &frames)).unwrap();
+    let laws = dir.join("laws.txt");
+    std::fs::write(&laws, "# always\nmem < 85\n").unwrap();
+    let check = |extra: &[&str]| {
+        let out = omni().arg("--check").arg(&path).args(extra).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned())
+    };
+    let file = laws.to_str().unwrap();
+    let (status, report) = check(&["--laws", file, "--law", "cpu > 80 -> cpu < 50 within 30s"]);
+    assert_eq!(status, Some(0), "{report}");
+    assert!(report.contains("0 of 2 laws broken") && report.contains("200 samples"), "{report}");
+    let (status, report) = check(&["--laws", file, "-l", "cpu > 80 -> cpu < 50 within 10s"]);
+    assert_eq!(status, Some(1), "{report}");
+    assert!(report.contains("BROKEN") && report.contains("1 of 2 laws broken"), "{report}");
+    // Trouble is not a verdict.
+    for (extra, hint) in
+        [(vec![], "needs a law"), (vec!["-l", "cpu <"], "stops short"), (vec!["--laws", "gone"], "gone")]
+    {
+        let (status, report) = check(&extra);
+        assert!(status == Some(2) && report.contains(hint), "{status:?} {report}");
+    }
+
+    let svg = dir.join("laws.svg");
+    let mut shot = omni();
+    shot.args(["--frames", "200", "-l", "temp < 60", "--export-svg"]).arg(&svg).arg("--replay").arg(&path);
+    assert!(shot.status().unwrap().success());
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("LAWS"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn rejects_bad_input_with_a_message() {
     let dir = scratch("bad");
     let fake = dir.join("fake.omni");

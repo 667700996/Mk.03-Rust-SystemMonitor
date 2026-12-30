@@ -12,6 +12,7 @@
 //! |---------------|----------------------------------------------------------------------|
 //! | [`ring`]      | A fixed-capacity circular buffer with exact-size, double-ended iteration |
 //! | [`window`]    | Sliding-window minimum / maximum in amortised O(1) (monotonic deque)  |
+//! | [`pyramid`]   | A stream at every scale at once: all of it, in logarithmic memory      |
 //! | [`stats`]     | Welford's online moments (with Chan's parallel merge) and EWMA/EWMV    |
 //! | [`quantile`]  | The P² algorithm: percentiles in O(1) memory, without storing samples |
 //! | [`anomaly`]   | An adaptive z-score spike detector with warm-up and refractory period |
@@ -20,6 +21,8 @@
 //! | [`rhythm`]    | The period of a series that repeats itself, exact, O(1) per lag       |
 //! | [`fuzzy`]     | An fzy-style optimal fuzzy matcher with match positions for highlighting |
 //! | [`braille`]   | A 2×4 sub-cell Braille rasteriser with Bresenham lines and area fills  |
+//! | [`law`]       | Statements about time (metric temporal logic), judged on a stream      |
+//! | [`trial`]     | Exact judgement of paired, randomised trials with many outcomes        |
 //! | [`codec`]     | LEB128 varints and zig-zag coding for the session recording format    |
 //! | [`rng`]       | PCG32 and fractal value noise for deterministic synthetic workloads    |
 //! | [`fmt`]       | Allocation-free human readable byte sizes, rates and durations        |
@@ -42,12 +45,15 @@ pub mod codec;
 pub mod fmt;
 pub mod forecast;
 pub mod fuzzy;
+pub mod law;
 pub mod math;
+pub mod pyramid;
 pub mod quantile;
 pub mod rhythm;
 pub mod ring;
 pub mod rng;
 pub mod stats;
+pub mod trial;
 pub mod window;
 
 pub use analog::{AnalogSearch, Twin};
@@ -55,6 +61,8 @@ pub use anomaly::{Anomaly, SpikeDetector};
 pub use braille::BrailleCanvas;
 pub use forecast::Forecaster;
 pub use fuzzy::FuzzyMatcher;
+pub use law::Law;
+pub use pyramid::Pyramid;
 pub use quantile::P2Quantile;
 pub use rhythm::Rhythm;
 pub use ring::Ring;

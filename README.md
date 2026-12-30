@@ -18,7 +18,7 @@
 [![Rust 2024 edition](https://img.shields.io/badge/Rust-2024_edition-C2410C?logo=rust&logoColor=white)](Cargo.toml)
 [![MSRV 1.87](https://img.shields.io/badge/MSRV-1.87-1D4ED8)](Cargo.toml)
 [![Tested on macOS, Linux, Windows](https://img.shields.io/badge/tested_on-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0E7490)](#continuous-integration)
-[![Property tests: 25](https://img.shields.io/badge/property_tests-25-6D28D9)](#property-tests-and-their-oracles)
+[![Property tests: 28](https://img.shields.io/badge/property_tests-28-6D28D9)](#property-tests-and-their-oracles)
 [![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-047857)](Cargo.toml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-4B5580)](LICENSE)
 
@@ -26,9 +26,9 @@
 
 </div>
 
-**omni** is a system monitor you can scrub in both directions. Step back up to ten minutes, and the processes, gauges and events of that second return. Press <kbd>→</kbd> at the live edge, and the cursor walks on into a forecast of the next 60 samples. It is for people who watch builds and servers from a terminal and ask what _just_ happened, and what comes next.
+**omni** is a system monitor you can scrub in both directions. Step back as far as its first sample, and the processes, gauges and events of that moment return: every sample of the last ten minutes, and the busiest ones of the hours before. Press <kbd>→</kbd> at the live edge, and the cursor walks on into a forecast of the next 60 samples. It is for people who watch builds and servers from a terminal and ask what _just_ happened, and what comes next.
 
-Each forecast is a band meant to hold nine outcomes in ten, and a proof limits its misses on any data at all. Rewind, and omni draws the forecast it made at that moment over what then happened. It keeps 600 samples of every metric, names the program that rose the most when CPU use jumps, and replays recorded sessions through the code that drew them live. Give it an earlier recording of the same job, and it lines the two up and shows what is different at any moment.
+Each forecast is a band meant to hold nine outcomes in ten, and a proof limits its misses on any data at all. Rewind, and omni draws the forecast it made at that moment over what then happened. It keeps the last 600 samples one by one and all before them at ever coarser scales, names the program that rose the most when CPU use jumps, and replays recorded sessions through the code that drew them live. Give it an earlier recording of the same job, and it lines the two up and shows what is different at any moment. Give it a law, such as `cpu > 80 -> cpu < 50 within 1m`, and it judges every second of the past at once, says by how much each one kept it, and watches from then on.
 
 ```sh
 git clone https://github.com/667700996/Mk.03-Rust-SystemMonitor.git
@@ -48,10 +48,10 @@ _omni walks past now, names `rustc` as the coming load before it is running, and
   <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/screens/compact.svg">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/screens/theme-nebula.svg">
   <source media="(max-width: 600px)" srcset="docs/media/demo-compact.webp">
-  <img src="docs/media/demo.webp" width="100%" alt="omni walks 42 samples past now: a dithered band continues the CPU chart and rustc, not yet running, heads the likely programs. The surge arrives; omni rewinds and draws the forecast over it, then shows a search, three themes and the process tree.">
+  <img src="docs/media/demo.webp" width="100%" alt="omni walks 42 samples past now: a dithered band continues the CPU chart and rustc, not yet running, heads the likely programs. The surge arrives; omni rewinds and draws the forecast over it, then shows a search, two laws laid over the past, three themes and the process tree.">
 </picture>
 
-<sub>25 seconds of `--demo`: forward into the forecast, live as the surge arrives, back to check the forecast against it, a search, three themes, the process tree.</sub>
+<sub>32 seconds of `--demo`: forward into the forecast, live as the surge arrives, back to check the forecast against it, a search, two laws, three themes, the process tree.</sub>
 
 </div>
 
@@ -60,7 +60,7 @@ _omni walks past now, names `rustc` as the coming load before it is running, and
 
 <br>
 
-The tour opens live, between two compile storms, and steps 42 samples into the [forecast](#the-forecast). The process panel there lists `rustc`, whose CPU use at that moment is zero. Back at the live edge the storm arrives. The view then rewinds to the moment of the forecast, whose band held 57 of the 60 outcomes. A search for `rust`, three more themes and the tree follow. The demo's storms come every 75&nbsp;s, which makes them easy to foresee; [real load is harder](#how-good-are-the-forecasts). Every frame is drawn by the real model and view, fed by the [synthetic workstation](#the-synthetic-workstation); [`regenerating-images.md`](docs/regenerating-images.md) says how it is assembled.
+The tour opens live, between two compile storms, and steps 42 samples into the [forecast](#the-forecast). The process panel there lists `rustc`, whose CPU use at that moment is zero. Back at the live edge the storm arrives. The view then rewinds to the moment of the forecast, whose band held 57 of the 60 outcomes. A search for `rust` follows, then two [laws](#laws-over-time), each tried on the past while it is typed; one was broken, and a key goes back to that moment. Three more themes and the tree end the tour. The demo's storms come every 75&nbsp;s, which makes them easy to foresee; [real load is harder](#how-good-are-the-forecasts). Every frame is drawn by the real model and view, fed by the [synthetic workstation](#the-synthetic-workstation); [`regenerating-images.md`](docs/regenerating-images.md) says how it is assembled.
 
 </details>
 
@@ -70,7 +70,7 @@ The tour opens live, between two compile storms, and steps 42 samples into the [
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/stats-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/media/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/stats-dark.svg">
-  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller with delta coding; about 4 per cent of one core; under 1 ms to draw a frame; a 1.7 MiB binary; 194 tests; 3 fuzz targets; 0 lines of unsafe Rust; 0 dependencies in the algorithm crate.">
+  <img src="docs/media/stats-light.svg" width="100%" alt="Eight numbers: recorded frames 6.1 times smaller with delta coding; about 4 per cent of one core; under 1 ms to draw a frame; a 1.8 MiB binary; 225 tests; 4 fuzz targets; 0 lines of unsafe Rust; 0 dependencies in the algorithm crate.">
 </picture>
 
 </div>
@@ -87,8 +87,8 @@ The tour opens live, between two compile storms, and steps 42 samples into the [
   ([omni's own cost](#omnis-own-cost)).
 - **Under 1&nbsp;ms.** The time to lay out and diff a full 200&nbsp;×&nbsp;60 frame of the synthetic workstation, a Criterion median on
   an Apple M4 ([Performance](#-performance)).
-- **1.7&nbsp;MiB.** The stripped release binary on macOS arm64 ([Development](#-development)).
-- **194 tests and 3 fuzz targets.** The targets run under libFuzzer ([Quality and correctness](#-quality-and-correctness)).
+- **1.8&nbsp;MiB.** The stripped release binary on macOS arm64 ([Development](#-development)).
+- **225 tests and 4 fuzz targets.** The targets run under libFuzzer ([Quality and correctness](#-quality-and-correctness)).
 - **0 lines of unsafe Rust and 0 dependencies.** The first counts omni's own crates, the second the `no_std` algorithm
   crate ([Codebase](#-codebase)).
 
@@ -113,7 +113,7 @@ _Every section, grouped by what you came for._
 
 ◆&nbsp;**Understand it**<br>
 [Architecture](#-architecture)&nbsp;· [Deep&nbsp;dives](#-deep-dives)&nbsp;· [The&nbsp;`.omni`&nbsp;session&nbsp;format](#-the-omni-session-format)<br>
-<sub>[The&nbsp;event&nbsp;loop](#the-event-loop)&nbsp;· [The&nbsp;sampler&nbsp;thread](#the-sampler-thread)&nbsp;· [Quantised&nbsp;at&nbsp;the&nbsp;source](#quantised-at-the-source)&nbsp;· [Time&nbsp;travel](#time-travel)&nbsp;· [The&nbsp;forecast](#the-forecast)&nbsp;· [Two&nbsp;recordings](#two-recordings-lined-up)&nbsp;· [Rings&nbsp;and&nbsp;windows](#rings-and-sliding-windows)&nbsp;· [Moments](#moments-without-storage)&nbsp;· [Quantiles](#quantiles-without-samples)&nbsp;· [Anomaly&nbsp;detection](#anomaly-detection)&nbsp;· [Fuzzy&nbsp;search](#fuzzy-search)&nbsp;· [Braille&nbsp;charts](#braille-charts)&nbsp;· [Colour](#colour-oklab-gradients-and-256-colour-fallback)&nbsp;· [Rendering&nbsp;and&nbsp;SVG](#rendering-and-svg-export)&nbsp;· [Signals](#signals-that-guard-against-pid-reuse)&nbsp;· [Process&nbsp;table&nbsp;and&nbsp;tree](#the-process-table-and-tree)&nbsp;· [`--inspect`](#--inspect-a-recording-in-one-pass)&nbsp;· [Synthetic&nbsp;workstation](#the-synthetic-workstation)&nbsp;· [Square&nbsp;root&nbsp;without&nbsp;std](#a-correctly-rounded-square-root-without-std)</sub>
+<sub>[The&nbsp;event&nbsp;loop](#the-event-loop)&nbsp;· [The&nbsp;sampler&nbsp;thread](#the-sampler-thread)&nbsp;· [Quantised&nbsp;at&nbsp;the&nbsp;source](#quantised-at-the-source)&nbsp;· [Time&nbsp;travel](#time-travel)&nbsp;· [Deep&nbsp;time](#deep-time)&nbsp;· [The&nbsp;forecast](#the-forecast)&nbsp;· [Two&nbsp;recordings](#two-recordings-lined-up)&nbsp;· [Laws](#laws-over-time)&nbsp;· [Rings&nbsp;and&nbsp;windows](#rings-and-sliding-windows)&nbsp;· [Moments](#moments-without-storage)&nbsp;· [Quantiles](#quantiles-without-samples)&nbsp;· [Anomaly&nbsp;detection](#anomaly-detection)&nbsp;· [Fuzzy&nbsp;search](#fuzzy-search)&nbsp;· [Braille&nbsp;charts](#braille-charts)&nbsp;· [Colour](#colour-oklab-gradients-and-256-colour-fallback)&nbsp;· [Rendering&nbsp;and&nbsp;SVG](#rendering-and-svg-export)&nbsp;· [Signals](#signals-that-guard-against-pid-reuse)&nbsp;· [Process&nbsp;table&nbsp;and&nbsp;tree](#the-process-table-and-tree)&nbsp;· [`--inspect`](#--inspect-a-recording-in-one-pass)&nbsp;· [Synthetic&nbsp;workstation](#the-synthetic-workstation)&nbsp;· [Square&nbsp;root&nbsp;without&nbsp;std](#a-correctly-rounded-square-root-without-std)</sub>
 
 ◆&nbsp;**Check it**<br>
 [Performance](#-performance)&nbsp;· [Quality&nbsp;and&nbsp;correctness](#-quality-and-correctness)&nbsp;· [Accessibility](#-accessibility)
@@ -123,17 +123,18 @@ _Every section, grouped by what you came for._
 
 ## ◆ At a glance
 
-_Eight parts turn a system monitor into something you can rewind, run ahead, record, compare and question._
+_Nine parts turn a system monitor into something you can rewind, run ahead, record, compare, judge and question._
 
 | Part | What it does |
 |---|---|
 | **Observes** | Samples CPU, memory, network, disks, sensors and every process ([The sampler thread](#the-sampler-thread)), with processes fuzzy-searchable ([Fuzzy search](#fuzzy-search)).<br><sub>Source: [`live.rs`](crates/omni-collect/src/live.rs), [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs) · Tests: [`live.rs`](crates/omni-collect/src/live.rs), [`fuzzy.rs`](crates/omni-core/src/fuzzy.rs)</sub> |
 | **Remembers** | Keeps a ring per metric ([Rings and sliding windows](#rings-and-sliding-windows)) with its mean, σ, p95, peak and EWMA ([Moments without storage](#moments-without-storage), [Quantiles without samples](#quantiles-without-samples)).<br><sub>Source: [`history.rs`](crates/omni-tui/src/app/history.rs) · Tests: [`history.rs`](crates/omni-tui/src/app/history.rs)</sub> |
-| **Travels in time** | Pauses the view, not the sampler, and shows any retained moment ([Time travel](#time-travel)).<br><sub>Source: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) · Tests: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs), [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)</sub> |
+| **Travels in time** | Pauses the view, not the sampler, and goes back as far as the first sample; charts zoom out from a minute to days ([Time travel](#time-travel), [Deep time](#deep-time)).<br><sub>Source: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) · Tests: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs), [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)</sub> |
 | **Looks ahead** | Draws the next 60 samples of CPU and memory as bands whose misses are bounded by proof, and shows the similar past moments behind them ([The forecast](#the-forecast)).<br><sub>Source: [`forecast.rs`](crates/omni-core/src/forecast.rs), [`analog.rs`](crates/omni-core/src/analog.rs) · Tests: [`forecast.rs`](crates/omni-core/src/forecast.rs), [`outlook.rs`](crates/omni-tui/src/app/outlook.rs)</sub> |
 | **Notices and explains** | Runs EWMA z-score detectors and a memory-pressure alarm, marks a CPU surge with ▾ and names the program that rose the most, with its share of the rise ([Anomaly detection](#anomaly-detection)).<br><sub>Source: [`events.rs`](crates/omni-tui/src/app/events.rs), [`cause.rs`](crates/omni-tui/src/app/cause.rs) · Tests: [`anomaly.rs`](crates/omni-core/src/anomaly.rs), the same two files</sub> |
 | **Records and replays** | Writes delta-coded, CRC-checked files and replays them exactly, faster or slower, with [rare exceptions](#replay-exceptions) ([The `.omni` session format](#-the-omni-session-format)).<br><sub>Source: [`recording.rs`](crates/omni-collect/src/recording.rs) · Tests: [`recording.rs`](crates/omni-collect/src/recording.rs), [`replay_equivalence.rs`](crates/omni-tui/tests/replay_equivalence.rs)</sub> |
 | **Compares** | Lines a replay up with an earlier recording by what the CPU did, not by the clock, and lists the programs that differ at any moment ([Two recordings, lined up](#two-recordings-lined-up)).<br><sub>Source: [`align.rs`](crates/omni-core/src/align.rs), [`reference.rs`](crates/omni-tui/src/app/reference.rs) · Tests: the same two files, [`cli.rs`](crates/omni-tui/tests/cli.rs)</sub> |
+| **Judges** | Holds the machine to laws written in one line of temporal logic, live or in a recording, and names the reading that broke one ([Laws over time](#laws-over-time)).<br><sub>Source: [`law.rs`](crates/omni-core/src/law.rs), [`laws.rs`](crates/omni-tui/src/app/laws.rs) · Tests: the same two files, [`cli.rs`](crates/omni-tui/tests/cli.rs)</sub> |
 | **Acts safely** | Sends signals that guard against PID reuse, from the live view only ([Signals that guard against PID reuse](#signals-that-guard-against-pid-reuse)).<br><sub>Source: [`signal.rs`](crates/omni-collect/src/signal.rs) · Tests: [`signal.rs`](crates/omni-collect/src/signal.rs), [`app/mod.rs`](crates/omni-tui/src/app/mod.rs)</sub> |
 
 <p align="right"><a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
@@ -144,7 +145,7 @@ _Most monitors forget a spike once it scrolls past; omni keeps the whole screen 
 
 [`top`](https://gitlab.com/procps-ng/procps) shows only the present. [`htop`](https://htop.dev), `btop`, [`bottom`](https://clementtsang.github.io/bottom/) and `zenith` draw recent history, but only in their charts.[^monitors] [`atop`](https://www.atoptool.nl) and `below` can bring back an earlier view, and [`sar`](https://sysstat.github.io) prints old samples as a table; all three run only on Linux. omni rewinds the whole view on macOS, Linux and Windows, and four ideas make that useful:
 
-- **The past is a first-class view.** Every sample stays in a ring under a sequence number that never changes, so the view can return to any retained moment while new samples arrive. A [time-travel test](crates/omni-tui/src/app/mod.rs) pins one moment and checks it while data keeps flowing.
+- **The past is a first-class view.** Every sample stays in a ring under a sequence number that never changes, so the view can return to any retained moment while new samples arrive. What leaves the ring is not lost but remembered in larger groups, with the busiest moment of each kept whole. A [time-travel test](crates/omni-tui/src/app/mod.rs) pins one moment and checks it while data keeps flowing.
 - **A forecast should answer for itself.** omni finds earlier moments that look like this one and draws what may follow as a band, not a line. Each miss widens the band, so its error rate is bounded whatever the data do. A [property test](crates/omni-core/src/forecast.rs) checks that bound on arbitrary series, and a second test on an adversary that sees every band before it moves.
 - **Unusual is relative.** omni scores each reading in standard deviations from a learned baseline. A spike is scored before it is learned, so it cannot hide in its own average. A [CPU-surge test](crates/omni-tui/src/app/events.rs#L213) checks that one jump raises one event, on its first sample.
 - **What you saw can be shown again.** Readings are rounded where they are collected, so a recording stores the numbers the screen used. The [replay-equivalence test](crates/omni-tui/tests/replay_equivalence.rs) records a session, replays it and compares snapshots, statistics, anomaly titles and screen text.
@@ -194,6 +195,15 @@ _The same machine in each theme, layout and mode; every still is drawn by the co
 <img src="docs/media/screens/versus.svg" alt="A replay compared with an earlier recording: a white line on the CPU and memory charts is the earlier run, its builds shorter than the filled curve of this one; the title gives the CPU then, and a Versus panel lists the programs that use more or less CPU than at the matching moment, and the CPU time used so far.">
 
 <sub><b>Two recordings.</b> A replay, with an earlier run of the same job as a white line. The two are lined up by content: in this one the pauses are shorter and every build takes a third longer.</sub>
+
+</td>
+</tr>
+<tr>
+<td colspan="2" valign="top">
+
+<img src="docs/media/screens/laws.svg" alt="Four laws under the CPU chart, each a lane on the same time axis: green where it held, red blocks where the temperature stayed above its limit. Two lanes run on past now as dots that end in a diamond, where their verdict is due. On the right are the laws, with how much each has to spare.">
+
+<sub><b>Laws.</b> Four statements the machine has to keep, judged along the chart's own time axis. A diamond marks when an open verdict is due.</sub>
 
 </td>
 </tr>
@@ -421,6 +431,12 @@ repeat them ([Known limits](#limit-refresh-gate)).
 omni --interval 250 --history 2400
 ```
 
+**See hours instead of minutes.** <kbd>z</kbd> doubles the time every chart covers and <kbd>Shift</kbd>+<kbd>Z</kbd> halves it; <kbd>0</kbd> is back to a dot per sample. It works at once, because every scale is kept all along ([Deep time](#deep-time)). To begin with 16 samples a dot:
+
+```sh
+omni --zoom 4
+```
+
 **Record a session while you watch it.**
 
 ```sh
@@ -439,6 +455,38 @@ omni --replay today.omni --speed 4
 ```sh
 omni --replay after.omni \
   --against before.omni
+```
+
+**Hold a machine to a law.** A law is one line about values and time. Lay it down with `-l`, or press <kbd>:</kbd> inside omni and see, while you type, how the samples of the last minutes would have fared ([Laws over time](#laws-over-time)).
+
+```sh
+omni -l \
+  "cpu > 80 -> cpu < 50 within 1m"
+```
+
+**Judge a recording in a script.** `--check` exits with status 0 if every law was kept, 1 if one was broken and 2 if it could not tell, so a build can fail on it. `--laws` reads a file with one law per line. The synthetic hour again:
+
+```sh
+omni --check hour.omni \
+  -l "cpu > 80 -> cpu < 50 within 25s" \
+  -l "temp < 80 for 5s"
+```
+
+```text
+hour.omni · 3600 samples over 59m 59s
+
+  1  kept       cpu > 80 -> cpu < 50 within 25s
+     at all 678 tested samples, with 74.7% to spare: cpu was 12.7, < 50
+  2  BROKEN     temp < 80 for 5s
+     held at 3287 of 3600 tested samples (91.3%), broken 45 times
+       +54m 29s     7 samples  temp was 80.8, not < 80
+       +10m 44s     7 samples  temp was 80.6, not < 80
+       +34m 29s     7 samples  temp was 80.6, not < 80
+       +6m 59s      7 samples  temp was 80.5, not < 80
+       +23m 14s     7 samples  temp was 80.5, not < 80
+       and 40 more, less severe
+
+1 of 2 laws broken
 ```
 
 <a name="make-your-own-synthetic-recording"></a>
@@ -740,14 +788,14 @@ classDiagram
 
 ### What the model is made of
 
-The reducer's state is a handful of `omni-core` structures composed together. Nothing in it grows
-with uptime; what it costs is set by `--history` and the number of processes. The types the model owns:
+The reducer's state is a handful of `omni-core` structures composed together. What it costs is set by
+`--history` and the number of processes; with uptime it grows only as the logarithm does ([Deep time](#deep-time)). The types the model owns:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","classText":"#FFFFFF","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"class":{"hideEmptyMembersBox":true},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace","themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}"}}%%
 classDiagram
     accTitle: What the model owns
-    accDescr: Model owns History, Outlook, ProcessView, EventLog and Perf. Outlook holds a forecaster each for CPU and memory and a ring of the forecasts issued at each sample. History owns a Series per metric, each with a ring of values, a sliding-window peak, lifetime Welford statistics, a P² p95 and an EWMA. EventLog holds a ring of 256 events, spike detectors for CPU, download, temperature and each core, the memory alarm, every program's usual CPU and a ring of the last 64 CPU-surge marks for the chart.
+    accDescr: Model owns History, Outlook, ProcessView, EventLog and Perf. Outlook holds a forecaster each for CPU and memory and a ring of the forecasts issued at each sample. History owns a ring of snapshots, a pyramid of the busiest ones and a Series per metric, each with a ring of values, a pyramid of their extremes and means, a sliding-window peak, lifetime Welford statistics, a P² p95 and an EWMA. EventLog holds a ring of 256 events, spike detectors for CPU, download, temperature and each core, the memory alarm, every program's usual CPU and a ring of the last 4,096 CPU-surge marks for the chart.
     direction LR
     class Model {
         mode: Normal, Search, Confirm, Help
@@ -757,6 +805,7 @@ classDiagram
     }
     class History {
         snapshots: Ring~Arc Snapshot~
+        moments: Pyramid of the busiest
         cpu, mem, swap, rx, tx, temp, collect: Series
         cores: Ring per core
         traces: 90 samples per process
@@ -764,6 +813,7 @@ classDiagram
     }
     class Series {
         values: Ring~f32~
+        deep: Pyramid~Extent~
         window_peak: SlidingMax
         lifetime: Welford
         p95: P2Quantile
@@ -788,7 +838,7 @@ classDiagram
         cores: one SpikeDetector each
         mem_alarm: 90 / 85% hysteresis
         suspects: usual CPU per program
-        cpu_marks: Ring~u64~ of 64
+        cpu_marks: Ring~u64~ of 4096
         +observe(seq, snapshot)
     }
     class Perf {
@@ -805,27 +855,30 @@ classDiagram
 
 <sub>All these types are `omni-tui`'s; the rings, windows and estimators inside them come from
 `omni-core`. `Model` owns `History`, `Outlook`, `ProcessView`, `EventLog` and `Perf`; `History` owns a `Series` per metric,
-each with a ring of values, a sliding-window peak, lifetime Welford statistics, a P² p95 and an
-EWMA.</sub>
+each with a ring of values, a pyramid of their extremes and means, a sliding-window peak, lifetime Welford
+statistics, a P² p95 and an EWMA.</sub>
 
 Each retained snapshot keeps its whole process list. A `ProcessSample` is 56&nbsp;bytes on a 64-bit
 target, and its name is an interned `Arc<str>` that every snapshot shares. The process lists
 therefore take about history × processes × 56&nbsp;B: 25&nbsp;MiB at the default 600 samples on a Mac with
 about 790 processes (the [Mac recording](#where-the-bytes-go)), and 152&nbsp;MiB with
-`--history 3600`.
+`--history 3600`. Older moments add to that: an eighth of the history at every doubling of the time, of which
+half are new, so at the default about 270 more snapshots after a day at 1&nbsp;Hz.
 
 <p align="right"><a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
 
 ## ◆ Deep dives
 
-_Nineteen mechanisms behind omni, each opening with its key idea, its source, its tests and one figure._
+_Twenty-one mechanisms behind omni, each opening with its key idea, its source, its tests and one figure._
 
 - [**The event loop**](#the-event-loop): one select!, one draw per batch
 - [**The sampler thread**](#the-sampler-thread): deadlines, backpressure, shutdown
 - [**Quantised at the source**](#quantised-at-the-source): why replay equals live
 - [**Time travel**](#time-travel): a cursor that survives eviction
+- [**Deep time**](#deep-time): the whole past, in logarithmic memory
 - [**The forecast**](#the-forecast): bands with a proved miss limit
 - [**Two recordings, lined up**](#two-recordings-lined-up): dynamic time warping in linear memory
+- [**Laws over time**](#laws-over-time): temporal logic, judged on a stream
 - [**Rings and sliding windows**](#rings-and-sliding-windows): sequence numbers, monotonic deque
 - [**Moments without storage**](#moments-without-storage): Welford, Chan, West, EWMA
 - [**Quantiles without samples**](#quantiles-without-samples): P² with five markers
@@ -1081,7 +1134,7 @@ flowchart LR
 **Why.** The moment worth looking at is usually a few seconds old. By the time a spike catches your eye, a live-only monitor has already replaced the process list that explained it.
 
 **Principle.** When the sample the cursor points at falls off
-the end of the ring, the cursor is clamped to the oldest one still held. Pausing pins the cursor, not the screen: the
+the end of the ring, the cursor moves to the moment that is kept in its place, the busiest one around it ([Deep time](#deep-time)). Pausing pins the cursor, not the screen: the
 sampler, the recorder and the detectors keep running. The charts and the heatmap hold still, with the cursor
 drawn as a highlighted column, and move only when a step would take the cursor off them. The forecast made at the newest sample they show fills in with what then
 happens. Panel headings, gauges, the process table, the
@@ -1117,9 +1170,74 @@ check that a paused cursor stays put, so one that slid with each eviction would 
 checks that the detectors keep running while paused (skipping them passes). A seek that keeps the old
 process rows passes the local suite and fails only in CI's 2,000 sessions, because short sessions seldom reach sample 28, where the synthetic process list first changes.
 
-**Limits.** The cursor reaches back only as far as the ring: 600 samples by default, ten minutes at 1&nbsp;Hz, and up to 100,000 with `--history`. Each process's trend line keeps its last 90 samples. Signals are refused while paused, because a process on a past screen may be gone.
+**Limits.** Every single sample can be visited only as far back as the ring reaches: 600 samples by default, ten minutes at 1&nbsp;Hz, and up to 100,000 with `--history`. Each process's trend line keeps its last 90 samples. Signals are refused while paused, because a process on a past screen may be gone.
 
-The avg · σ · p95 · peak · ewma row under the CPU chart does not follow the cursor. Avg, σ and p95 cover everything since launch, evicted samples included: a P² p95 needs a fixed state and constant time per sample, where an exact p95 of the retained window would sort it on every frame. Peak covers the retained history; ewma is the newest smoothed value.
+The avg · σ · p95 · peak · ewma row under the CPU chart does not follow the cursor. Avg, σ and p95 cover everything since launch, evicted samples included: a P² p95 needs a fixed state and constant time per sample, where an exact p95 of the retained window would sort it on every frame. Peak covers the retained history or, zoomed out, what is on the chart; ewma is the newest smoothed value.
+
+</details>
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+### Deep time
+
+_omni never forgets a moment altogether: what leaves the ring is remembered in pairs, fours, eights and so on, each level reaching twice as far back as the one before._
+
+**Source.** [`pyramid.rs`](crates/omni-core/src/pyramid.rs) · [`history.rs`](crates/omni-tui/src/app/history.rs)<br>
+**Tests.** the same two files · [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs) · [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) · [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)
+
+What is kept after 13 samples, if every level keeps two buckets:
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
+flowchart TB
+    accTitle: A pyramid after 13 samples
+    accDescr: Four levels of buckets over samples 0 to 12. Pairs are kept for samples 8 to 11, and sample 12 waits for its partner. Fours are kept for samples 4 to 11, with sample 12 waiting. Of the eights, samples 0 to 7 are whole, and samples 8 to 11 are the first half of the next. The last level holds samples 0 to 7 as the first half of a sixteen. Sample 5 is asked for; pairs have forgotten it, so the four of samples 4 to 7 answers.
+    subgraph l1["pairs"]
+        direction LR
+        a1["8–9"] --- a2["10–11"] --- a3["12 …"]
+    end
+    subgraph l2["fours"]
+        direction LR
+        b1["4–7"] --- b2["8–11"] --- b3["12 …"]
+    end
+    subgraph l3["eights"]
+        direction LR
+        c1["0–7"] --- c2["8–12 …"]
+    end
+    subgraph l4["sixteens"]
+        direction LR
+        d1["0–12 …"]
+    end
+    q(["sample 5?"]):::io --> l1
+    l1 -->|"forgotten here,<br/>so one level up"| l2
+    l2 ~~~ l3 ~~~ l4
+    class a1,a2,a3,b2,b3,c1,c2,d1 core
+    class b1 tui
+    classDef tui fill:#1D4ED8,stroke:#5EE7FF,color:#FFFFFF
+    classDef core fill:#6D28D9,stroke:#8B5CF6,color:#FFFFFF
+    classDef io fill:#0F121F,stroke:#5EE7FF,color:#FFFFFF,stroke-width:2px
+```
+
+<sub>Purple boxes are buckets of `omni-core`'s pyramid; three dots mark one that is still filling. Blue is the bucket that answers the question in the dark box.</sub>
+
+<details>
+<summary><b>How it works</b></summary>
+
+<br>
+
+**Why.** Ten minutes are enough to ask what just happened, not what happened over lunch. Keeping every sample of a day would take gigabytes on a busy machine, and thinning them out would lose what one looks for: the spike that lasted a second.
+
+**Principle.** A bucket is completed by its second half and then handed up as the first or second half of a larger one, like the carry of a binary counter. Half of all samples end there, a quarter go one level further, so a push costs two steps on average. A bucket keeps the smallest and the largest value and the mean; nothing in between can hide a spike. Buckets begin at multiples of their size, so a dot once drawn does not change as time moves on.
+
+The same structure holds other things, since a bucket only has to know how to merge with its neighbour: of the cores the mean load, of a law its gravest verdict, and of the snapshots the busiest one, whole. That is why the past can still be entered. A click on a dot leads to its busiest moment, with every process of that time.
+
+**Structure.** The chart draws a dot's peak as its line and fills the body up to the mean, with sparser dots between the two. All charts, the heatmap, the lanes of laws and the forecast share the scale, and <kbd>←</kbd> and <kbd>→</kbd> step from dot to dot. The row under the CPU chart says how many samples a dot stands for. Back where single samples are forgotten, the charts change to the finest scale that is still known, and say so.
+
+**Cost.** A push takes 8&nbsp;ns and finding a bucket 15&nbsp;ns. A frame of 120&nbsp;×&nbsp;36 cells takes 0.33&nbsp;ms with four hours of history at 32 samples a dot, against 0.23&nbsp;ms for the last minutes. A year at 1&nbsp;Hz takes 25 levels. Each keeps 512 buckets, enough for a chart 256 columns wide, and a snapshot for every eighth sample of `--history`. The demo's peak footprint was 8.4&nbsp;MB after 600 samples and 10.6&nbsp;MB after 86,400, a day's worth.
+
+**Tests.** Property tests check every bucket of every level against the samples it covers, and that whatever is asked for, the smallest kept bucket around it answers. In the model, another walks through the whole past at any scale: every kept moment is reached, none twice, and a dot's peak is the moment it leads to.
+
+**Limits.** Of older times only the moments that were busiest for the CPU are kept whole. The charts know more dots than there are such moments, so a click far back can land a few dots away; the footer then says so ([Known limits](#limit-deep-time)).
 
 </details>
 
@@ -1266,6 +1384,84 @@ flowchart TB
 **Tests.** A property test compares the cost of the pairing with the textbook table on random series. Another test delays a session by 17 samples and doubles the CPU of one program: every sample finds its own again, and only that program is listed. A third cuts one session at six pairs of lengths and finds every shared sample.
 
 **Limits.** Only total CPU is matched, in order and from a common start, so work that moved to another place is not found ([Known limits](#limit-whole-file)).
+
+</details>
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+### Laws over time
+
+_A law says what must hold and when; omni answers at every sample whether it did, by how much, and which reading decided it._
+
+**Source.** [`law.rs`](crates/omni-core/src/law.rs) · [`laws.rs`](crates/omni-tui/src/app/laws.rs)<br>
+**Tests.** the same two files · [`app/mod.rs`](crates/omni-tui/src/app/mod.rs) · [`ui/mod.rs`](crates/omni-tui/src/ui/mod.rs) · [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs) · [`tests/cli.rs`](crates/omni-tui/tests/cli.rs) · [fuzz target](fuzz/fuzz_targets/law.rs)
+
+From a line of text to a verdict per sample:
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
+flowchart TB
+    accTitle: How a law is judged
+    accDescr: The text of a law is parsed into a formula, whose negations are moved into its comparisons. The formula becomes a chain of nodes with small memories. Every sample goes through it and gives verdicts that are certain, and a best and a worst case for those that still wait. They fill a lane under the CPU chart, the event journal and the report of --check.
+    t(["cpu > 80 -> cpu < 50 within 1m"]):::io --> f["formula<br/>negations moved into<br/>the comparisons"]
+    s["samples"] --> n["one small memory<br/>per time word"]
+    f --> n
+    n --> c["certain verdicts<br/>holds · by how much · why"]
+    n --> o["open verdicts<br/>at best · at worst"]
+    c --> l["lane under<br/>the CPU chart"]
+    o --> l
+    c --> e["events"]
+    c --> r(["report and<br/>exit status"]):::io
+    class f,n,c,o core
+    class s,l,e tui
+    classDef tui fill:#1D4ED8,stroke:#5EE7FF,color:#FFFFFF
+    classDef core fill:#6D28D9,stroke:#8B5CF6,color:#FFFFFF
+    classDef io fill:#0F121F,stroke:#5EE7FF,color:#FFFFFF,stroke-width:2px
+```
+
+<sub>Purple is `omni-core`, blue `omni-tui`; dark boxes with a cyan outline are text you write or read.</sub>
+
+<a name="the-language"></a>**The language.** Values are compared, and time words stretch a comparison over time:
+
+| Write | Meaning |
+|---|---|
+| `cpu` `core` `mem` `swap` `temp`<br>`load` `procs` `rx` `tx` | the machine: percentages (`core` is the busiest one), °C, the one-minute load, a count, bytes per second |
+| `rustc` · `rustc.mem` · `rustc.count`<br>`"Google Chrome*"` | CPU, memory and number of every process of that name, or whose name begins like that |
+| `… for 10s` · `… in last 10s` | throughout the last ten seconds · at some moment of them |
+| `… within 10s` · `… for next 10s` | at some moment from now to ten seconds on · throughout them |
+| `avg(cpu, 30s)` · `min(…)` · `max(…)` | one value for the last thirty seconds |
+| `and` · `or` · `not` · `a -> b` | `a -> b`: whenever a, then b |
+
+Units are `ms s m h`, `%` and `B KB MB GB TB KiB MiB GiB TiB`, the last nine also as `/s`. A time word belongs to the comparison before it; parentheses extend it, and the prompt shows how it read you.
+
+<details>
+<summary><b>How it works</b></summary>
+
+<br>
+
+**Why.** An alarm at "CPU over 80%" fires during every healthy build. What people mean is a sentence with time in it: busy is fine, as long as it is over within a minute. Such a sentence can be written down, checked against everything omni remembers, and kept.
+
+**Principle.** The language is metric temporal logic.[^mtl] omni does not only say whether a law held but by how much, its _robustness_:[^robust] the distance of the deciding reading from its limit, here as a share of the larger of the two, so that percent and bytes can be compared. "And" takes the smaller margin of its two sides, "or" the larger, `for` the smallest of a span and `within` the largest:
+
+```math
+\rho(\varphi \text{ within } w,\ t) = \max_{t \le s \le t+w} \rho(\varphi, s)
+\qquad
+\rho(\varphi \text{ for } w,\ t) = \min_{t-w \le s \le t} \rho(\varphi, s)
+```
+
+Three rules decide the rest:
+
+- **Nothing is guessed.** A verdict about the next minute waits for that minute. For every open one omni works out the best and the worst it can still become. Where the two agree, it is settled early: a broken law is news at the first sample that makes it certain.
+- **What was not measured breaks no law, and proves none.** That covers a silent sensor and the time before the first sample. It also covers a laptop that slept: after a gap of more than five times the usual step, or a clock that was set back, the open verdicts are closed as untested and the law starts anew.
+- **A law that was never tested says so.** `a -> b` is only tested where a holds. If that never happens, the report says "untested", not "kept".
+
+**Structure.** Every law has a lane that shares the CPU chart's time axis: green where it held, amber where it had less than a tenth to spare, red where it was broken, a thin line where it was not tested. Past now, a dotted line runs to the ◇ at which the oldest open verdict is due. A break is an event in the journal, with the reading that caused it, and <kbd>1</kbd> … <kbd>9</kbd> walk back through the breaks of a law. Readings are held to their own kind: `mem < 8GiB` is refused, because `mem` is a percentage.
+
+**Cost.** Each time word is a sliding minimum or maximum in a monotonic queue, so its cost per sample does not grow with the span, and its memory is one entry per sample inside it. A law with two spans of a minute costs 0.09–0.19&nbsp;µs per sample. Working out the best and worst case of 60 open verdicts takes 7–12&nbsp;µs. That work does grow with their number, so for long spans it is done less often. A law with more than 50,000 verdicts times parts open is not looked at early at all, and its breaks are told when they are due.
+
+**Tests.** A property test writes down the meaning of a law as plainly as possible, with loops over all samples, and compares it with the monitor on random laws, readings, gaps and clock set-backs: verdict, margin, witness, and that what was once certain never changes. Another reads every law back from its own text. A fuzz target feeds arbitrary text. The suite also checks that a law laid down late judges the past as if it had always been there.
+
+**Limits.** Laws speak about what omni samples, once per sample: a spike between two samples is not seen, and a span shorter than the interval holds only one of them. Names of programs are matched exactly, by the name the system reports ([Known limits](#limit-laws)).
 
 </details>
 
@@ -2540,10 +2736,10 @@ Flags are defined in [`src/cli.rs`](crates/omni-tui/src/cli.rs) and listed by th
 
 ### Command line
 
-Six flags cover most sessions: `--demo`, `--record`, `--replay`, `--inspect`, `--backtest` and `--export-svg`.
+Seven flags cover most sessions: `--demo`, `--record`, `--replay`, `--law`, `--check`, `--inspect` and `--export-svg`.
 
 <details>
-<summary><b>All 22 flags, with defaults</b></summary>
+<summary><b>All 25 flags, with defaults</b></summary>
 
 <br>
 
@@ -2555,8 +2751,11 @@ Six flags cover most sessions: `--demo`, `--record`, `--replay`, `--inspect`, `-
 | `-r`, `--record <file>` | none | Tee every sample into a `.omni` recording, replacing any existing file of that name. Conflicts with `--replay`. |
 | `--replay <file>` | none | Play a recording back at its recorded cadence. |
 | `--against <file>` | none | Compare `--replay` with an earlier recording, lined up by what the CPU did. Needs `--replay`. |
+| `-l`, `--law <law>` | none | Hold the machine to a [law](#the-language); can be given several times. |
+| `--laws <file>` | none | Read laws from a file, one per line; empty lines and lines that begin with `#` are skipped. |
 | `--speed <x>` | `1` | Playback multiplier; zero, negative or NaN means 1. |
-| `--history <n>` | `600` | Samples kept for charts and time travel, 16–100,000. |
+| `--history <n>` | `600` | Samples kept one by one, 16–100,000; older ones are kept in [larger groups](#deep-time). |
+| `--zoom <n>` | `0` | Start with charts of 2ⁿ samples a dot, 0–20. |
 | `--no-forecast` | off | Start without the forecast; <kbd>f</kbd> switches it on. |
 | `--ahead <n>` | `0` | Start this many samples past now, 0–60, once there is a forecast. Conflicts with `--no-forecast` and `--rewind`. |
 | `-t`, `--theme <name>` | `nebula` | Colour theme: `nebula`, `aurora`, `ember` or `paper`. |
@@ -2569,6 +2768,7 @@ Six flags cover most sessions: `--demo`, `--record`, `--replay`, `--inspect`, `-
 | `--size <COLSxROWS>` | `164x50` | Size of the exported frame, at least `20x8`; `x`, `X` or `×` between the numbers. |
 | `--inspect <file>` | none | Print a statistical summary of a recording and exit. Conflicts with `--replay`, `--record` and `--export-svg`. |
 | `--backtest <file>` | none | Score the forecasts on a recording beside simpler methods and exit. Conflicts with the same flags and `--inspect`. |
+| `--check <file>` | none | Judge a recording by the laws given and exit: status 0 if all were kept, 1 if one was broken, 2 if it could not tell. Conflicts with the same flags as `--backtest`, and with that. |
 | `-h`, `--help` | none | Print help and exit; `-h` gives one line per flag, `--help` the full text. |
 | `-V`, `--version` | none | Print the version and exit. |
 
@@ -2614,13 +2814,17 @@ Every action has a key, and <kbd>?</kbd> shows the main ones. With the mouse, cl
 | <kbd>x</kbd> <kbd>Shift</kbd>+<kbd>X</kbd> <kbd>Shift</kbd>+<kbd>K</kbd> <kbd>Delete</kbd> | signal prompt |
 | **Time travel** | |
 | <kbd>Space</kbd> | pause / resume |
-| <kbd>←</kbd> <kbd>→</kbd> · <kbd>h</kbd> <kbd>l</kbd> | step one sample; at the live edge, forward steps enter the forecast |
+| <kbd>←</kbd> <kbd>→</kbd> · <kbd>h</kbd> <kbd>l</kbd> | step one dot of the charts, which is a sample unless zoomed out; at the live edge, forward steps enter the forecast |
 | <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>Shift</kbd>+<kbd>→</kbd><br><kbd>Shift</kbd>+<kbd>H</kbd> <kbd>Shift</kbd>+<kbd>L</kbd> | step ten |
-| <kbd>Home</kbd> | oldest sample |
+| <kbd>Home</kbd> | oldest moment kept |
+| <kbd>z</kbd> · <kbd>Shift</kbd>+<kbd>Z</kbd> · <kbd>0</kbd> | zoom out / in / back to a dot per sample |
 | <kbd>End</kbd> | back to live |
 | <kbd>Esc</kbd> | back to live, or clear the filter |
 | <kbd>d</kbd> | go to the past moment most like this one |
 | <kbd>f</kbd> | forecast on / off |
+| **Laws** | |
+| <kbd>:</kbd> | write a law, or repeal one with `drop 1` or `drop all` |
+| <kbd>1</kbd> … <kbd>9</kbd> | go back to the last break of that law, then to the one before |
 | **View** | |
 | <kbd>+</kbd> <kbd>=</kbd> · <kbd>-</kbd> <kbd>_</kbd> | interval up / down |
 | <kbd>Shift</kbd>+<kbd>T</kbd> | next theme |
@@ -2633,12 +2837,16 @@ Every action has a key, and <kbd>?</kbd> shows the main ones. With the mouse, cl
 | <kbd>Esc</kbd> | clear it |
 | <kbd>Backspace</kbd> · <kbd>Ctrl</kbd>+<kbd>W</kbd> · <kbd>Ctrl</kbd>+<kbd>U</kbd> | delete a character, a word or the line |
 | <kbd>↑</kbd> <kbd>↓</kbd> | move the selection |
+| **While writing a law** | |
+| <kbd>Enter</kbd> | lay it down, once it can be read |
+| <kbd>Esc</kbd> | cancel |
+| <kbd>Backspace</kbd> · <kbd>Ctrl</kbd>+<kbd>W</kbd> · <kbd>Ctrl</kbd>+<kbd>U</kbd> | delete a character, a word or the line |
 | **In the signal prompt** | |
 | <kbd>y</kbd> <kbd>Shift</kbd>+<kbd>Y</kbd> <kbd>Enter</kbd> | SIGTERM |
 | <kbd>Shift</kbd>+<kbd>K</kbd> | SIGKILL |
 | <kbd>Esc</kbd> <kbd>n</kbd> <kbd>Shift</kbd>+<kbd>N</kbd> <kbd>q</kbd> | cancel |
 
-The help overlay shows 19 rows: navigation, search, sorting, the tree, signals, time travel, the forecast, the interval, the theme and the comparison. Any key closes it, and <kbd>q</kbd> also quits.
+The help overlay shows 20 rows: navigation, search, sorting, the tree, signals, time travel, zoom, the forecast, laws, the interval, the theme and the comparison. Any key closes it, and <kbd>q</kbd> also quits.
 
 - **Upper and lower case.** Keys are case-sensitive: <kbd>t</kbd> toggles the tree, <kbd>Shift</kbd>+<kbd>T</kbd> changes the theme. omni reads the letter the terminal sends, so with Caps Lock on, <kbd>q</kbd> no longer quits and <kbd>t</kbd> changes the theme.
 - **Replays.** `--replay` refuses the interval keys: a replay keeps its recorded cadence unless `--speed` changes it.
@@ -2657,7 +2865,7 @@ so they do not reach omni there. The paused footer still offers <kbd>Home</kbd> 
 Use instead:
 
 - for <kbd>End</kbd>, <kbd>Space</kbd> or <kbd>Esc</kbd> (back to live);
-- for <kbd>Home</kbd>, <kbd>Shift</kbd>+<kbd>←</kbd> held until the cursor reaches the oldest sample;
+- for <kbd>Home</kbd>, <kbd>Shift</kbd>+<kbd>←</kbd> held until the cursor reaches the oldest moment;
 - for <kbd>PgUp</kbd> and <kbd>PgDn</kbd>, <kbd>↑</kbd> <kbd>↓</kbd> for single rows and <kbd>g</kbd> or
   <kbd>Shift</kbd>+<kbd>G</kbd> for the top or bottom of the table.
 
@@ -2787,16 +2995,16 @@ The storage and sensors panel shows the source's time per sample as `collect` (s
 
 ## ◆ Quality and correctness
 
-_194 tests and three fuzz targets check that the numbers, the recordings, the rewound view and the forecast are right._
+_225 tests and four fuzz targets check that the numbers, the recordings, the rewound view, the forecast and the verdicts are right._
 
-The 194 are 179 unit, property and end-to-end tests plus 15 doctests; Windows runs 192, because the two Unix-only signal tests are compiled out there.
+The 225 are 209 unit, property and end-to-end tests plus 16 doctests; Windows runs 223, because the two Unix-only signal tests are compiled out there.
 
 ```sh
-# 179 unit, property and
+# 209 unit, property and
 # end-to-end tests
 cargo test --workspace \
   --all-targets --locked
-# 15 doctests
+# 16 doctests
 cargo test --workspace --doc \
   --locked
 # state machine, 2,000 sessions
@@ -2813,10 +3021,10 @@ inputs at the top.
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#FFFFFF","titleColor":"#FFFFFF","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace","themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}"}}%%
 block-beta
     columns 9
-    space:3 fz["fuzz · 3 targets<br/>60 s each in CI"]:3 space:3
-    space:2 e2e["end-to-end · 10<br/>CLI 7 · replay 1 · state machine 2,<br/>themselves property tests"]:5 space:2
-    space prop["property · 23 in-crate<br/>each against an oracle<br/>or an invariant"]:7 space
-    unit["unit · 146, plus 15 doctests<br/>hand-picked examples, one function at a time"]:9
+    space:3 fz["fuzz · 4 targets<br/>60 s each in CI"]:3 space:3
+    space:2 e2e["end-to-end · 11<br/>CLI 8 · replay 1 · state machine 2,<br/>themselves property tests"]:5 space:2
+    space prop["property · 26 in-crate<br/>each against an oracle<br/>or an invariant"]:7 space
+    unit["unit · 172, plus 16 doctests<br/>hand-picked examples, one function at a time"]:9
     class fz collect
     class e2e io
     class prop core
@@ -2837,7 +3045,7 @@ in a cyan outline and teal fuzzing.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/diagrams/test-pyramid-dark.svg">
-  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid: 146 unit tests and 15 doctests at the base, 23 in-crate property tests above them, 10 end-to-end tests above those and 3 fuzz targets, run for 60 seconds each in CI, at the top.">
+  <img src="docs/media/diagrams/test-pyramid-light.svg" alt="A test pyramid: 172 unit tests and 16 doctests at the base, 26 in-crate property tests above them, 11 end-to-end tests above those and 4 fuzz targets, run for 60 seconds each in CI, at the top.">
 </picture>
 
 </details>
@@ -2847,7 +3055,7 @@ in a cyan outline and teal fuzzing.</sub>
 Every property pits an algorithm against a naive oracle or an invariant. When one fails, `proptest` shrinks the input to a minimal case and saves it in `proptest-regressions/`.
 
 <details>
-<summary><b>The 25 properties, by module</b></summary>
+<summary><b>The 28 properties, by module</b></summary>
 
 <br>
 
@@ -2861,6 +3069,9 @@ A line gives the module, its properties and, after the arrow, the oracle or the 
 - [`forecast`](crates/omni-core/src/forecast.rs): `bands_are_nested_and_the_guarantee_holds_on_any_series` · `a_forecast_depends_only_on_what_was_remembered` → [The forecast](#the-forecast)
 - [`rhythm`](crates/omni-core/src/rhythm.rs): `differences_equal_their_definition` → [The forecast](#the-forecast)
 - [`align`](crates/omni-core/src/align.rs): `no_pairing_is_cheaper` → [Two recordings, lined up](#two-recordings-lined-up)
+- [`pyramid`](crates/omni-core/src/pyramid.rs): `every_bucket_covers_its_samples_and_nothing_is_lost` · `a_part_of_a_bucket_ends_where_it_is_told_to` · `joining_late_is_like_having_heard_nothing` · `an_extent_is_what_a_loop_finds` → [Deep time](#deep-time)
+- [`history`](crates/omni-tui/src/app/history.rs): `the_whole_past_stays_within_reach` → [Deep time](#deep-time)
+- [`law`](crates/omni-core/src/law.rs): `verdicts_equal_their_definition` · `a_law_written_out_reads_back_the_same` · `any_text_is_a_law_or_an_error` → [Laws over time](#laws-over-time)
 - [`fuzzy`](crates/omni-core/src/fuzzy.rs): `positions_spell_the_needle`&nbsp;· `non_subsequences_never_match` → [Fuzzy search](#fuzzy-search)
 - [`braille`](crates/omni-core/src/braille.rs): `line_lights_both_endpoints_and_is_connected` (despite its name, it checks the dot count, not connectivity) → [Braille charts](#braille-charts)
 - [`math`](crates/omni-core/src/math.rs): `sqrt_is_correctly_rounded` · `abs_matches_std` → [A correctly rounded square root without std](#a-correctly-rounded-square-root-without-std); `f64::abs`
@@ -2889,6 +3100,7 @@ Clicks and scrolls go through the real hit map of the last rendered frame. After
 - the selected row _is_ the selected process;
 - the theme index stays in range;
 - history never exceeds its capacity;
+- every retained sample has a standing before every law, and an open one has a due time;
 - the synthetic workstation is never signalled and its signal prompt never opens;
 - only <kbd>q</kbd> quits (the generated actions never include <kbd>Ctrl</kbd>+<kbd>C</kbd>).
 
@@ -2900,10 +3112,10 @@ signal prompt and kill flow, and the 24-bit colour path, get no random testing.
 
 ### Fuzzing
 
-Three libFuzzer targets feed arbitrary bytes to the parsers and the matcher for 60 seconds each in CI.
+Four libFuzzer targets feed arbitrary bytes to the parsers and the matcher for 60 seconds each in CI.
 
 <details>
-<summary><b>The three targets and how to run them</b></summary>
+<summary><b>The four targets and how to run them</b></summary>
 
 <br>
 
@@ -2912,6 +3124,7 @@ CI starts each from an empty corpus (the corpus is git-ignored), so a passing jo
 - [`decode_recording`](fuzz/fuzz_targets/decode_recording.rs): _Input:_ arbitrary bytes; half of the inputs carry a valid signature, so the fuzzer gets past it to the header (frame
 decoding also needs a header with a valid CRC; coverage was not measured). _Must hold:_ never panic, hang or over-allocate (CI sets no per-input `-timeout`, so a hang shorter than libFuzzer's default of 1,200&nbsp;s would pass).
 - [`fuzzy_match`](fuzz/fuzz_targets/fuzzy_match.rs): _Input:_ a needle (≤ 16 characters) and a haystack (≤ 256). _Must hold:_ match iff a naive folded subsequence test matches; positions strictly increase and spell the needle.
+- [`law`](fuzz/fuzz_targets/law.rs): _Input:_ a text, and samples with steps of up to 65&nbsp;s. _Must hold:_ the text is a law or an error; a law reads back from its own text; every sample is judged or open, and no verdict is worse at best than at worst.
 - [`varint`](fuzz/fuzz_targets/varint.rs): _Input:_ arbitrary bytes. _Must hold:_ every unsigned varint decoded from the input re-encodes in the byte count `uvarint_len` predicts and decodes to the same value; that value survives a zig-zag round trip as a signed integer; string decoding never panics. Overlong encodings are accepted, not rejected.
 
 ```sh
@@ -3062,7 +3275,7 @@ _Colour is never the only sign of an event, every action has a key, and a record
 
 ## ◆ Design decisions
 
-_Fifteen choices shape the code; each names why it was made, what it costs and what holds it._
+_Seventeen choices shape the code; each names why it was made, what it costs and what holds it._
 
 - **Algorithms in a `no_std`, dependency-free crate.** _Why:_ testable in isolation, portable, no supply chain. _Cost:_ `sqrt` and `floor` written by hand (`core` lacks them; omni's own `abs` and `clamp`, which maps NaN to the lower bound, are choices, not costs). _Held by:_ CI's no_std job and the `sqrt` property test; nothing automated checks that the crate has no dependencies.
 - **No async runtime.** _Why:_ one sampler thread and one UI loop waiting in `select!` need no
@@ -3073,9 +3286,11 @@ own thread or channel. _Held by:_ nothing automated; `Cargo.lock` lists no tokio
 - **One pure reducer.** _Why:_ every state change goes through `Model::update`, and `view` only reads the model, so the state-machine test, `--export-svg` and replay drive the same code as a live session. _Cost:_ side effects (signals, interval changes, quitting) come back from `update` as values the runtime carries out, and a signal's outcome returns as one more message (`Msg::Signalled`). _Held by:_ `kill_flow_targets_the_process_chosen_before_the_resort` and `interval_steps_through_presets_and_emits_effects`, which check the effects `update` returns; `random_sessions_preserve_every_invariant` checks the model's invariants.
 - **Sampling on its own thread.** _Why:_ a slow `sysinfo` refresh never blocks a key. _Cost:_ a second thread and two channels; the events channel holds two snapshots, so a stalled UI pauses sampling and recording ([The sampler thread](#the-sampler-thread)). _Held by:_ the structure of [`runtime.rs`](crates/omni-tui/src/runtime.rs), whose main loop waits only on channels. `drop_never_deadlocks_even_when_the_ui_stops_reading` holds the shutdown side.
 - **Quantisation at the source.** _Why:_ a recording loses nothing the screen showed, so replay equals live, with rare exceptions ([Known limits](#replay-exceptions)). _Cost:_ values stored to 0.01% and 0.1&nbsp;°C. _Held by:_ replay equivalence, `roundtrip_is_bit_exact`, `records_what_it_emits` and `replays_frames_with_recorded_cadence`, which all fail if `quantize_pct` stops rounding.
-- **A sequence number as the cursor.** _Why:_ survives eviction and new samples. _Cost:_ a clamp on every read of the shown sample, and a re-seek when the cursor's own sample is evicted. _Held by:_ `evicted_cursor_is_clamped` and the state machine, for the clamp; nothing holds a paused cursor in place under eviction (see [Untested decisions](#untested-decisions)).
+- **A sequence number as the cursor.** _Why:_ survives eviction and new samples. _Cost:_ a lookup on every read of the shown sample, and a re-seek when the cursor's own sample is evicted. _Held by:_ `evicted_cursor_is_clamped`, `the_whole_past_stays_within_reach` and the state machine, for the lookup; nothing holds a paused cursor in place under eviction (see [Untested decisions](#untested-decisions)).
+- **Coarser, never gone.** _Why:_ the question about lunch comes after lunch, so every scale has to be kept before anyone asks for it. _Cost:_ about 45% more snapshots after a day at the default settings, and an older dot that leads only to its busiest moment. _Held by:_ `every_bucket_covers_its_samples_and_nothing_is_lost` and `the_whole_past_stays_within_reach`.
 - **Whole snapshots in the history.** _Why:_ any retained moment is drawn straight from its own snapshot, so the past and the present go through the same view code. _Cost:_ about 56&nbsp;B per process per retained sample, against about 4&nbsp;B in a delta-coded frame. _Held by:_ the history's type (`Ring<Arc<Snapshot>>`, [`history.rs`](crates/omni-tui/src/app/history.rs)) and `time_travel_pins_a_moment_while_data_keeps_flowing`.
 - **A forecast that is guarded, not trusted.** _Why:_ no model fits every machine, so the promise rests on counting misses, not on the model. _Cost:_ after a run of misses a band can grow to the whole scale, and on real load two unguarded methods scored about the same. _Held by:_ `the_guarantee_survives_an_adversary_who_sees_every_band` and a property test on arbitrary series. Two tests hold the bands' narrowness, on a constant load and on a rhythm; nothing holds it on real load.
+- **Laws are judged once, in the order of time.** _Why:_ a monitor that never looks back costs the same after an hour as after a minute, and one that waits for its future never has to take a verdict back. _Cost:_ a law about the next minute is answered a minute late, unless it is certain before. _Held by:_ `verdicts_equal_their_definition`, against loops over every sample, and `a_law_laid_down_late_judges_the_past_as_if_it_had_been_there`.
 - **Scoring before learning.** _Why:_ a spike cannot hide in its own baseline. _Cost:_ every sample is then learned, the flagged one included, so a level that stays high becomes the new baseline. A compile storm also widens each core's spread for tens of samples. _Held by:_ the `SpikeDetector` doctest, which flags a 50-point jump after calm samples, and `drops_need_bidirectional_mode`.
 - **Delta frames instead of a general compressor.** _Why:_ no dependency, frame-by-frame streaming, crash-safe tail. _Cost:_ no random access (a reader decodes from the start) and no resynchronisation: a damaged frame ends the readable stream. The file is still compressible: `gzip -9` halves the synthetic hour (1,279,255 to 646,101&nbsp;bytes) and `xz -9` takes it to 487,220 (the Mac recording was not compressed). _Held by:_ `delta_frames_are_small`, `truncated_recording_recovers_intact_frames`.
 - **One `write_all` and flush per frame.** _Why:_ if omni crashes, at most one partial frame is left. _Cost:_ a syscall per sample. omni does
@@ -3117,9 +3332,11 @@ The module documentation of most algorithms names its source; this table names a
 | **1979** · Chan, Golub and LeVeque, pairwise sample variances[^chan] | Parallel combination of moments<br>`Welford::merge` |
 | **1979** · West, updating mean and variance estimates[^west] | Incremental weighted variance<br>`EwmStats` |
 | **1985** · Jain and Chlamtac, the P² algorithm[^p2] | Quantiles without storing observations<br>`P2Quantile` |
+| **1990** · Koymans, metric temporal logic[^mtl] | Time words with a span<br>`Law` |
 | **1997** · Freund, Schapire, Singer and Warmuth, experts that specialise[^sleeping] | Experts that may sit a lesson out<br>`Forecaster` |
 | **1998** · Herbster and Warmuth, tracking the best expert[^fixedshare] | A share of weight handed round after each lesson<br>`Forecaster` |
 | **2009** · Finch, incremental weighted mean and variance[^finch] | The exponentially weighted form of that variance<br>`EwmStats` |
+| **2009** · Fainekos and Pappas, robustness of temporal logic[^robust] | By how much a law held, not only whether<br>`Verdict` |
 | **2014** · O'Neill, PCG[^pcg] | Permuted congruential generator<br>`rng::Pcg32` |
 | **2014** · Steele, Lea and Flood, splittable generators[^splitmix] | SplitMix64 finaliser<br>`rng::mix64` |
 | **2019** · Lemire, random integers in an interval[^lemire] | Multiply-shift with rejection<br>`rng` bounded integers |
@@ -3136,19 +3353,19 @@ The module documentation of most algorithms names its source; this table names a
 
 ## ◆ Codebase
 
-_The three crates and the fuzz targets hold 54 Rust files, and nearly a third of their code lines are tests._
+_The three crates and the fuzz targets hold 57 Rust files, and nearly a third of their code lines are tests._
 
-Tests are 3,349 of 10,696 code lines, blanks and comments aside; the capture tool under `docs/media/tools` is not counted. No line is `unsafe`: each library crate declares `#![forbid(unsafe_code)]`, and the workspace's lint table forbids it in every workspace crate, the binary included. The fuzz crate sits outside the workspace and has no unsafe code. `omni-core` has no dependencies outside its tests and benchmarks. [`codebase-map.md`](docs/codebase-map.md) lists every file. The lines by kind, comments and blanks included:
+Tests are 4,193 of 13,571 code lines, blanks and comments aside; the capture tool under `docs/media/tools` is not counted. No line is `unsafe`: each library crate declares `#![forbid(unsafe_code)]`, and the workspace's lint table forbids it in every workspace crate, the binary included. The fuzz crate sits outside the workspace and has no unsafe code. `omni-core` has no dependencies outside its tests and benchmarks. [`codebase-map.md`](docs/codebase-map.md) lists every file. The lines by kind, comments and blanks included:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","xyChart":{"backgroundColor":"#FBFAF7","titleColor":"#1C2333","xAxisLabelColor":"#1C2333","xAxisTitleColor":"#1C2333","xAxisTickColor":"#8088A6","xAxisLineColor":"#8088A6","yAxisLabelColor":"#1C2333","yAxisTitleColor":"#1C2333","yAxisTickColor":"#8088A6","yAxisLineColor":"#8088A6","plotColorPalette":"#1D4ED8"},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"xyChart":{"height":300},"themeCSS":"[class^=line-plot] path{stroke-width:4px !important}.background{stroke:#D5D9E6 !important;rx:12px}@media (prefers-color-scheme:dark){.background{fill:#0F121F !important;stroke:#2E3550 !important}text{fill:#FFFFFF !important}.bar-plot-0 rect{fill:#5EE7FF !important;stroke:#5EE7FF !important}}","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
 xychart-beta horizontal
     accTitle: Lines of Rust by kind
-    accDescr: Of 13,822 lines, 7,083 are library and binary code, 3,349 test code, 1,987 comments and 1,139 blank lines. The benches, the synth example and the fuzz targets hold the other 264.
-    title "The 13,822 lines of Rust, by kind"
-    x-axis ["code · 7,083", "tests · 3,349", "comments · 1,987", "blank · 1,139", "bench, fuzz · 264"]
-    y-axis "lines" 0 --> 7500
-    bar [7083, 3349, 1987, 1139, 264]
+    accDescr: Of 17,281 lines, 9,074 are library and binary code, 4,193 test code, 2,344 comments and 1,366 blank lines. The benches, the synth example and the fuzz targets hold the other 304.
+    title "The 17,281 lines of Rust, by kind"
+    x-axis ["code · 9,074", "tests · 4,193", "comments · 2,344", "blank · 1,366", "bench, fuzz · 304"]
+    y-axis "lines" 0 --> 9500
+    bar [9074, 4193, 2344, 1366, 304]
 ```
 
 <details>
@@ -3158,15 +3375,15 @@ xychart-beta horizontal
 
 | Part | Files | Code |
 |---|---:|---:|
-| `omni-core` source | 16 | 1,480 |
-| `omni-core` tests (inline) |  | 1,290 |
+| `omni-core` source | 17 | 2,588 |
+| `omni-core` tests (inline) |  | 1,704 |
 | `omni-collect` source | 9 | 1,408 |
 | `omni-collect` tests (inline) |  | 362 |
-| `omni-tui` source | 19 | 4,195 |
-| `omni-tui` tests (3 files + inline) | 3 | 1,697 |
-| benches (3) and the `synth` example | 4 | 204 |
-| fuzz targets | 3 | 60 |
-| **total** | **54** | **10,696** |
+| `omni-tui` source | 20 | 5,078 |
+| `omni-tui` tests (3 files + inline) | 3 | 2,127 |
+| benches (3) and the `synth` example | 4 | 223 |
+| fuzz targets | 4 | 81 |
+| **total** | **57** | **13,571** |
 
 <sub>Counted by a small script: a line is test code if it is in `tests/` or at or after a top-level `#[cfg(test)]` or `#[cfg(all(test, …))]` in a source file. (Every test module here is the last item of its file.) A line whose trimmed text starts with `//` is a comment.</sub>
 
@@ -3221,7 +3438,7 @@ cargo bench --workspace \
 | `bench` | release with `debug = true`, not stripped | Criterion |
 | `deep` | release without LTO, 16 codegen units, overflow checks and debug assertions on | long randomised test runs |
 
-The `release` binary is 1,736,160&nbsp;bytes (1.7&nbsp;MiB) on macOS arm64 with rustc 1.87, built with:
+The `release` binary is 1,918,272&nbsp;bytes (1.8&nbsp;MiB) on macOS arm64 with rustc 1.87, built with:
 
 ```sh
 cargo build --release --locked
@@ -3283,7 +3500,7 @@ These are the limits that matter most when you decide whether to use omni:
 - **Run by hand only on macOS.** CI runs the test suite on Linux and Windows too, but nobody has yet used the live screen there.
 - **Forecasts reach 60 samples and cover two metrics.** Only CPU and memory have bands. On a load where nothing repeats, a plain range of the usual values is a little better ([details](#limit-forecast)).
 - **Detectors are tuned by hand.** Their thresholds are constants, not configurable and not tuned on real telemetry. Three of the five kinds have no test of their own.
-- **History lives in memory.** Time travel reaches back as far as `--history` allows, at about 56&nbsp;B per process per sample.
+- **History lives in memory.** Time travel ends with the session; only a [recording](#-the-omni-session-format) outlives it. Each sample kept whole takes about 56&nbsp;B per process.
 - **Some keys are dangerous.** <kbd>Shift</kbd>+<kbd>K</kbd> twice kills the selected process.
 - **Installing needs a Rust toolchain.** There are no prebuilt binaries.
 
@@ -3334,6 +3551,21 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 </details>
 
+<a name="limit-laws"></a>
+
+<details>
+<summary><b>Laws: 5 limits</b></summary>
+
+<br>
+
+- **Only what is sampled.** A law sees one reading per sample, so a spike between two samples breaks nothing. Processes, disks and sensors refresh at most every 900&nbsp;ms ([The refresh gate](#limit-refresh-gate)). Source: [`laws.rs`](crates/omni-tui/src/app/laws.rs).
+- **Gaps are judged by their length.** A pause of up to five times the usual step counts as measured time; a longer one closes the open verdicts, even if the machine was only very busy. Source: [`law.rs`](crates/omni-core/src/law.rs).
+- **Long spans.** Laws about the next hours keep an entry per open sample, and their breaks can be told as late as they are due. Source: [`laws.rs`](crates/omni-tui/src/app/laws.rs).
+- **Laws live for a session.** Those written with <kbd>:</kbd> are not saved; keep them in a file for `--laws`. In a small terminal only the first ones have a lane. Source: [`app/mod.rs`](crates/omni-tui/src/app/mod.rs).
+- **Exact names.** A misspelt program is a program that never ran. The report and the prompt say so, but the exit status does not. Source: [`laws.rs`](crates/omni-tui/src/app/laws.rs).
+
+</details>
+
 <a name="limit-refresh-gate"></a>
 
 <details>
@@ -3344,7 +3576,9 @@ The full list names the file each limit lives in, where there is one. A limit wi
 - **The refresh gate.** Process, disk and sensor lists refresh at most every 900&nbsp;ms, counted from the end of the last refresh. At a shorter interval the samples in between repeat them. At 1&nbsp;Hz, so does the sample after any refresh slower than about 110&nbsp;ms (the Mac's samples were 1.010&nbsp;s apart, and its 155&nbsp;ms refresh was followed by one). Each retained sample keeps its own copy. Source: [`live.rs`](crates/omni-collect/src/live.rs).
 - **Late deadlines.** Each deadline is set from the moment the last sample started, so each sleep's wake-up latency carries over: samples came 1.010&nbsp;s apart at the default interval in the Mac recording. Source: [`sampler.rs`](crates/omni-collect/src/sampler.rs).
 - **Memory growth.** Memory grows with the history length × the number of processes (about 56&nbsp;B per process per retained sample). The allowed maximum of 100,000 samples would need about 4.1&nbsp;GiB at 790 processes by that model, and more at the Mac self-cost run's own rate of growth. Keep the history short on a busy machine. Source: [`history.rs`](crates/omni-tui/src/app/history.rs).
-- **The reach of time travel.** Time travel reaches back only as far as the history length; per-process traces keep 90 samples. Source: [`history.rs`](crates/omni-tui/src/app/history.rs).
+<a name="limit-deep-time"></a>
+
+- **The reach of time travel.** Beyond the history length, only the busiest moment of each group of samples can be visited, and a moment that was remarkable for its memory or its network alone may not be among them; the charts still show it. Per-process traces keep 90 samples. Source: [`history.rs`](crates/omni-tui/src/app/history.rs).
 - **A stalled UI.** A UI stall pauses sampling; the gap does not show on the sample-indexed charts ([The sampler thread](#the-sampler-thread)). Source: [`sampler.rs`](crates/omni-collect/src/sampler.rs).
 - **The unmeasured refresh.** The slow `sysinfo` refresh, the longest step in a sample, has no benchmark: its 99&nbsp;ms rests on the 30 full refreshes in one 32-frame Mac recording. The reducer and view were timed only on the synthetic workstation (33–46 processes). Source: [`live.rs`](crates/omni-collect/src/live.rs).
 
@@ -3516,7 +3750,9 @@ _The terms this page uses, in the sense the code uses them._
 | **Half-life** | the number of samples after which an EWMA's weight on a value has halved |
 | **Hit map** | the screen areas the last frame drew, so a click becomes the message for what is under it |
 | **Hysteresis** | raising an alarm at one level and clearing it at a lower one, so a value near the line does not flicker |
+| **Law** | one line of temporal logic that the machine has to keep ([the language](#the-language)) |
 | **LEB128 varint** | 7 bits per byte, high bit set on every byte but the last |
+| **Margin** | how far the reading that decided a law was from its limit, as a share of the larger of the two |
 | **MSRV** | minimum supported Rust version: 1.87, checked by a CI job |
 | **Nearest-rank** | the percentile that is the ⌈p·n⌉-th smallest of n samples, with no interpolation |
 | **no_std** | a crate built without the standard library: `omni-core` uses only `core` and `alloc`, so it compiles for a microcontroller that has no operating system |
@@ -3528,6 +3764,7 @@ _The terms this page uses, in the sense the code uses them._
 | **Redmean** | a weighted RGB distance used for the 256-colour fallback |
 | **Reducer** | `Model::update`, the one function that turns a message into the next state |
 | **Refractory period** | samples a detector stays silent after an alert |
+| **Pyramid** | the newest buckets of a stream at every power of two: all of its past, in logarithmic memory |
 | **Ring** | a fixed-capacity buffer that evicts its oldest item on push |
 | **Sequence number** | a sample's lifetime index (0, 1, 2, …), never reused; the time-travel cursor is one |
 | **Signature** | the 8&nbsp;bytes `OMNI 0x89 REC` that open every recording (`recording::MAGIC`; the error message calls it "magic") |
@@ -3602,6 +3839,8 @@ Released under the [MIT License](LICENSE), © 2025 [Hwan](https://github.com/667
 [^sleeping]: Y. Freund, R. E. Schapire, Y. Singer and M. K. Warmuth, "Using and Combining Predictors That Specialize", STOC 1997.
 [^fixedshare]: M. Herbster and M. K. Warmuth, "Tracking the Best Expert", _Machine Learning_ 32(2), 1998.
 [^aci]: I. Gibbs and E. Candès, "Adaptive Conformal Inference Under Distribution Shift", NeurIPS 2021.
+[^mtl]: R. Koymans, "Specifying Real-Time Properties with Metric Temporal Logic", _Real-Time Systems_ 2(4), 1990.
+[^robust]: G. E. Fainekos and G. J. Pappas, "Robustness of Temporal Logic Specifications for Continuous-Time Signals", _Theoretical Computer Science_ 410(42), 2009.
 [^p2]: R. Jain and I. Chlamtac, "The P² Algorithm for Dynamic Calculation of Quantiles and Histograms Without Storing Observations", _Communications of the ACM_ 28(10), 1985.
 [^fzy]: John Hawthorn, fzy, a fuzzy finder for the terminal, written in C.
 [^bresenham]: J. E. Bresenham, "Algorithm for computer control of a digital plotter", _IBM Systems Journal_ 4(1), 1965.

@@ -9,10 +9,12 @@
 //!   and [`ReplaySource`] (a `.omni` recording at its original cadence);
 //! * [`Sampler`] — a paced, backpressured, deadlock-free sampler thread;
 //! * [`recording`] — the checksummed, delta-encoded `.omni` session codec;
-//! * [`signal`] — PID-reuse-safe process termination.
+//! * [`signal`] — PID-reuse-safe process termination;
+//! * [`hold`] — pausing processes for a moment, with a dead man's switch.
 
 #![forbid(unsafe_code)]
 
+pub mod hold;
 pub mod live;
 pub mod model;
 pub mod recording;
@@ -22,6 +24,7 @@ pub mod signal;
 pub mod source;
 pub mod synthetic;
 
+pub use hold::HoldError;
 pub use live::LiveSource;
 pub use model::{HostInfo, ProcState, ProcessKey, ProcessSample, Snapshot};
 pub use recording::{RecordingReader, RecordingWriter};

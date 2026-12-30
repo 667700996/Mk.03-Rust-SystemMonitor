@@ -5,15 +5,18 @@
 //! drawn, which the runtime uses to translate raw mouse coordinates into
 //! semantic [`Msg`]s *before* they reach the reducer.
 
+mod experiment;
 pub mod svg;
 pub mod theme;
 pub mod widgets;
 
 use crate::app::events::Severity;
+use crate::app::laws::Standing;
 use crate::app::outlook::episodes;
 use crate::app::procs::{SortKey, tree_prefix};
 use crate::app::reference::{Moment, Reference};
-use crate::app::{Mode, Model, fmt_interval};
+use crate::app::{LawPrompt, Mode, Model, fmt_interval};
+use experiment::{draw_experiment, draw_pauses, draw_try};
 use omni_collect::{ProcState, Snapshot, SourceKind};
 use omni_core::fmt::{Bytes, Clock, Rate, Uptime};
 use omni_core::forecast::{Band, EXPERT_NAMES, Fan, HORIZON};
@@ -27,8 +30,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 use theme::{ColorDepth, Gradient, Rgb, Theme};
 use widgets::{
-    ChartStyle, CloudAxis, Scratch, TimeAxis, area_chart, cloud, heatmap, newer_than, put, put_bold, put_right, shade,
-    slim_gauge, sparkline, trace, up_to,
+    ChartStyle, CloudAxis, Scratch, TimeAxis, area_chart, cloud, heatmap, put, put_bold, put_right, shade, slim_gauge,
+    sparkline, trace,
 };
 
 use crate::app::Msg;
@@ -76,10 +79,7 @@ impl ViewState {
                 if over_table.is_some() {
                     Some(Msg::Scroll(if down { 3 } else { -3 }))
                 } else {
-                    over_chart.map(|(_, axis)| {
-                        let at = axis.cursor.unwrap_or(axis.latest);
-                        Msg::Seek(if down { at.saturating_add(1) } else { at.saturating_sub(1) })
-                    })
+                    over_chart.map(|_| Msg::Step(if down { 1 } else { -1 }))
                 }
             }
             _ => None,
@@ -135,8 +135,10 @@ fn ahead_label(model: &Model, h: usize) -> String {
 /// reaches but takes no more than three tenths, unless the cursor walks further;
 /// one sample is one dot column.
 fn split_future(area: Rect, model: &Model) -> [Rect; 2] {
-    let walked = (model.ahead() as u16).div_ceil(2).min(area.width * 2 / 3);
-    let future = if model.outlook.is_some() { (area.width * 3 / 10).max(walked).min(HORIZON as u16 / 2) } else { 0 };
+    // A cell is two dots wide.
+    let cells = |samples: usize| samples.div_ceil(2 << model.scale()) as u16;
+    let walked = cells(model.ahead()).min(area.width * 2 / 3);
+    let future = if model.outlook.is_some() { (area.width * 3 / 10).max(walked).min(cells(HORIZON)) } else { 0 };
     Layout::horizontal([Constraint::Fill(1), Constraint::Length(future)]).areas(area)
 }
 
@@ -158,9 +160,10 @@ fn draw_future(
         return;
     }
     let cursor = shown + model.ahead() as u64;
-    let edge = model.edge(usize::from(past.width) * 2);
+    let zoom = model.scale();
+    let edge = axis(model, usize::from(past.width) * 2).latest;
     if let Some(fan) = fan {
-        let axis = CloudAxis { past: past.width, edge, latest, origin: shown, cursor };
+        let axis = CloudAxis { past: past.width, edge, latest, origin: shown, cursor, zoom };
         let whole = Rect { width: past.width + future.width, ..past };
         cloud(buf, whole, values, fan, axis, gradient, theme, &mut state.scratch);
     }
@@ -170,8 +173,8 @@ fn draw_future(
             put(buf, future.x, y, "┊", 1, style(theme.border));
         }
     }
-    let reach = u64::from(future.width) * 2;
-    state.hit.charts.push((future, TimeAxis { latest: edge + reach, cursor: Some(cursor) }));
+    let last = (((edge >> zoom) + u64::from(future.width) * 2 + 1) << zoom) - 1;
+    state.hit.charts.push((future, TimeAxis { latest: last, cursor: Some(cursor), zoom }));
 }
 
 fn pct(hundredths: u16) -> f64 {
@@ -232,20 +235,36 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
     };
 
     let compact = area.width < 120 || area.height < 34;
+    // Laws get a row each, right under the CPU chart they share the time axis with.
+    let most = if area.height < 24 { 1 } else { area.height / 9 };
+    let rows = (model.laws.list().len() as u16).min(most);
+    let laws = if rows == 0 { 0 } else { rows + 2 };
+    let split = |body: Rect, top: u16, mid: u16, least: u16| {
+        // They take their room from every panel, but never so much that two cores have to share a row.
+        let share = |h: u16, percent: u16| (u32::from(h) * u32::from(percent)).div_ceil(100) as u16;
+        let left = body.height - laws;
+        let t = share(left, top).max(least.min(share(body.height, top)));
+        let m = share(left - t, mid * 100 / (100 - top));
+        let row = |y: u16, height: u16| Rect { y: body.y + y, height, ..body };
+        (row(0, t), row(t, laws), row(t + laws, m), row(t + laws + m, left - t - m))
+    };
     if compact {
-        let [top, mid, bottom] =
-            Layout::vertical([Constraint::Percentage(34), Constraint::Percentage(26), Constraint::Fill(1)]).areas(body);
+        let (top, laws, mid, bottom) = split(body, 34, 26, 0);
+        draw_laws(buf, laws, laws.width, model, theme, state);
         draw_cpu(buf, top, model, &shown, theme, state);
         let [mem, net] = Layout::horizontal([Constraint::Percentage(45), Constraint::Fill(1)]).areas(mid);
         draw_memory(buf, mem, model, &shown, theme, depth, state);
         draw_network(buf, net, model, theme, state);
-        draw_processes(buf, bottom, model, &shown, theme, depth, state);
+        match model.experiment.as_ref().filter(|_| model.card) {
+            Some(experiment) => draw_experiment(buf, bottom, model, experiment, theme),
+            None => draw_processes(buf, bottom, model, &shown, theme, depth, state),
+        }
     } else {
-        let [top, mid, bottom] =
-            Layout::vertical([Constraint::Percentage(36), Constraint::Percentage(25), Constraint::Fill(1)]).areas(body);
+        let (top, laws, mid, bottom) = split(body, 36, 25, shown.cpu.per_core.len() as u16 + 3);
         let [cpu, cores] = Layout::horizontal([Constraint::Percentage(62), Constraint::Fill(1)]).areas(top);
         draw_cpu(buf, cpu, model, &shown, theme, state);
         draw_cores(buf, cores, model, &shown, theme, depth);
+        draw_laws(buf, laws, cpu.width, model, theme, state);
         let [mem, net, storage] =
             Layout::horizontal([Constraint::Percentage(31), Constraint::Percentage(38), Constraint::Fill(1)])
                 .areas(mid);
@@ -254,14 +273,20 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         draw_storage(buf, storage, model, &shown, theme, depth);
         let [procs, side] = Layout::horizontal([Constraint::Percentage(63), Constraint::Fill(1)]).areas(bottom);
         draw_processes(buf, procs, model, &shown, theme, depth, state);
-        let [inspector, events] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(side);
-        draw_inspector(buf, inspector, model, &shown, theme);
-        draw_events(buf, events, model, &shown, theme);
+        if let Some(experiment) = model.experiment.as_ref().filter(|_| model.card) {
+            draw_experiment(buf, side, model, experiment, theme);
+        } else {
+            let [inspector, events] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(side);
+            draw_inspector(buf, inspector, model, &shown, theme);
+            draw_events(buf, events, model, &shown, theme);
+        }
     }
 
     match &model.mode {
         Mode::Help => draw_help(buf, area, theme),
         Mode::Confirm(target) => draw_confirm(buf, area, theme, &target.name, target.key.pid),
+        Mode::Law(prompt) => draw_law_prompt(buf, area, theme, prompt),
+        Mode::Try(subject) => draw_try(buf, area, theme, subject, model),
         Mode::Normal | Mode::Search => {}
     }
     depth.apply(buf, theme);
@@ -348,6 +373,7 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
         put_bold(buf, area.x + 1, area.y, &flash.text, area.width.saturating_sub(2), colour);
     } else {
         let hints: &[(&str, &str)] = match model.mode {
+            Mode::Law(_) => &[("enter", "lay down"), ("esc", "cancel"), ("^w", "word"), ("^u", "line")],
             Mode::Search => &[
                 ("type", "filter"),
                 ("↑↓", "select"),
@@ -356,6 +382,7 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
                 ("^w", "word"),
                 ("^u", "line"),
             ],
+            Mode::Try(_) => &[("y", "begin"), ("esc", "cancel")],
             Mode::Confirm(_) => &[("y", "SIGTERM"), ("K", "SIGKILL"), ("esc", "cancel")],
             Mode::Help => &[("any key", "close")],
             Mode::Normal if model.ahead() > 0 => &[
@@ -371,6 +398,7 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
                 ("⇧←→", "×10"),
                 ("d", "twin"),
                 ("home", "oldest"),
+                ("z", "zoom out"),
                 ("end/space", "live"),
                 ("click", "seek"),
                 ("?", "help"),
@@ -382,6 +410,9 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
                 ("x", "signal"),
                 ("space", "pause"),
                 ("←→", "past/future"),
+                ("z", "zoom"),
+                (":", "law"),
+                ("e", "experiment"),
                 ("+-", "interval"),
                 ("T", "theme"),
                 ("?", "help"),
@@ -397,27 +428,25 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
             x = put(buf, x, area.y, &format!(" {v}  "), area.right() - x, style(theme.text_dim));
         }
     }
-    let (first, latest) = (model.history.first_seq(), model.history.latest_seq().unwrap_or(0));
-    let shown = model.shown_seq().unwrap_or(0);
-    let text = format!(" #{shown} · {}/{} samples ", latest + 1 - first.min(latest + 1), model.history.capacity());
+    let (shown, seen) = (model.shown_seq().unwrap_or(0), model.history.latest_seq().map_or(0, |s| s + 1));
+    let text = format!(" #{shown} · {seen} samples ");
     put_right(buf, area.right(), area.y, &text, style(theme.muted));
 }
 
-/// Draws the reference recording's `value` over a chart that ends at `edge`, each
-/// moment where its counterpart is.
+/// Draws the reference recording's `value` over a chart, each moment
+/// where its counterpart is.
 fn draw_reference(
     buf: &mut Buffer,
     area: Rect,
     model: &Model,
-    edge: u64,
-    value: fn(&Moment) -> f32,
+    axis: TimeAxis,
+    value: fn((f32, f32)) -> f32,
     theme: &Theme,
     state: &mut ViewState,
 ) {
     let Some(reference) = &model.reference else { return };
-    let first = model.history.first_seq();
-    let seq_at = |px: u64| (edge + px + 1).checked_sub(u64::from(area.width) * 2).filter(|&seq| seq >= first);
-    let values = (0..).map(|px| reference.at(seq_at(px)?).map(value));
+    let w = usize::from(area.width) * 2;
+    let values = (0..w).map(|px| reference.dot(axis.zoom, axis.dot_at(px, w)?, axis.latest + 1).map(value));
     trace(buf, area, values, theme.text, &mut state.scratch);
 }
 
@@ -426,9 +455,11 @@ fn counterpart(model: &Model) -> Option<&Moment> {
     model.reference.as_ref()?.at(model.shown_seq()?).filter(|_| model.ahead() == 0)
 }
 
-/// The time axis of a chart `span` samples wide.
-fn axis(model: &Model, span: usize) -> TimeAxis {
-    TimeAxis { latest: model.edge(span), cursor: model.cursor.and_then(|c| model.history.clamp_seq(c)) }
+/// The time axis of a chart `dots` wide.
+fn axis(model: &Model, dots: usize) -> TimeAxis {
+    let (zoom, cursor) = (model.scale(), model.cursor.and_then(|c| model.history.clamp_seq(c)));
+    // Counted from anywhere within the first dot, the last sample is still on the chart.
+    TimeAxis { latest: model.edge((dots.saturating_sub(1) << zoom) + 1), cursor, zoom }
 }
 
 fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme, state: &mut ViewState) {
@@ -467,44 +498,150 @@ fn draw_cpu(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme
     let split = split_future(chart, model);
     let [chart, future] = split;
     let ax = axis(model, usize::from(chart.width) * 2);
-    let marks = model.events.cpu_marks().iter().copied();
+    // Where nearly every dot has one, marks tell nothing apart.
+    let marks = model.events.cpu_marks();
+    let marked: Vec<_> = marks.iter().filter_map(|&seq| ax.px_of(seq, usize::from(chart.width) * 2)).collect();
+    let sparse = ax.zoom == 0 || marked.len() <= usize::from(chart.width) / 4;
+    let marks = marks.iter().copied().filter(|_| sparse);
     let cs = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.cpu, inverted: false, grid: &[0.25, 0.5, 0.75] };
-    area_chart(buf, chart, h.cpu.values(), cs, ax, marks, theme, &mut state.scratch);
+    area_chart(buf, chart, |i| h.cpu.dot(ax.zoom, i, ax.latest + 1), cs, ax, marks, theme, &mut state.scratch);
+    draw_pauses(buf, chart, model, ax, theme);
     state.hit.charts.push((chart, ax));
     draw_future(buf, split, model, h.cpu.values(), fan, &theme.cpu, theme, state);
-    draw_reference(buf, chart, model, ax.latest, |was| was.cpu, theme, state);
+    draw_reference(buf, chart, model, ax, |(cpu, _)| cpu, theme, state);
     draw_verdict(buf, future, model, shown, fan, theme);
     put(buf, chart.x, chart.y, "100", 3, style(theme.muted));
     if chart.height >= 5 {
         put(buf, chart.x, chart.y + chart.height / 2, " 50", 3, style(theme.muted));
     }
 
+    // Of what is kept sample by sample or, zoomed out, of what is on the chart.
+    let w = usize::from(chart.width) * 2;
+    let dots = (0..w).filter_map(|px| h.cpu.dot(ax.zoom, ax.dot_at(px, w)?, ax.latest + 1));
+    let peak = if ax.zoom == 0 { h.cpu.peak() } else { dots.map(|e| f64::from(e.max)).reduce(f64::max) };
     let f = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{v:.1}%"));
     let parts = [
         ("avg", f(h.cpu.mean())),
         ("σ", h.cpu.std_dev().map_or_else(|| "—".into(), |v| format!("{v:.1}"))),
         ("p95", f(h.cpu.p95())),
-        ("peak", f(h.cpu.peak())),
+        ("peak", f(peak)),
         ("ewma", f(h.cpu.smoothed())),
     ];
+    let mut window = format!("window {}", Uptime(window_ms(model, ax, usize::from(chart.width) * 2) / 1000));
+    if ax.zoom > 0 {
+        window = format!("{} samples a dot · {window}", 1u64 << ax.zoom);
+    }
+    // What the chart covers comes first; then as many figures as fit whole.
+    let end = stats.right().saturating_sub(Span::raw(&window).width() as u16);
     let mut x = stats.x;
     for (k, v) in parts {
-        x = put(buf, x, stats.y, k, stats.right().saturating_sub(x), style(theme.muted));
-        x = put(buf, x + 1, stats.y, &v, stats.right().saturating_sub(x + 1), style(theme.text_dim));
-        x += 3;
+        if x + (Span::raw(k).width() + v.len()) as u16 + 2 > end {
+            break;
+        }
+        x = put(buf, x, stats.y, k, end - x, style(theme.muted));
+        x = put(buf, x + 1, stats.y, &v, end - x - 1, style(theme.text_dim)) + 3;
     }
-    let window = format!("window {}", Uptime(window_ms(model, ax.latest, usize::from(chart.width) * 2) / 1000));
     put_right(buf, stats.right(), stats.y, &window, style(theme.muted));
 }
 
-/// The time covered by the `span` samples up to `edge`, by their own clock: a
-/// replay runs at the pace of its recording, and the interval may have changed.
-fn window_ms(model: &Model, edge: u64, span: usize) -> u64 {
+/// A row per law: how it stood at every moment, on the time axis of a CPU chart that is
+/// `chart` wide, borders included, and how it stands at the one on display.
+fn draw_laws(buf: &mut Buffer, area: Rect, chart: u16, model: &Model, theme: &Theme, state: &mut ViewState) {
+    if area.height < 3 {
+        return;
+    }
+    let (list, rows) = (model.laws.list(), usize::from(area.height - 2));
+    let shown = model.shown_seq().unwrap_or(0);
+    let count = if list.len() == 1 { "1 in force".to_owned() } else { format!("{} in force", list.len()) };
+    let mut rest = vec![Span::styled(count, style(theme.text_dim))];
+    if list.len() > rows {
+        rest.push(Span::styled(format!("  {rows} shown"), style(theme.muted)));
+    }
+    rest.extend(still_now(model, theme));
+    // The reason, if one is broken at the moment on display.
+    let reason = list.iter().zip(1..).find_map(|(law, n)| {
+        let found = law.breaks().iter().rev().find(|b| (b.seq..b.seq + b.samples).contains(&shown))?;
+        Some(Line::from(Span::styled(format!(" law {n}: {} ", law.explain(&found.worst)), style(theme.crit))))
+    });
+    let inner = panel(buf, area, theme, title("LAWS", theme.accent, rest), reason);
+    // The words stand beside the chart, or over the oldest part of the lane if it takes the whole width.
+    let beside = chart < area.width;
+    let words = if beside {
+        Rect { x: area.x + chart + 1, width: inner.right().saturating_sub(area.x + chart + 1), ..inner }
+    } else {
+        Rect { width: inner.width / 2, ..inner }
+    };
+    let [past, future] = split_future(Rect { width: chart.saturating_sub(2).min(inner.width), ..inner }, model);
+    let ax = axis(model, usize::from(past.width) * 2);
+    let cursor = ax.cursor.and_then(|c| ax.px_of(c, usize::from(past.width) * 2)).map(|px| px as u16 / 2);
+    state.hit.charts.push((past, ax));
+    let pace = model.history.pace_ms().unwrap_or(1_000).max(1);
+    let now = model.history.latest().map_or(0, |s| s.timestamp_ms);
+    for ((law, n), y) in list.iter().zip(1..).zip(inner.y..inner.bottom()) {
+        let hidden = if beside { 0 } else { words.width + 1 };
+        for c in hidden.min(past.width)..past.width {
+            // Two dots to a cell; the graver one shows.
+            let w = usize::from(past.width) * 2;
+            let pair =
+                [0, 1].map(|px| ax.dot_at(usize::from(c) * 2 + px, w).and_then(|i| law.dot(ax.zoom, i, ax.latest + 1)));
+            let standing = pair.into_iter().flatten().reduce(Standing::graver);
+            let (glyph, colour) = match standing {
+                None => (" ", theme.muted),
+                Some(Standing::Idle) => ("─", theme.muted),
+                Some(Standing::Kept(spare)) => ("━", theme.warn.mix(theme.ok, (spare / 0.1).clamp(0.0, 1.0))),
+                Some(Standing::Open) => ("╍", theme.accent),
+                Some(Standing::Broken(_)) => ("█", theme.crit),
+            };
+            put(buf, past.x + c, y, glyph, 1, style(colour));
+            if cursor == Some(c) {
+                buf[(past.x + c, y)].set_bg(theme.cursor.color());
+            }
+        }
+        // After the end of a replay nothing more will be decided.
+        let due = law.due().filter(|_| !model.finished).map(|due| due.saturating_sub(now));
+        if let Some(wait) = due.filter(|_| model.cursor.is_none() && future.width > 0) {
+            // As far as the verdict is away, on the forecast's scale.
+            let cells = (wait.div_ceil(pace).div_ceil(2 << ax.zoom) as u16).max(1);
+            let end = cells.min(future.width);
+            for c in 0..end - 1 {
+                put(buf, future.x + c, y, "╍", 1, style(theme.accent));
+            }
+            put(buf, future.x + end - 1, y, if cells > end { "›" } else { "◇" }, 1, style(theme.accent));
+        }
+
+        let (mark, word, tone) = match law.standing(shown) {
+            None => (" ", String::new(), theme.muted),
+            Some(Standing::Idle) => ("·", "not tested".to_owned(), theme.muted),
+            Some(Standing::Kept(spare)) if spare.is_finite() => {
+                ("✓", format!("{:.0}% to spare", spare * 100.0), theme.ok)
+            }
+            Some(Standing::Kept(_)) => ("✓", "kept".to_owned(), theme.ok),
+            Some(Standing::Open) if model.cursor.is_none() && !model.finished => {
+                ("?", format!("due in {}", age_label(due.unwrap_or(0).next_multiple_of(1_000))), theme.accent)
+            }
+            Some(Standing::Open) => ("?", "undecided".to_owned(), theme.accent),
+            Some(Standing::Broken(_)) => ("✗", "broken".to_owned(), theme.crit),
+        };
+        let times = law.times_broken();
+        let tally = if times > 0 { format!(" {times}×") } else { String::new() };
+        let right = put_right(buf, words.right(), y, &tally, style(theme.crit));
+        let right = put_right(buf, right, y, &word, style(tone));
+        let x = put(buf, words.x, y, &format!("{n} "), 3, style(theme.muted));
+        let x = put_bold(buf, x, y, mark, 1, tone);
+        let room = right.saturating_sub(x + 2);
+        let text = law.law().text();
+        put(buf, x + 1, y, text, room, style(theme.text));
+        if Span::raw(text).width() > usize::from(room) && room > 0 {
+            put(buf, x + room, y, "…", 1, style(theme.muted));
+        }
+    }
+}
+
+/// The time a chart `dots` wide covers, by the samples' own clock.
+fn window_ms(model: &Model, axis: TimeAxis, dots: usize) -> u64 {
     let h = &model.history;
-    let first = (edge + 1).saturating_sub(span as u64).max(h.first_seq());
-    let times = (first..=edge).filter_map(|seq| h.snapshot(seq)).map(|s| s.timestamp_ms);
-    // Step by step, so that a clock that was set back costs one step, not the window.
-    let covered: u64 = times.clone().zip(times.skip(1)).map(|(a, b)| b.saturating_sub(a)).sum();
+    let first = axis.dot_at(0, dots).unwrap_or(0) << axis.zoom;
+    let covered = h.elapsed_ms(axis.latest).zip(h.elapsed_ms(first)).map_or(0, |(to, from)| to - from);
     // The first sample stands for the interval before it, too.
     covered + h.pace_ms().unwrap_or(model.interval.as_millis() as u64)
 }
@@ -540,8 +677,10 @@ fn draw_verdict(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, f
         };
         let held = outlook.held().map(|(share, _)| format!("promised 90%, kept {:.0}%", share * 100.0));
         (headline, tone, held.unwrap_or_default())
-    } else {
+    } else if outlook.seen() < 30 {
         ("learning".to_owned(), theme.text, format!("{} of 30 samples", outlook.seen()))
+    } else {
+        ("no forecast".to_owned(), theme.text, "is kept from so long ago".to_owned())
     };
     let width = area.width.saturating_sub(2);
     let line = |buf: &mut Buffer, y: u16, text: &str, s: Style| {
@@ -579,14 +718,17 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
     let gutter = if labelled { 3 } else { 0 };
     let heat_area = Rect { x: map.x + gutter, width: map.width.saturating_sub(gutter), ..map };
     let ax = axis(model, usize::from(heat_area.width));
-    let newer = newer_than(model.history.cpu.values(), ax.latest);
+    let heat_w = usize::from(heat_area.width);
+    let columns: Vec<_> =
+        (0..heat_w).map(|c| model.history.core_loads(ax.zoom, ax.dot_at(c, heat_w)?, ax.latest + 1)).collect();
+    let at = |core: usize, c: usize| columns[c].as_ref()?.get(core).copied();
     let cursor = ax.cursor.and_then(|c| ax.px_of(c, usize::from(heat_area.width)));
     if labelled {
         // Give each core a full row (two pixel rows), drawn as its own band.
         let top = map.y + (map.height - n as u16) / 2;
-        for (i, ring) in cores.iter().enumerate() {
+        for i in 0..cores.len() {
             let row = Rect { y: top + i as u16, height: 1, ..heat_area };
-            heatmap(buf, row, std::slice::from_ref(ring), newer, cursor, theme, depth);
+            heatmap(buf, row, 1, |_, c| at(i, c), cursor, theme, depth);
             // Repeat the band into the lower half of the cell too.
             let halves = if depth == ColorDepth::Monochrome { 0 } else { row.width };
             for c in 0..halves {
@@ -602,7 +744,7 @@ fn draw_cores(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, the
             put_right(buf, map.x + gutter - 1, row.y, &i.to_string(), style(theme.muted));
         }
     } else {
-        heatmap(buf, heat_area, cores, newer, cursor, theme, depth);
+        heatmap(buf, heat_area, cores.len(), at, cursor, theme, depth);
     }
 
     // Legend: a gradient strip from idle to saturated.
@@ -660,17 +802,25 @@ fn draw_memory(
         let ax = axis(model, usize::from(split[0].width) * 2);
         let cs = ChartStyle { lo: 0.0, hi: 100.0, gradient: &theme.mem, inverted: false, grid: &[0.5] };
         let values = model.history.mem.values();
-        area_chart(buf, split[0], values, cs, ax, std::iter::empty(), theme, &mut state.scratch);
+        area_chart(
+            buf,
+            split[0],
+            |i| model.history.mem.dot(ax.zoom, i, ax.latest + 1),
+            cs,
+            ax,
+            std::iter::empty(),
+            theme,
+            &mut state.scratch,
+        );
         state.hit.charts.push((split[0], ax));
         draw_future(buf, split, model, values, fan, &theme.mem, theme, state);
-        draw_reference(buf, split[0], model, ax.latest, |was| was.mem, theme, state);
+        draw_reference(buf, split[0], model, ax, |(_, mem)| mem, theme, state);
     }
 }
 
 fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, state: &mut ViewState) {
     let h = &model.history;
-    let seq = model.shown_seq().unwrap_or(0);
-    let (rx, tx) = (h.rx.at(seq).unwrap_or(0.0) as u64, h.tx.at(seq).unwrap_or(0.0) as u64);
+    let (rx, tx) = model.shown().map_or((0, 0), |s| (s.network.rx_rate, s.network.tx_rate));
     let mut rest = vec![
         Span::styled(format!("↓ {}", Rate(rx)), style(theme.rx.at(0.8)).add_modifier(Modifier::BOLD)),
         Span::styled(format!("  ↑ {}", Rate(tx)), style(theme.tx.at(0.8)).add_modifier(Modifier::BOLD)),
@@ -685,16 +835,18 @@ fn draw_network(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme, stat
     // the axis label is always a round binary unit.
     let w = usize::from(chart.width) * 2;
     let ax = axis(model, w);
-    let rates = up_to(h.rx.values(), ax.latest, w).chain(up_to(h.tx.values(), ax.latest, w));
-    let peak = rates.fold(0.0f32, |a, &b| a.max(b));
+    let dots = (0..w).filter_map(|px| ax.dot_at(px, w));
+    let (rx_dot, tx_dot) = (|i| h.rx.dot(ax.zoom, i, ax.latest + 1), |i| h.tx.dot(ax.zoom, i, ax.latest + 1));
+    let rates = dots.flat_map(|i| [rx_dot(i), tx_dot(i)]).flatten();
+    let peak = rates.fold(0.0f32, |a, e| a.max(e.max));
     let scale = (f64::from(peak).max(64.0 * 1024.0) as u64).next_power_of_two() as f64;
     let half = chart.height / 2;
     let up = Rect { height: chart.height - half, ..chart };
     let down = Rect { y: chart.y + up.height, height: half, ..chart };
     let rx_style = ChartStyle { lo: 0.0, hi: scale, gradient: &theme.rx, inverted: false, grid: &[0.5] };
-    area_chart(buf, up, h.rx.values(), rx_style, ax, std::iter::empty(), theme, &mut state.scratch);
+    area_chart(buf, up, rx_dot, rx_style, ax, std::iter::empty(), theme, &mut state.scratch);
     let tx_style = ChartStyle { lo: 0.0, hi: scale, gradient: &theme.tx, inverted: true, grid: &[0.5] };
-    area_chart(buf, down, h.tx.values(), tx_style, ax, std::iter::empty(), theme, &mut state.scratch);
+    area_chart(buf, down, tx_dot, tx_style, ax, std::iter::empty(), theme, &mut state.scratch);
     state.hit.charts.push((chart, ax));
     put(buf, chart.x, chart.y, &format!("↓{}", Rate(scale as u64)), chart.width, style(theme.muted));
     if down.height > 0 {
@@ -1054,10 +1206,11 @@ fn draw_versus(buf: &mut Buffer, area: Rect, model: &Model, reference: &Referenc
     }
     let Some((seq, _)) = moment.filter(|_| inner.height >= 3 && inner.width >= 30) else { return };
     let (was_right, now_right) = (inner.right(), inner.right() - 9);
-    put(buf, inner.x + 2, inner.y, "PROGRAM, 10-SAMPLE MEAN", inner.width - 22, style(theme.muted));
+    let (list, samples) = reference.differences(&model.history, seq);
+    let over = if samples > 1 { format!("PROGRAM, {samples}-SAMPLE MEAN") } else { "PROGRAM, ONE SAMPLE".to_owned() };
+    put(buf, inner.x + 2, inner.y, &over, inner.width - 22, style(theme.muted));
     put_right(buf, now_right, inner.y, "NOW%", style(theme.accent).add_modifier(Modifier::BOLD));
     put_right(buf, was_right, inner.y, "WAS%", style(theme.muted));
-    let list = reference.differences(&model.history, seq);
     // Differences of less than a point are weather.
     let list = list.iter().filter(|d| (d.now - d.was).abs() >= 1.0);
     let mut rows = 0;
@@ -1123,6 +1276,10 @@ fn draw_inspector(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot,
         y += 1;
         let seq = model.shown_seq().unwrap_or(0);
         let trace: Vec<f32> = model.history.process_trace(p.key(), seq).collect();
+        if trace.is_empty() {
+            put(buf, inner.x, y, "its trend then is no longer known", w, style(theme.muted));
+            return;
+        }
         let peak = trace.iter().copied().fold(0.0f32, f32::max);
         let label = format!(" peak {peak:.1}%");
         let lw = label.len() as u16;
@@ -1160,7 +1317,7 @@ fn draw_events(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, th
         let when = if e.timestamp_ms == 0 {
             "start".to_owned()
         } else if future {
-            format!("+{}", age_label(e.timestamp_ms - now))
+            format!("+{}", age_label(e.timestamp_ms.saturating_sub(now)))
         } else {
             format!("−{}", age_label(now.saturating_sub(e.timestamp_ms)))
         };
@@ -1195,17 +1352,22 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("c m p n", "sort cpu/mem/pid/name"),
             ("t", "process tree"),
             ("x", "signal (TERM / KILL)"),
+            ("e", "what does it cause?"),
+            ("E", "end / show experiment"),
         ],
         &[
             ("TIME TRAVEL", ""),
             ("space", "pause / resume live"),
-            ("← →  h l", "step one sample"),
-            ("⇧← ⇧→  H L", "step ten samples"),
+            ("← →  h l", "step one dot"),
+            ("⇧← ⇧→  H L", "step ten dots"),
+            ("z  Z  0", "zoom out / in / reset"),
             ("Home  End", "oldest / live"),
             ("click", "seek on any chart"),
             ("→  at live", "into the forecast"),
             ("d", "most similar moment"),
             ("f", "forecast on / off"),
+            (":", "write a law"),
+            ("1 … 9", "last break of a law"),
             ("VIEW", ""),
             ("+  -", "sampling interval"),
             ("T", "next theme"),
@@ -1231,12 +1393,42 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
     let notes = [
         "Under the hood: P² streaming quantiles · Welford moments · monotonic-deque",
         "window peaks · EWMA z-score anomaly detection · fzy-optimal fuzzy matching ·",
-        "nearest-neighbour forecasts with a proven miss rate · OKLab gradients ·",
-        "delta/varint/CRC-32 .omni session recording.",
+        "nearest-neighbour forecasts with a proven miss rate · temporal-logic laws ·",
+        "exact permutation tests · OKLab gradients · delta/varint/CRC-32 recording.",
     ];
     for (i, n) in notes.iter().enumerate() {
         let y = inner.bottom().saturating_sub(notes.len() as u16 + 1) + i as u16;
         put(buf, inner.x + 1, y, n, inner.width.saturating_sub(2), style(theme.muted));
+    }
+}
+
+/// The line a law is written on, with what it would have meant for the past.
+fn draw_law_prompt(buf: &mut Buffer, area: Rect, theme: &Theme, prompt: &LawPrompt) {
+    let r = centered(area, 78, 10);
+    Clear.render(r, buf);
+    let rest = vec![Span::styled("— what must always be true?", style(theme.text_dim))];
+    let inner = panel(buf, r, theme, title("LAW", theme.accent, rest), None);
+    let (x, width) = (inner.x + 1, inner.width.saturating_sub(2));
+    // The end of a long line is where the typing happens.
+    let room = usize::from(width.saturating_sub(3));
+    let hidden = prompt.text.chars().count().saturating_sub(room);
+    let visible: String = prompt.text.chars().skip(hidden).collect();
+    let end = put_bold(buf, x, inner.y + 1, if hidden > 0 { "…" } else { ":" }, 1, theme.accent);
+    let end = put(buf, end + 1, inner.y + 1, &visible, width.saturating_sub(3), style(theme.text));
+    put(buf, end, inner.y + 1, "▏", 1, style(theme.accent));
+    let tone = if prompt.ready { theme.ok } else { theme.warn };
+    put(buf, x + 2, inner.y + 2, &prompt.answer, width.saturating_sub(2), style(tone));
+    if let Some(reading) = &prompt.reading {
+        let end = put(buf, x + 2, inner.y + 3, "read as ", width.saturating_sub(2), style(theme.muted));
+        put(buf, end, inner.y + 3, reading, (inner.right() - 1).saturating_sub(end), style(theme.text_dim));
+    }
+    let notes = [
+        "values  cpu core mem swap temp load rx tx procs · rustc · rustc.mem/.count",
+        "time    for 10s · in last 10s · within 10s · for next 10s · avg(cpu, 30s)",
+        "logic   and · or · not · this -> that        drop 1  repeals the first law",
+    ];
+    for (note, y) in notes.iter().zip(inner.y + 5..inner.bottom()) {
+        put(buf, x, y, note, width, style(theme.muted));
     }
 }
 
@@ -1485,6 +1677,41 @@ mod tests {
     }
 
     #[test]
+    fn a_zoomed_out_view_follows_the_cursor_through_all_of_time() {
+        let mut model = demo_model(3_000);
+        (0..3).for_each(|_| drop(model.update(Msg::Key(KeyCode::Char('z').into()))));
+        model.update(Msg::Key(KeyCode::Left.into()));
+        let mut visits = 0;
+        loop {
+            let seq = model.cursor.unwrap();
+            let mut state = ViewState::default();
+            let screen = render(&model, 164, 50, &mut state);
+            for (r, axis) in state.hit.charts.iter().step_by(2) {
+                assert!(axis.px_of(seq, usize::from(r.width) * 2).is_some(), "sample {seq} is off a chart");
+            }
+            assert!(screen.contains('┃'), "and off the heatmap:\n{screen}");
+            model.update(Msg::Key(KeyCode::Char('H').into()));
+            visits += 1;
+            if model.cursor == Some(seq) {
+                break;
+            }
+        }
+        assert!(visits > 15 && model.cursor.unwrap() < 256, "{visits}");
+        // Into the future a step is a dot, too, and a click leads to where it points.
+        model.update(Msg::Seek(2_999));
+        model.update(Msg::Key(KeyCode::Right.into()));
+        assert_eq!((model.cursor, model.ahead()), (None, 8));
+        let mut state = ViewState::default();
+        render(&model, 164, 50, &mut state);
+        let (future, _) = state.hit.charts[1];
+        let click = MouseEventKind::Down(MouseButton::Left);
+        let at = MouseEvent { kind: click, column: future.x + 1, row: future.y, modifiers: KeyModifiers::NONE };
+        model.update(state.hit_test(at).unwrap());
+        // The second cell ends with the fourth dot after 2,999, the last one of its own.
+        assert_eq!(model.ahead(), 32);
+    }
+
+    #[test]
     fn the_window_is_measured_by_the_samples_own_clock() {
         // Four samples a second, played back by an omni whose own interval is a second.
         let mut model = Model::new(HostInfo::default(), SourceKind::Replay, &Config::default());
@@ -1492,13 +1719,17 @@ mod tests {
             let snapshot = Snapshot { timestamp_ms: 5_000 + i * 250, ..Snapshot::default() };
             model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
         }
-        assert_eq!((window_ms(&model, 99, 80), window_ms(&model, 99, 300)), (20_000, 25_000));
-        assert_eq!(window_ms(&model, 50, 40), 10_000);
+        let window =
+            |model: &Model, latest, dots, zoom| window_ms(model, TimeAxis { latest, cursor: None, zoom }, dots);
+        assert_eq!((window(&model, 99, 80, 0), window(&model, 99, 300, 0)), (20_000, 25_000));
+        assert_eq!(window(&model, 50, 40, 0), 10_000);
+        // Four samples a dot: the last ten begin at sample 60.
+        assert_eq!((window(&model, 99, 10, 2), window(&model, 99, 300, 2)), (10_000, 25_000));
         assert!(render(&model, 164, 50, &mut ViewState::default()).contains("window 25s"));
         // The clock is set back a second: about one step is lost, not the window.
         let snapshot = Snapshot { timestamp_ms: 28_750, ..Snapshot::default() };
         model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
-        assert!((19_700..=19_750).contains(&window_ms(&model, 100, 80)));
+        assert!((19_700..=19_750).contains(&window(&model, 100, 80, 0)));
     }
 
     #[test]
@@ -1612,5 +1843,195 @@ mod tests {
         let (chart, _) = state.hit.charts[0];
         let Some(Msg::Seek(seq)) = state.hit_test(click(chart.right() - 1, chart.y + 1)) else { panic!() };
         assert_eq!(seq, 99, "the right edge is now");
+    }
+
+    #[test]
+    fn laws_have_a_lane_under_the_chart_and_say_why_they_are_broken() {
+        let mut model = demo_model(188);
+        for text in ["cpu > 80 -> cpu < 50 within 25s", "temp < 60"] {
+            model.laws.add(omni_core::Law::parse(text).unwrap(), &model.history);
+        }
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        let row = |screen: &str, text: &str| screen.lines().find(|l| l.contains(text)).unwrap().to_owned();
+        let open = row(&screen, "within 25s");
+        // The storm is on: the law was kept in the last one, waits in this one, and says how long.
+        assert!(open.contains('━') && open.contains('╍') && open.contains('◇') && open.contains("? cpu"), "{open}");
+        assert!(open.contains("due in "), "{open}");
+        assert!(row(&screen, "LAWS").contains("2 in force"), "{screen}");
+        // Once a replay is over, nothing is due any more.
+        model.finished = true;
+        let over = render(&model, 164, 50, &mut ViewState::default());
+        assert!(row(&over, "within 25s").contains("undecided") && !over.contains('◇'), "{over}");
+        model.finished = false;
+        // Rewound to a break, the panel gives the reading.
+        let hot = model.laws.list()[1].breaks()[0].seq;
+        model.update(Msg::Seek(hot));
+        let mut state = ViewState::default();
+        let screen = render(&model, 164, 50, &mut state);
+        assert!(row(&screen, "LAWS").contains("law 2: temp was") && row(&screen, "✗ temp < 60").contains("broken"));
+        assert!(!screen.contains('◇'), "the wait belongs to the present");
+        // In the compact layout the lane keeps to the chart's columns, and its words to the left of them.
+        let narrow = render(&model, 100, 30, &mut ViewState::default());
+        let lane = row(&narrow, "temp < 60");
+        let red: Vec<usize> = lane.chars().enumerate().filter(|(_, c)| *c == '█').map(|(i, _)| i).collect();
+        let text = lane.chars().position(|c| c == '✗').unwrap();
+        assert!(text < 6 && red.iter().all(|&i| i > 50), "{lane}");
+        let cursor = |model: &Model| {
+            let mut state = ViewState::default();
+            render(model, 100, 30, &mut state);
+            state.hit.charts.iter().map(|(area, _)| area.right()).collect::<Vec<_>>()
+        };
+        let edges = cursor(&model);
+        assert!(edges.iter().filter(|&&right| right == edges[0]).count() >= 2, "one axis for both: {edges:?}");
+        // The lane is as clickable as the chart above it.
+        let y = screen.lines().position(|l| l.contains("within 25s")).unwrap() as u16;
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 20,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(matches!(state.hit_test(click), Some(Msg::Seek(_))));
+
+        model.mode = Mode::Law(LawPrompt {
+            text: "cpu < 5".into(),
+            answer: "why not".into(),
+            reading: Some("another".into()),
+            ready: true,
+        });
+        for (w, h) in [(60, 16), (100, 30), (164, 50)] {
+            let screen = render(&model, w, h, &mut ViewState::default());
+            assert!(screen.contains(": cpu < 5▏") && screen.contains("why not"), "{screen}");
+            assert!(screen.contains("read as another"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn laws_never_squeeze_two_cores_into_a_row() {
+        let mut model = demo_model(60);
+        for text in ["mem < 85", "cpu < 99"] {
+            model.laws.add(omni_core::Law::parse(text).unwrap(), &model.history);
+        }
+        for h in 44..60 {
+            let screen = render(&model, 150, h, &mut ViewState::default());
+            // Every core has its number, unless there was no room for that without the laws, either.
+            assert!(screen.lines().any(|l| l.contains("│11 ")), "{h}:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn zoomed_out_laws_and_marks_reach_back_beyond_the_samples_kept() {
+        let mut model =
+            Model::new(HostInfo::default(), SourceKind::Live, &Config { history: 100, ..Config::default() });
+        let feed = |model: &mut Model, range: std::ops::Range<u64>| {
+            for i in range {
+                let total = if i == 1_300 { 95.0 } else { 10.0 };
+                let cpu = omni_collect::model::CpuSample { total, per_core: vec![total], load: [0.0; 3] };
+                let snapshot = Snapshot { timestamp_ms: i * 1_000, cpu, ..Snapshot::default() };
+                model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+            }
+        };
+        feed(&mut model, 0..1_000);
+        // Laid down late: what was before the samples kept then is not known, and not called kept.
+        model.laws.add(omni_core::Law::parse("cpu < 50").unwrap(), &model.history);
+        feed(&mut model, 1_000..2_000);
+        (0..5).for_each(|_| drop(model.update(Msg::Key(KeyCode::Char('z').into()))));
+        assert!(model.history.first_seq() > 1_300);
+        let law = &model.laws.list()[0];
+        assert_eq!((law.dot(5, 10, 2_000), law.dot(5, 1_300 / 32, 2_000)), (None, Some(Standing::Broken(45.0 / 95.0))));
+        assert!(matches!(law.dot(5, 1_300 / 32 + 1, 2_000), Some(Standing::Kept(_))));
+
+        // Back at the break, the law's row and the chart's numbers are about that time.
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        assert!(screen.contains("peak 95.0%"), "{screen}");
+        model.update(Msg::Key(KeyCode::Char('1').into()));
+        assert_eq!(model.cursor, Some(1_300));
+        let then = render(&model, 164, 50, &mut ViewState::default());
+        assert!(then.contains("✗ cpu < 50"), "{then}");
+        model.update(Msg::Key(KeyCode::Left.into()));
+        let before = render(&model, 164, 50, &mut ViewState::default());
+        assert!(before.contains("✓ cpu < 50"), "{before}");
+        model.update(Msg::Key(KeyCode::End.into()));
+
+        let mut state = ViewState::default();
+        let screen = render(&model, 164, 50, &mut state);
+        let lane = screen.lines().find(|l| l.contains("cpu < 50")).unwrap();
+        assert_eq!(lane.matches('█').count(), 1, "{screen}");
+        assert!(screen.contains("32 samples a dot") && screen.contains("2000 samples"), "{screen}");
+        assert_eq!(screen.matches('▾').count(), 2, "one over the chart, one in the title:\n{screen}");
+        // A mark on every dot would only hide the line below.
+        let mut model = demo_model(3_000);
+        (0..4).for_each(|_| drop(model.update(Msg::Key(KeyCode::Char('z').into()))));
+        assert_eq!(render(&model, 164, 50, &mut ViewState::default()).matches('▾').count(), 1);
+    }
+
+    /// Samples of a machine with one core, a second apart.
+    fn feed(model: &mut Model, loads: impl Iterator<Item = f32>) {
+        let first = model.history.latest_seq().map_or(0, |s| s + 1);
+        for (i, total) in (first..).zip(loads) {
+            let cpu = omni_collect::model::CpuSample { total, per_core: vec![total], load: [0.0; 3] };
+            let snapshot = Snapshot { timestamp_ms: i * 1_000, cpu, ..Snapshot::default() };
+            model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+        }
+    }
+
+    #[test]
+    fn a_paused_zoomed_out_chart_holds_still() {
+        let mut model = Model::new(HostInfo::default(), SourceKind::Live, &Config { zoom: 6, ..Config::default() });
+        // The last dot begins at sample 2,944, so there is room in it.
+        feed(&mut model, (0..3_000).map(|i| (i % 7) as f32));
+        model.update(Msg::Key(KeyCode::Char(' ').into()));
+        let panels = |model: &Model| {
+            let screen = render(model, 164, 50, &mut ViewState::default());
+            // What is counted since launch goes on: the anomalies in the title and the row of averages.
+            let charts = screen.lines().skip(2).take(25).filter(|l| !l.contains("avg "));
+            charts.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let before = panels(&model);
+        feed(&mut model, std::iter::repeat_n(95.0, 7));
+        assert_eq!(panels(&model), before);
+        // The dot under the cursor is the moment on display, not its busier end.
+        let ax = TimeAxis { latest: 2_999, cursor: None, zoom: 6 };
+        assert_eq!(model.history.cpu.dot(6, ax.dot_at(9, 10).unwrap(), 3_000).unwrap().max, 6.0);
+        model.update(Msg::Seek(2_999));
+        assert_eq!(model.cursor, Some(2_999));
+    }
+
+    #[test]
+    fn far_back_the_charts_say_how_coarse_they_are() {
+        let mut model = demo_model(9_000);
+        assert_eq!(model.scale(), 0);
+        model.update(Msg::Key(KeyCode::Home.into()));
+        assert!(model.cursor.unwrap() < 128);
+        let screen = render(&model, 164, 50, &mut ViewState::default());
+        // 9,000 samples in 512 dots or fewer.
+        assert!(model.scale() == 5 && screen.contains("32 samples a dot"), "{}\n{screen}", model.scale());
+        assert!(!screen.contains("learning") && !screen.contains("peak 0.0%"), "{screen}");
+        assert!(screen.contains("its trend then is no longer known"), "{screen}");
+        // However narrow, the scale is said, and no figure is cut off.
+        for width in [60, 72, 80, 100, 120] {
+            let screen = render(&model, width, 40, &mut ViewState::default());
+            let row = screen.lines().find(|l| l.contains("samples a dot")).unwrap();
+            let figures = row.split(" samples a dot").next().unwrap();
+            assert!(figures.trim_end_matches(|c: char| c.is_ascii_digit()).ends_with("  "), "{width}: {row}");
+        }
+        model.update(Msg::Key(KeyCode::End.into()));
+        assert_eq!(model.scale(), 0);
+        // A time between two that are known is worked out, not rounded.
+        let at = |seq| model.history.elapsed_ms(seq).unwrap() as i64;
+        assert!((0..9_000).all(|seq| (at(seq) - seq as i64 * 1_000).abs() < 1_000));
+    }
+
+    #[test]
+    fn a_law_that_takes_longer_to_decide_than_history_lasts_leaves_the_right_trace() {
+        let mut model = Model::new(HostInfo::default(), SourceKind::Live, &Config { history: 16, ..Config::default() });
+        model.laws.add(omni_core::Law::parse("cpu > 50 -> cpu < 40 within 30s").unwrap(), &model.history);
+        feed(&mut model, (0..1_000).map(|i| if i < 100 { 10.0 } else { 90.0 }));
+        let law = &model.laws.list()[0];
+        assert_eq!(law.dot(5, 1, 1_000), Some(Standing::Idle));
+        for dot in 4..30 {
+            assert!(matches!(law.dot(5, dot, 1_000), Some(Standing::Broken(_))), "{dot}: {:?}", law.dot(5, dot, 1_000));
+        }
+        assert_eq!(law.standing(999), Some(Standing::Open), "the newest may still be saved");
     }
 }

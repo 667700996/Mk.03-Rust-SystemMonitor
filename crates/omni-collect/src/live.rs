@@ -1,10 +1,13 @@
 //! Real measurements of the local machine via [`sysinfo`].
 
 use crate::model::{
-    CpuSample, DiskSample, HostInfo, MemorySample, NetworkSample, ProcState, ProcessSample, SensorSample, Snapshot,
+    CpuSample, DiskSample, HostInfo, MemorySample, NetworkSample, ProcState, ProcessKey, ProcessSample, SensorSample,
+    Snapshot,
     quantize_celsius, quantize_load, quantize_pct,
 };
+use crate::hold::{HoldError, Warden};
 use crate::source::{Interner, Source, SourceKind};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{Components, Disks, Networks, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
@@ -24,6 +27,9 @@ pub struct LiveSource {
     last_net: Instant,
     last_slow: Option<Instant>,
     samples: u64,
+    /// The program that can be a warden, and the one that is.
+    guard: Option<PathBuf>,
+    warden: Option<Warden>,
     // Cached outputs of the slow refreshes.
     processes: Vec<ProcessSample>,
     disk_samples: Vec<DiskSample>,
@@ -63,10 +69,19 @@ impl LiveSource {
             last_net: Instant::now(),
             last_slow: None,
             samples: 0,
+            guard: None,
+            warden: None,
             processes: Vec::new(),
             disk_samples: Vec::new(),
             sensor_samples: Vec::new(),
         }
+    }
+
+    /// Lets processes be paused, by `program` as their [`warden`](crate::hold::warden).
+    #[must_use]
+    pub fn guarded_by(mut self, program: PathBuf) -> Self {
+        self.guard = Some(program);
+        self
     }
 
     fn refresh_slow(&mut self) {
@@ -210,6 +225,22 @@ impl Source for LiveSource {
 
     fn kind(&self) -> SourceKind {
         SourceKind::Live
+    }
+
+    fn hold(&mut self, keys: &[ProcessKey], limit: Duration) -> Result<usize, HoldError> {
+        if self.warden.is_none() {
+            if keys.is_empty() {
+                return Ok(0);
+            }
+            let program = self.guard.as_ref().ok_or(HoldError::Unsupported)?;
+            self.warden = Some(Warden::spawn(program).map_err(|e| HoldError::Warden(e.to_string()))?);
+        }
+        let Some(warden) = &mut self.warden else { return Err(HoldError::Unsupported) };
+        let answer = warden.hold(keys, limit);
+        if matches!(answer, Err(HoldError::Warden(_))) {
+            self.warden = None;
+        }
+        answer
     }
 }
 

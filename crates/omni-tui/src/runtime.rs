@@ -116,6 +116,7 @@ pub fn run(
                 }
                 Wake::Sampler(SamplerEvent::Finished) => Some(Msg::SourceFinished),
                 Wake::Sampler(SamplerEvent::RecorderFailed(e)) => Some(Msg::RecorderFailed(e)),
+                Wake::Sampler(SamplerEvent::Held(answer)) => Some(Msg::Held(answer)),
                 Wake::Tick => {
                     // Only the transient footer message is time-based.
                     dirty |= model.flash.is_some();
@@ -128,6 +129,7 @@ pub fn run(
                 match model.update(msg) {
                     Some(Effect::Quit) => return Ok(Exit::Quit),
                     Some(Effect::SetInterval(d)) => sampler.set_interval(d),
+                    Some(Effect::Hold(hold)) => sampler.hold(hold.keys, hold.limit),
                     Some(Effect::Signal(target, how)) => {
                         let outcome = signal::terminate(target.key, how);
                         model.update(Msg::Signalled(target, how, outcome));

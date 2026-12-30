@@ -26,6 +26,19 @@ fn frame(c: &mut Criterion) {
             });
         });
     }
+    // Four hours, of which an hour and a half are in view.
+    let mut long = SyntheticSource::new(42);
+    let mut deep = Model::new(long.host().clone(), long.kind(), &Config { zoom: 5, ..Config::default() });
+    for _ in 0..14_400 {
+        deep.update(Msg::Sample { snapshot: Box::new(long.sample().unwrap()), recording: None });
+    }
+    g.bench_function("view_120x36_zoomed_out", |b| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        let mut state = ViewState::default();
+        b.iter(|| {
+            terminal.draw(|f| view(f, black_box(&deep), &theme, ColorDepth::TrueColor, &mut state)).unwrap();
+        });
+    });
     g.bench_function("update_sample", |b| {
         b.iter_batched(
             || source.sample().unwrap(),

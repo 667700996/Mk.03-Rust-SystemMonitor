@@ -83,7 +83,7 @@ impl EventLog {
             rx: SpikeDetector::new(45, 4.0).with_noise_floor(0.9).with_refractory(15),
             temp: SpikeDetector::new(60, 4.0).with_noise_floor(1.5).with_refractory(30),
             mem_alarm: false,
-            cpu_marks: Ring::with_capacity(64),
+            cpu_marks: Ring::with_capacity(4096),
         }
     }
 
