@@ -50,6 +50,7 @@ pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("w", "past without it"),
             ("e  E", "what it causes| / end"),
             (":  1 … 9", "law / last break"),
+            ("y", "why| it was broken"),
         ],
     ];
     let notes = [

@@ -184,6 +184,19 @@ fn run(cli: &Cli) -> Result<u8> {
         return Ok(0);
     }
 
+    if let Some(path) = &cli.excerpt {
+        let laws = laws(cli, laws::read)?;
+        let [law] = laws.as_slice() else { bail!("--excerpt is about one law: give it with --law") };
+        print!("{}", headless::plain(&headless::excerpt(path, law, cli.record.as_deref())?));
+        return Ok(0);
+    }
+
+    if let Some(text) = &cli.imagine {
+        let law = laws::read(text).map_err(|e| anyhow!("{text}: {e}"))?;
+        print!("{}", headless::plain(&headless::imagine(&law, cli.record.as_deref())?));
+        return Ok(0);
+    }
+
     if let Some(path) = &cli.backtest {
         print!("{}", headless::plain(&backtest::backtest(path)?));
         return Ok(0);

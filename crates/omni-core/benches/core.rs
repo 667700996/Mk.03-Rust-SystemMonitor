@@ -132,6 +132,26 @@ fn lull(c: &mut Criterion) {
     g.finish();
 }
 
+fn story(c: &mut Criterion) {
+    use omni_core::law::{Law, Nature};
+    let percent = Nature { low: 0.0, high: 100.0, whole: false, unit: 1.0 };
+    let mut g = c.benchmark_group("story");
+    for (name, text) in [
+        ("implication", "cpu > 80 for 10s -> cpu < 50 within 1m"),
+        ("a_day", "avg(cpu, 12h) < 80 or mem < 50 in last 12h"),
+        ("in_vain", "(cpu - mem * 0.5 < 50) or (mem < 50 within 1m) or (cpu > 20 in last 1m) or cpu < 50"),
+    ] {
+        let law = Law::parse(text).unwrap();
+        let natures = vec![percent; law.signals().len()];
+        g.bench_function(BenchmarkId::new("imagine", name), |b| b.iter(|| black_box(&law).imagine(&natures, 1_000)));
+    }
+    let law = Law::parse("cpu > 80 for 10s -> cpu < 50 within 5s").unwrap();
+    let times: Vec<u64> = (0..600).map(|t| t * 1_000).collect();
+    let cpu: Vec<f64> = (0..600).map(|t| if t / 20 % 3 == 0 { 90.0 } else { 10.0 }).collect();
+    g.bench_function("excerpt_of_600", |b| b.iter(|| law.excerpt(black_box(&times), &cpu)));
+    g.finish();
+}
+
 fn fuzzy(c: &mut Criterion) {
     let mut g = c.benchmark_group("fuzzy");
     let corpus: Vec<String> = (0..1000).map(|i| format!("{}-{i}", NAMES[i % NAMES.len()])).collect();
@@ -171,5 +191,5 @@ fn braille(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, stream, forecast, law, trial, lull, fuzzy, braille);
+criterion_group!(benches, stream, forecast, law, trial, lull, story, fuzzy, braille);
 criterion_main!(benches);

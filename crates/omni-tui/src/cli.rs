@@ -1,5 +1,6 @@
 //! Command-line interface.
 
+use crate::app::laws;
 use clap::{Parser, ValueEnum};
 use omni_collect::Machine;
 use omni_collect::replay::Moment;
@@ -40,7 +41,7 @@ pub struct Cli {
     pub against: Option<PathBuf>,
 
     /// A law the machine has to keep, such as "cpu > 80 -> cpu < 50 within 1m" (can be repeated).
-    #[arg(short, long, value_name = "LAW", value_parser = crate::app::laws::statement)]
+    #[arg(short, long, value_name = "LAW", value_parser = laws::statement)]
     pub law: Vec<String>,
 
     /// A file with a law on every line; empty lines and lines with # are skipped.
@@ -183,6 +184,18 @@ pub struct Cli {
     #[arg(long, value_name = "FILE", requires = "record", conflicts_with_all = ["demo", "inspect", "export_svg", "check", "attempt"])]
     pub repack: Option<PathBuf>,
 
+    /// Print the shortest stretch of a .omni recording that shows the --law to be broken, and exit. With --record it
+    /// goes into a recording of its own, in which there is nothing but what the law speaks of.
+    #[arg(long, value_name = "FILE",
+          conflicts_with_all = ["demo", "replay", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "laws", "machine", "pipe", "without", "attempt", "against", "lull"])]
+    pub excerpt: Option<PathBuf>,
+
+    /// Print the smallest story that would break this law, or that nothing can, and exit. With --record the story goes
+    /// into a recording.
+    #[arg(long, value_name = "LAW", value_parser = laws::law_text,
+          conflicts_with_all = ["demo", "replay", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "law", "laws", "machine", "pipe", "without", "attempt", "against", "lull", "excerpt"])]
+    pub imagine: Option<String>,
+
     /// Score the forecasts against a .omni recording, next to simpler ones, and exit.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect"])]
     pub backtest: Option<PathBuf>,
@@ -219,6 +232,10 @@ Examples:
   omni --check today.omni -l 'mem < 85' was it kept? (exit status 0 or 1)
   omni --check today.omni -l 'mem < 85' --without chrome
                                         and would it have been without that?
+  omni --excerpt bad.omni -l 'cpu < 90' -r proof.omni
+                                        the few samples that show it, and nothing else
+  omni --imagine 'cpu > 80 -> cpu < 50 within 1m'
+                                        what would it take to break this?
   omni --mine good.omni > laws.txt      which laws did it keep, though nobody wrote them?
   omni --check new.omni --laws laws.txt and does the next one?
   omni --mine good.omni -l 'cpu > 80 -> cpu < 50 within ?'

@@ -95,7 +95,7 @@ impl Reading {
     }
 
     /// Whether it is about programs called `other`.
-    fn names(&self, other: &str) -> bool {
+    pub(super) fn names(&self, other: &str) -> bool {
         match self {
             Self::Program { name, begins, .. } => other == name || *begins && other.starts_with(name.as_str()),
             _ => false,
@@ -132,7 +132,7 @@ impl Reading {
     }
 
     /// What it counts.
-    const fn kind(&self) -> Kind {
+    pub(super) const fn kind(&self) -> Kind {
         match self {
             Self::Cpu | Self::Core | Self::Memory | Self::Swap | Self::Program { facet: Facet::Cpu, .. } => {
                 Kind::Percent
@@ -151,7 +151,7 @@ impl Reading {
 
 /// What a side of a comparison counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// A plain number, or something computed: it can be held against anything.
     Any,
     Percent,
@@ -254,11 +254,28 @@ pub fn read_among(text: &str, names: &[Arc<str>]) -> Result<(Law, Vec<usize>), S
 }
 
 /// Reading `i` of `law`, as a law names it: in quotes if it needs them, and with its machine.
-fn as_written(law: &Law, i: usize) -> String {
+pub(super) fn as_written(law: &Law, i: usize) -> String {
     let name = &law.signals()[i];
     let plain = Law::parse(&format!("{name} < 1")).is_ok_and(|law| law.signals() == [name.as_str()]);
     let name = if plain { name.clone() } else { format!("\"{name}\"") };
     law.places()[i].as_ref().map_or(name.clone(), |place| format!("{name}@{place}"))
+}
+
+/// Accepts a law of this machine without a `?`.
+pub fn law_text(text: &str) -> Result<String, String> {
+    read(text).map(|_| text.to_owned())
+}
+
+/// Whether `law` was broken in `samples`, or could not be saved any more at their end.
+#[must_use]
+pub fn is_broken<'a>(law: &Law, samples: impl Iterator<Item = &'a Snapshot>) -> bool {
+    let readings: Vec<Reading> = law.signals().iter().map(|s| Reading::of(s)).collect();
+    let (mut monitor, mut judged) = (law.monitor(), Vec::new());
+    for s in samples {
+        let values: Vec<f64> = readings.iter().map(|r| r.read(s).0).collect();
+        monitor.push(s.timestamp_ms, &values, &mut judged);
+    }
+    judged.iter().any(|j| !j.verdict.holds) || monitor.pending().iter().any(|(best, _)| !best.verdict.holds)
 }
 
 /// Accepts what can become a law of this machine: one that is complete, or one with a `?`.

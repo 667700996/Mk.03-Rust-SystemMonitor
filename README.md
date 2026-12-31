@@ -1812,9 +1812,15 @@ flowchart TB
 The panel is a map of time and load. On the left stands what was: a column wherever the job ran, as high as what the others used meanwhile, and a dotted line wherever it rested. On the right lies a sea: at every hour to come, the loads at which the job would run if none of its work were done until then. It is shallow at first, for there is time to be choosy, and rises until it covers everything. That is the last moment. This is the demo after ten minutes, with eight minutes of work and twenty-five for it:
 
 ```text
- ▶ runs: others use 10%                                       13m 10s to spare
- ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄      6m 29s of 8m 00s
- others used 12% while it ran, 30% in all · 7 breaks
+▶ runs: others use 14%                                        13m 48s to spare
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄          6m 47s of 8m 00s
+100      ┊   ┊      ┊   ┊      ┊                                           ░░░
+ 55  ┊┊  ┊  █┊  █┊  ┊   ┊  █┊  ┊█                                     ░░░░░░░░
+ 31  ┊┊██┊┊ █┊  █┊█ ┊█ █┊█ █┊  ┊██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+ 12 █┊┊██┊┊██┊███┊██┊███┊███┊██┊██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  5 █┊┊██┊┊██┊███┊██┊███┊███┊██┊██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+    09:00:00                     ↑                                    09:25:00
+others used 12% while it ran, 30% in all · 9 breaks
 ```
 
 <kbd>r</kbd> shows and hides it, and the CPU chart has a green line over every stretch in which the job ran.
@@ -4641,7 +4647,7 @@ The full list names the file each limit lives in, where there is one. A limit wi
 - **CPU only.** A job that fills the disk or the line is in the way of others at any load, and omni does not see it. Source: the same file.
 - **Paused is not gone.** A stopped job keeps its memory, its files and its locks, and a connection it holds may time out. Whatever must not stand still needs `--whole`. Source: [`job.rs`](crates/omni-tui/src/job.rs).
 - **Nobody can tell who began a process that lived for a moment.** If another build begins while the job is one too, part of its load is taken for the job's, until the job rests the next time. The other way round, a job of one process beside a busy build is charged with nothing. Source: [`app/lull.rs`](crates/omni-tui/src/app/lull.rs).
-- **A rule may be better.** Where a machine is either quiet or busy and nothing between, "below 20%" finds the same lulls, and in the short recordings above it found them sooner. Source: [`rehearsal.rs`](crates/omni-tui/src/rehearsal.rs).
+- **A rule may be better.** Where a machine is either quiet or busy and nothing between, "below 20%" finds the same lulls, and in the four short recordings above it found better ones. Source: [`rehearsal.rs`](crates/omni-tui/src/rehearsal.rs).
 - **Habits are short.** How each level of load follows the one before is all that is remembered, not the time of day. That the nights are quiet it learns from a recording only as "there are long lulls". Source: [`core/lull.rs`](crates/omni-core/src/lull.rs).
 - **A job that asks waits for ever.** While omni draws, the keys are omni's, and one that reads the terminal is stopped by the system; the panel says so. Without a screen it can ask. Source: [`job.rs`](crates/omni-tui/src/job.rs).
 - **The two streams meet out of order.** What a job writes to standard output and to standard error behind the screen is passed on one after the other. What it leaves behind in the background is no longer heard after its end. Source: the same file.

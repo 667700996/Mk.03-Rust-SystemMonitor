@@ -401,6 +401,42 @@ fn a_recording_tells_what_would_have_become_of_a_job() {
 }
 
 #[test]
+fn the_shortest_proof_is_cut_out_and_a_story_is_made_up() {
+    let dir = scratch("excerpt");
+    let (all, proof) = (dir.join("all.omni"), dir.join("proof.omni"));
+    let mut source = SyntheticSource::new(3);
+    let frames: Vec<_> = (0..600).map(|_| source.sample().unwrap()).collect();
+    std::fs::write(&all, encode_all(source.host(), &frames)).unwrap();
+    let law = "cpu > 80 for 10s -> cpu < 50 within 5s";
+    let out = omni().arg("--excerpt").arg(&all).args(["-l", law, "-r"]).arg(&proof).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && text.contains("17 samples show it, and no fewer do"), "{text}");
+    assert!(text.contains(" for 10s ") && text.contains("▲ broken here"), "{text}");
+    let small = std::fs::read(&proof).unwrap();
+    assert!(small.len() < 400 && !String::from_utf8_lossy(&small).contains("omni-demo"));
+    let check = |path: &PathBuf, law: &str| omni().arg("--check").arg(path).args(["-l", law]).status().unwrap().code();
+    assert_eq!(check(&proof, law), Some(1));
+    // One that was kept has no proof, and nothing is written.
+    let none = dir.join("none.omni");
+    let out = omni().arg("--excerpt").arg(&all).args(["-l", "cpu <= 100", "-r"]).arg(&none).output().unwrap();
+    assert!(!out.status.success() && !none.exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not broken in any stretch"));
+    // Not over itself.
+    let out = omni().arg("--excerpt").arg(&all).args(["-l", law, "-r"]).arg(&all).output().unwrap();
+    assert!(!out.status.success() && std::fs::read(&all).unwrap().len() > 10_000);
+
+    let story = dir.join("story.omni");
+    let law = "avg(rustc, 10s) < 300 or mem < 60";
+    let out = omni().args(["--imagine", law, "-r"]).arg(&story).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && text.contains("avg of 10s") && text.contains("11 samples"), "{text}");
+    assert_eq!(check(&story, law), Some(1));
+    let out = omni().args(["--imagine", "cpu <= 100"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("nothing can break it"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn finds_out_what_a_program_causes() {
     let dir = scratch("try");
     let out = dir.join("try.svg");

@@ -2,11 +2,13 @@
 
 use super::charts::{axis, split_future};
 use super::overlay::centered;
+use super::story::{draw_scene, heading};
 use super::theme::Theme;
 use super::widgets::{TimeAxis, put, put_bold, put_right};
 use super::without::tally;
 use super::{ViewState, panel, span, still_now, style, title};
 use crate::app::laws::{Standing, Watched};
+use crate::app::story::Breaking;
 use crate::app::{LawPrompt, Model};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -161,7 +163,7 @@ pub(super) const NOTES: [&str; 4] = [
 
 /// The line a law is written on, with what it would have meant for the past.
 pub(super) fn draw_law_prompt(buf: &mut Buffer, area: Rect, theme: &Theme, prompt: &LawPrompt, notes: &[&str]) {
-    let r = centered(area, 78, 11);
+    let r = centered(area, 78, 19);
     Clear.render(r, buf);
     let rest = vec![Span::styled("— what must always be true?", style(theme.text_dim))];
     let inner = panel(buf, r, theme, title("LAW", theme.accent, rest), None);
@@ -179,7 +181,18 @@ pub(super) fn draw_law_prompt(buf: &mut Buffer, area: Rect, theme: &Theme, promp
         let end = put(buf, x + 2, inner.y + 3, "read as ", width.saturating_sub(2), style(theme.muted));
         put(buf, end, inner.y + 3, reading, (inner.right() - 1).saturating_sub(end), style(theme.text_dim));
     }
-    for (note, y) in notes.iter().zip(inner.y + 5..inner.bottom()) {
+    let mut below = Rect { x, y: inner.y + 5, width, height: inner.height.saturating_sub(5) };
+    if let Some(breaking) = &prompt.breaking {
+        // On the smallest terminals the air above goes first.
+        let y = below.y - u16::from(below.height < 6);
+        put(buf, x, y, &heading(breaking), width, style(theme.text_dim));
+        below = Rect { y: y + 1, height: (inner.bottom()).saturating_sub(y + 1), ..below };
+        if let Breaking::So(scene) = breaking {
+            return draw_scene(buf, below, scene, theme);
+        }
+        below = Rect { y: below.y + 1, height: below.height.saturating_sub(1), ..below };
+    }
+    for (note, y) in notes.iter().zip(below.y..below.bottom()) {
         put(buf, x, y, note, width, style(theme.muted));
     }
 }

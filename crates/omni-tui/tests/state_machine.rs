@@ -41,7 +41,7 @@ fn key_code() -> impl Strategy<Value = KeyCode> {
     prop_oneof![
         4 => prop::sample::select(vec![
             'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
-            '+', '-', 'T', 'a', 'r', 'u', 'U', 'q', 'f', 'd', 'v', ':', '1', '2', '3', '<', '>', 'z', 'z', 'Z', '0', 'e', 'e', 'E', 'w', 'w', 'C', 'C', '[', '[', ']',
+            '+', '-', 'T', 'a', 'r', 'y', 'u', 'U', 'q', 'f', 'd', 'v', ':', '1', '2', '3', '<', '>', 'z', 'z', 'Z', '0', 'e', 'e', 'E', 'w', 'w', 'C', 'C', '[', '[', ']',
         ])
         .prop_map(KeyCode::Char),
         2 => prop::sample::select(vec![

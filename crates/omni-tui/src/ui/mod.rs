@@ -15,6 +15,7 @@ mod laws;
 pub mod lull;
 mod overlay;
 mod side;
+pub mod story;
 pub mod svg;
 mod table;
 #[cfg(test)]

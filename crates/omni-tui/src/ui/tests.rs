@@ -713,6 +713,7 @@ fn laws_have_a_lane_under_the_chart_and_say_why_they_are_broken() {
         answer: "why not".into(),
         reading: Some("another".into()),
         ready: true,
+        breaking: None,
     });
     for (w, h) in [(60, 16), (100, 30), (164, 50)] {
         let screen = render(&model, w, h, &mut ViewState::default());
@@ -1688,4 +1689,92 @@ fn what_becomes_of_a_job_is_told_on_the_screen() {
     assert!(screen.contains("backup --all"));
     let screen = step(Some(News::Ended(2)));
     assert!(screen.contains("✗ done after") && screen.contains("Job ended with status 2"), "{screen}");
+}
+
+#[test]
+fn a_law_in_the_making_shows_what_would_break_it() {
+    let mut model = demo_model(60);
+    let key = |model: &mut Model, c: char| drop(model.update(Msg::Key(KeyCode::Char(c).into())));
+    ":cpu > 80 for 10s -> cpu < 50 within 1m".chars().for_each(|c| key(&mut model, c));
+    for (w, h) in [(60, 16), (80, 24), (164, 50)] {
+        let screen = render(&model, w, h, &mut ViewState::default());
+        for words in [
+            "it would be broken by this",
+            "cpu  90% for 1m 11s",
+            "80%",
+            "50%",
+            " for 10s ",
+            " within 1m ",
+            "▲ broken here",
+        ] {
+            assert!(screen.contains(words), "{words} at {w}×{h}:\n{screen}");
+        }
+        // The moment that counts is where one stretch ends and the other begins.
+        let below = screen.lines().find(|l| l.contains("▲ broken here")).unwrap();
+        let here = below[..below.find("▲ broken here").unwrap()].chars().count();
+        let bracket = screen.lines().find(|l| l.contains(" within 1m ")).unwrap();
+        let ends: Vec<usize> =
+            bracket.chars().enumerate().filter(|(_, c)| "╰┴╯".contains(*c)).map(|(i, _)| i).collect();
+        assert!(ends.contains(&here), "{ends:?}\n{screen}");
+    }
+    // Nothing is above a hundred.
+    model.update(Msg::Key(ratatui::crossterm::event::KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)));
+    "cpu <= 100".chars().for_each(|c| key(&mut model, c));
+    let screen = render(&model, 80, 24, &mut ViewState::default());
+    assert!(
+        screen.contains("nothing can break it, looked at every 1s") && screen.contains("avg(cpu, 30s)"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_break_is_explained_by_the_fewest_samples() {
+    let mut model = Model::new(HostInfo::default(), SourceKind::Live, &Config::default());
+    let key = |model: &mut Model, code: KeyCode| drop(model.update(Msg::Key(code.into())));
+    key(&mut model, KeyCode::Char('y'));
+    assert!(model.flash.as_ref().unwrap().text.starts_with("no laws yet"));
+    model.laws.add(omni_core::Law::parse("cpu > 80 -> cpu < 50 within 3s").unwrap(), &model.history);
+    let feed = |model: &mut Model, range: std::ops::Range<u64>| {
+        for t in range {
+            // From 20 to 30, and from 50 to 60, it is busy; the second time a little more.
+            let total = if (20..30).contains(&t) {
+                90.0
+            } else if (50..60).contains(&t) {
+                99.0
+            } else {
+                5.0
+            };
+            let snapshot = Snapshot {
+                timestamp_ms: 1_000_000 + t * 1_000,
+                cpu: omni_collect::model::CpuSample { total, ..Default::default() },
+                ..Snapshot::default()
+            };
+            model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+        }
+    };
+    feed(&mut model, 0..10);
+    key(&mut model, KeyCode::Char('y'));
+    assert_eq!(model.flash.as_ref().unwrap().text, "no law was broken");
+    feed(&mut model, 10..70);
+    key(&mut model, KeyCode::Char('y'));
+    let proof = model.proof.clone().unwrap();
+    // Three seconds, and the sample that shows they are over.
+    assert_eq!((proof.samples.end - proof.samples.start, proof.scene.lanes[0].values[0]), (5, 99.0));
+    for (w, h) in [(60, 24), (80, 24), (164, 50)] {
+        let screen = render(&model, w, h, &mut ViewState::default());
+        assert!(screen.contains("WHY law 1 was broken") && screen.contains("5 samples show it"), "{screen}");
+        assert!(screen.contains("cpu  99% for 4s") && screen.contains("broken here"), "{screen}");
+    }
+    // Asked about the time before, it is the break before.
+    key(&mut model, KeyCode::Char('y'));
+    assert_eq!(model.side(), Side::Inspector);
+    model.update(Msg::Seek(40));
+    key(&mut model, KeyCode::Char('y'));
+    let proof = model.proof.clone().unwrap();
+    assert_eq!(proof.scene.lanes[0].values[0], 90.0);
+    assert!(proof.samples.start >= 20 && proof.samples.end <= 31);
+    model.update(Msg::Seek(3));
+    key(&mut model, KeyCode::Char('y'));
+    key(&mut model, KeyCode::Char('y'));
+    assert_eq!(model.flash.as_ref().unwrap().text, "no law was broken up to here");
 }

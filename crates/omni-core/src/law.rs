@@ -38,7 +38,9 @@ use core::cmp::Ordering;
 use core::fmt;
 
 mod blank;
+mod story;
 pub use blank::{Blank, Fit, Scale};
+pub use story::{Excerpt, Imagined, Nature, Story};
 
 /// Most parts (comparisons, connectives, time words, terms) a law may have.
 const MOST_PARTS: usize = 256;
@@ -202,6 +204,17 @@ pub enum Tense {
     Within,
     /// `for next 10s`: throughout them.
     ForNext,
+}
+
+impl Tense {
+    const fn words(self) -> &'static str {
+        match self {
+            Self::For => "for",
+            Self::InLast => "in last",
+            Self::Within => "within",
+            Self::ForNext => "for next",
+        }
+    }
 }
 
 /// Something that holds or does not hold at every sample.
@@ -525,14 +538,8 @@ fn write_bare(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: Names<'_>)
             write(f, a, matches!(**a, Formula::Not(..)))
         }
         Formula::Timed(a, tense, ms) => {
-            let word = match tense {
-                Tense::For => "for",
-                Tense::InLast => "in last",
-                Tense::Within => "within",
-                Tense::ForNext => "for next",
-            };
             write(f, a, matches!(**a, Formula::Timed(..)))?;
-            write!(f, " {word} {}", Span(*ms))
+            write!(f, " {} {}", tense.words(), Span(*ms))
         }
     }
 }
@@ -1168,6 +1175,8 @@ enum Part {
         left: Meter,
         relation: Relation,
         right: Meter,
+        /// It says nothing before so many milliseconds were seen.
+        warm: u64,
     },
     /// The better (`any`) or the worse of two verdicts on the same sample.
     Pair {
@@ -1245,9 +1254,10 @@ impl Node {
         let out = &mut self.out;
         out.clear();
         match &mut self.part {
-            Part::Compare { clause, left, relation, right } => {
+            Part::Compare { clause, left, relation, right, warm } => {
                 let Some((index, time, readings)) = now else { return };
                 let (l, r) = (left.read(time, readings), right.read(time, readings));
+                let l = if time < first + *warm { f64::NAN } else { l };
                 out.push(Item::known(time, compare(*clause, index, l, *relation, r)));
             }
             Part::Pair { of, any, implication, waiting: [a, b], maybe } => {
@@ -1390,6 +1400,15 @@ impl Monitor {
         }
         monitor.advance(None, Some(Ending::Worst), &mut worst);
         best.into_iter().zip(worst).collect()
+    }
+
+    /// The open verdicts that no future can save, at the end of a past that nobody will ask about again.
+    fn lost(mut self) -> impl Iterator<Item = Judgement> {
+        let mut best = Vec::new();
+        if self.judged < self.taken {
+            self.advance(None, Some(Ending::Best), &mut best);
+        }
+        best.into_iter().filter(|j| !j.verdict.holds)
     }
 
     /// Samples taken in so far.
@@ -1540,6 +1559,8 @@ struct Builder<'a> {
     favour: Option<bool>,
     /// There is no telling which end that is.
     stuck: bool,
+    /// Whether a value over a stretch of time counts only once all of it was seen.
+    strict: bool,
 }
 
 /// An end of a range.
@@ -1560,7 +1581,7 @@ impl End {
 
 impl<'a> Builder<'a> {
     fn new(signals: Names<'a>, favour: Option<bool>) -> Self {
-        Self { nodes: Vec::new(), clauses: Vec::new(), signals, favour, stuck: false }
+        Self { nodes: Vec::new(), clauses: Vec::new(), signals, favour, stuck: false, strict: false }
     }
 
     fn monitor(self, formula: &Formula) -> Monitor {
@@ -1614,7 +1635,8 @@ impl<'a> Builder<'a> {
                 let large = matches!(relation, Relation::More | Relation::AtLeast);
                 let end = self.favour.map(|favour| if favour == large { End::High } else { End::Low });
                 let (left, right) = (self.meter(a, end), self.meter(b, end.map(End::other)));
-                Part::Compare { clause: self.clauses.len() - 1, left, relation, right }
+                let warm = if self.strict { memory(a).max(memory(b)) } else { 0 };
+                Part::Compare { clause: self.clauses.len() - 1, left, relation, right, warm }
             }
             Formula::And(a, b) | Formula::Or(a, b) => {
                 let any = matches!(formula, Formula::Or(..)) == wanted;
@@ -1646,6 +1668,15 @@ impl<'a> Builder<'a> {
         };
         self.nodes.push(Node { part, out: Vec::new() });
         self.nodes.len() - 1
+    }
+}
+
+/// How far back a term looks, in milliseconds.
+fn memory(term: &Term) -> u64 {
+    match term {
+        Term::Number(_) | Term::Signal(_) => 0,
+        Term::Binary(a, _, b) => memory(a).max(memory(b)),
+        Term::Window(_, inner, span) => memory(inner) + span,
     }
 }
 

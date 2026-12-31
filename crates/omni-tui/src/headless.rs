@@ -6,16 +6,17 @@ use crate::app::constellation::{Constellation, Signal};
 use crate::app::customs::Ledger;
 use crate::app::events::{Event, EventLog, Severity};
 use crate::app::laws::{self, Report, Trial};
+use crate::app::story::{self, Breaking, Extract};
 use crate::app::surprise::Surprise;
 use crate::app::without::Program;
 use crate::app::{Config, Effect, Mode, Model, Msg};
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState, svg};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use omni_collect::fleet::{Fiction, Machine, News, Target};
 use omni_collect::recording::{RecordingReader, RecordingWriter, Tail};
 use omni_collect::{HostInfo, Snapshot, Source, SourceKind};
-use omni_core::fmt::{Bytes, Rate, Uptime};
+use omni_core::fmt::{Bytes, Clock, Rate, Uptime};
 use omni_core::law::Law;
 use omni_core::{P2Quantile, Ring, Welford};
 use ratatui::Terminal;
@@ -407,7 +408,7 @@ pub fn inspect(path: &Path) -> Result<String> {
     }
     drop((to_learn, to_divide));
     let (Ok(mut moments), Ok(book)) = (learner.join(), divider.join()) else {
-        anyhow::bail!("{} could not be weighed to its end", path.display());
+        bail!("{} could not be weighed to its end", path.display());
     };
 
     let mut out = String::new();
@@ -457,6 +458,41 @@ pub fn inspect(path: &Path) -> Result<String> {
     Ok(out)
 }
 
+/// Writes a recording to `to`, and says how many samples and bytes it has, and where the file went that was there.
+/// Whatever goes wrong, no file that is there already is lost to half of a new one.
+fn write_anew(
+    to: &Path,
+    host: &HostInfo,
+    samples: impl Iterator<Item = Snapshot>,
+) -> Result<(u64, u64, Option<PathBuf>)> {
+    // Whoever names a link means what it leads to.
+    let to = &leads_to(to);
+    let half = free_name(to, ".part").with_context(|| format!("writing {}", to.display()))?;
+    let write = || -> std::io::Result<(u64, u64, Option<PathBuf>)> {
+        let mut writer = RecordingWriter::new(BufWriter::new(File::create_new(&half)?), host)?;
+        for s in samples {
+            writer.write(&s)?;
+        }
+        let aside = set_aside(to)?;
+        std::fs::rename(&half, to)
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{e}{}", put_back(aside.clone(), to))))?;
+        Ok((writer.frames(), writer.bytes_written(), aside))
+    };
+    write().with_context(|| {
+        let _ = std::fs::remove_file(&half);
+        format!("writing {}", to.display())
+    })
+}
+
+/// Whether both lead to the same file.
+fn is_same(a: &Path, b: &Path) -> bool {
+    a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+fn moved(aside: Option<PathBuf>) -> String {
+    aside.map_or_else(String::new, |old| format!("what was there is now {}\n", old.display()))
+}
+
 /// Writes the recording at `from` anew, in the newest format, to `to`: what can be read of it, sample for sample.
 ///
 /// # Errors
@@ -465,32 +501,73 @@ pub fn inspect(path: &Path) -> Result<String> {
 /// longer knows that there was more.
 pub fn repack(from: &Path, to: &Path) -> Result<String> {
     let (mut reader, before) = open(from)?;
-    let same = |a: &Path, b: &Path| a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
-    anyhow::ensure!(!same(from, to), "{} would be written over itself: name another file", from.display());
-    // Whoever names a link means what it leads to.
-    let to = &leads_to(to);
-    // Whatever goes wrong, no file that is there already is lost to half of a new one.
-    let half = free_name(to, ".part").with_context(|| format!("writing {}", to.display()))?;
-    let write = |reader: &mut RecordingReader| -> std::io::Result<(u64, u64, Option<PathBuf>)> {
-        let mut writer = RecordingWriter::new(BufWriter::new(File::create_new(&half)?), reader.host())?;
-        for s in reader.by_ref() {
-            writer.write(&s)?;
-        }
-        let aside = set_aside(to)?;
-        std::fs::rename(&half, to)
-            .map_err(|e| std::io::Error::new(e.kind(), format!("{e}{}", put_back(aside.clone(), to))))?;
-        Ok((writer.frames(), writer.bytes_written(), aside))
-    };
-    let (frames, after, aside) = write(&mut reader).with_context(|| {
-        let _ = std::fs::remove_file(&half);
-        format!("writing {}", to.display())
-    })?;
-    let aside = aside.map_or_else(String::new, |old| format!("what was there is now {}\n", old.display()));
+    ensure!(!is_same(from, to), "{} would be written over itself: name another file", from.display());
+    let host = reader.host().clone();
+    let (frames, after, aside) = write_anew(to, &host, reader.by_ref())?;
+    let (aside, to) = (moved(aside), leads_to(to));
     if let Some(damage) = reader.damage() {
-        anyhow::bail!("{} is {damage}. What could be read is in {}: keep both\n{aside}", from.display(), to.display());
+        bail!("{} is {damage}. What could be read is in {}: keep both\n{aside}", from.display(), to.display());
     }
     let (times, from, to) = (before as f64 / after as f64, from.display(), to.display());
     Ok(format!("{from} · {}\n{to} · {} · {frames} samples · {times:.1}× smaller\n{aside}", Bytes(before), Bytes(after)))
+}
+
+/// Columns of a story that is printed.
+const STORY: u16 = 72;
+
+/// Prints the shortest stretch of a recording that shows `law` to be broken, and writes it `to` a recording of its own.
+pub fn excerpt(from: &Path, law: &Law, to: Option<&Path>) -> Result<String> {
+    if let Some(to) = to {
+        ensure!(!is_same(from, to), "{} would be written over itself: name another file", from.display());
+    }
+    let (mut reader, _) = open(from)?;
+    let mut extract = Extract::new(law);
+    reader.by_ref().for_each(|s| extract.push(&s));
+    let damage = reader.damage().map(|damage| format!("{} is {damage}\n", from.display())).unwrap_or_default();
+    let all = extract.times.len();
+    let Some(excerpt) = extract.shortest(law, 0..all) else {
+        bail!("{} is not broken in any stretch of {} that shows all it looks at\n{damage}", law.text(), from.display());
+    };
+    let scene = extract.scene(law, &excerpt);
+    let clock = |i: usize| Clock(extract.times[i] / 1_000);
+    let count = excerpt.samples.len();
+    let mut out = format!("{} · {all} samples\n{damage}\n  {}\n", from.display(), law.text());
+    let noun = if count == 1 { "sample shows" } else { "samples show" };
+    let _ = writeln!(out, "  broken at {}Z: {count} {noun} it, and no fewer do\n", clock(excerpt.about));
+    out.push_str(&ui::story::plain(&scene, STORY));
+    if let Some(to) = to {
+        // It was read once to find the stretch, and is read again to cut it out.
+        let (reader, _) = open(from)?;
+        let samples = reader.skip(excerpt.samples.start).take(count).map(|s| story::strip(law, &s));
+        out.push_str(&write_story(law, samples.collect(), to, false)?);
+    }
+    Ok(out)
+}
+
+/// Prints the smallest story that would break `law`, and writes it `to` a recording.
+pub fn imagine(law: &Law, to: Option<&Path>) -> Result<String> {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let scene = match story::imagine(law, cores, 1_000) {
+        Breaking::So(scene) => scene,
+        nothing => {
+            ensure!(to.is_none(), "{}: {}", law.text(), ui::story::heading(&nothing));
+            return Ok(format!("{}\n  {}\n", law.text(), ui::story::heading(&nothing)));
+        }
+    };
+    let mut out = format!("{}\n  {}\n\n", law.text(), ui::story::heading(&Breaking::So(Arc::clone(&scene))));
+    out.push_str(&ui::story::plain(&scene, STORY));
+    if let Some(to) = to {
+        out.push_str(&write_story(law, story::stage(law, &scene), to, true)?);
+    }
+    Ok(out)
+}
+
+/// Writes the samples of a story, but only if they tell it.
+fn write_story(law: &Law, samples: Vec<Snapshot>, to: &Path, made_up: bool) -> Result<String> {
+    ensure!(story::is_broken(law, samples.iter()), "a recording cannot hold this story: its values are too close");
+    let (frames, bytes, aside) = write_anew(to, &story::anybody(law, made_up), samples.into_iter())?;
+    let to = leads_to(to);
+    Ok(format!("\n{} · {} · {frames} samples\n{}", to.display(), Bytes(bytes), moved(aside)))
 }
 
 /// Without the characters that would command a terminal: names come from whoever made a recording.
@@ -543,7 +620,7 @@ pub fn atlas(path: &Path) -> Result<String> {
     let (mut reader, _) = open(path)?;
     let mut ledger = Ledger::new(reader.host().observer_pid).whole();
     reader.by_ref().for_each(|s| ledger.observe(&s));
-    anyhow::ensure!(!ledger.is_empty(), "{}: there is no sample in it", path.display());
+    ensure!(!ledger.is_empty(), "{}: there is no sample in it", path.display());
     // Nobody waits for the next frame here, so the pieces of time may be smaller.
     let atlas = Atlas::survey(&ledger, 16_384, None);
     let mut out = format!("{}\n", path.display());
@@ -583,7 +660,7 @@ pub fn atlas(path: &Path) -> Result<String> {
 pub fn mine(path: &Path, blanks: &[String]) -> Result<String> {
     let (mut reader, _) = open(path)?;
     if let Some(text) = blanks.iter().find(|text| !text.contains('?')) {
-        anyhow::bail!("{text}: there is no ? to fill in; --check {} judges it", path.display());
+        bail!("{text}: there is no ? to fill in; --check {} judges it", path.display());
     }
     let mut ledger = Ledger::new(reader.host().observer_pid).whole();
     let samples: Vec<Snapshot> = if blanks.is_empty() {
@@ -592,7 +669,7 @@ pub fn mine(path: &Path, blanks: &[String]) -> Result<String> {
     } else {
         reader.by_ref().collect()
     };
-    anyhow::ensure!(!ledger.is_empty() || !samples.is_empty(), "{}: there is no sample in it", path.display());
+    ensure!(!ledger.is_empty() || !samples.is_empty(), "{}: there is no sample in it", path.display());
     // Everything but the laws is a comment. A name is a line's own business: it may not end one.
     let name = path.display().to_string().replace(char::is_control, "\u{FFFD}");
     let mut out = String::new();
@@ -669,7 +746,7 @@ pub fn check(path: &Path, laws: Vec<Law>, without: Option<Program>) -> Result<Re
     for s in reader.by_ref() {
         trial.take(&s);
     }
-    anyhow::ensure!(trial.samples() > 0, "{}: there is no sample to judge", path.display());
+    ensure!(trial.samples() > 0, "{}: there is no sample to judge", path.display());
     let report = trial.close();
     let Some(damage) = reader.damage() else {
         return Ok(Report { text: format!("{} · {}", path.display(), report.text), ..report });

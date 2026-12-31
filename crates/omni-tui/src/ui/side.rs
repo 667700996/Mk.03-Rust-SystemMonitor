@@ -4,6 +4,7 @@ use super::chapters::{chapters_height, draw_chapters};
 use super::customs::{customs_height, draw_customs};
 use super::experiment::draw_experiment;
 use super::lull::{HEIGHT, draw_lull};
+use super::story::{draw_proof, proof_height};
 use super::theme::{ColorDepth, Rgb, Theme};
 use super::widgets::{put, put_bold, put_right, slim_gauge, sparkline};
 use super::without::draw_without;
@@ -106,6 +107,7 @@ pub(super) fn side_height(model: &Model) -> u16 {
         (Side::Chapters, _) => chapters_height(model),
         (Side::Customs, _) => customs_height(model),
         (Side::Lull, _) => HEIGHT,
+        (Side::Proof, _) => model.proof.as_ref().map_or(9, proof_height),
         _ => 9,
     }
 }
@@ -124,6 +126,9 @@ pub(super) fn draw_side(
     }
     if let (Side::Lull, Some(lull)) = (model.side(), &model.lull) {
         return draw_lull(buf, area, model, lull, theme, depth);
+    }
+    if let (Side::Proof, Some(proof)) = (model.side(), &model.proof) {
+        return draw_proof(buf, area, model, proof, theme);
     }
     match (model.side(), &model.experiment, &model.without, &model.reference) {
         (Side::Experiment, Some(experiment), ..) => draw_experiment(buf, area, model, experiment, theme),

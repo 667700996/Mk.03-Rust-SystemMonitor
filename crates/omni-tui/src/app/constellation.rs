@@ -12,6 +12,7 @@
 
 use super::events::{Event, Severity};
 use super::laws::{self, Laws, Round, read_among, watch_among};
+use super::story::imagine;
 use super::{Config, Effect, Flash, INTERVALS_MS, LawPrompt, Model, Msg, Perf, edit_line, fmt_interval, repealed};
 use omni_collect::fleet::News;
 use omni_collect::{HostInfo, Snapshot, SourceKind};
@@ -836,7 +837,7 @@ impl Constellation {
 
     /// Tries a law on the past.
     fn consider(&self, prompt: &mut LawPrompt) {
-        (prompt.ready, prompt.reading) = (false, None);
+        (prompt.ready, prompt.reading, prompt.breaking) = (false, None, None);
         if let Some(which) = repealed(&prompt.text, &self.laws) {
             prompt.ready = !which.is_empty();
             prompt.answer = String::from(if which.is_empty() { "there is no such law" } else { "repeals it" });
@@ -850,6 +851,9 @@ impl Constellation {
             Err(e) => e,
             Ok((law, places)) => {
                 prompt.ready = true;
+                let hosts = self.members.iter().filter_map(|m| m.model.as_ref());
+                let cores = hosts.map(|model| model.host.logical_cores as usize).max().unwrap_or(1);
+                prompt.breaking = Some(imagine(&law, cores, self.interval.as_millis() as u64));
                 let whole = law.to_string();
                 prompt.reading = whole.contains('(').then_some(whole);
                 if places.is_empty() {

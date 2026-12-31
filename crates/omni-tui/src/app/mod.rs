@@ -30,6 +30,7 @@ pub mod outlook;
 mod pace;
 pub mod procs;
 pub mod reference;
+pub mod story;
 pub mod surprise;
 pub mod without;
 
@@ -55,6 +56,7 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
+use story::{Breaking, Proof};
 use surprise::Surprise;
 use without::{Causes, Program, Without};
 
@@ -77,7 +79,7 @@ const LOOK_AGAIN: u64 = 60;
 const PIECES: usize = 1_024;
 
 /// What the keyboard is currently talking to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
     /// Navigation.
     Normal,
@@ -110,10 +112,12 @@ pub enum Side {
     Customs,
     /// The job that is done in the lulls.
     Lull,
+    /// The shortest stretch that shows why a law was broken.
+    Proof,
 }
 
 /// A law while it is being written.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LawPrompt {
     /// The text so far.
     pub text: String,
@@ -123,13 +127,23 @@ pub struct LawPrompt {
     pub reading: Option<String>,
     /// Whether it can be laid down as it stands.
     pub ready: bool,
+    /// What it would take to break it.
+    pub breaking: Option<Breaking>,
+}
+
+/// How a machine is looked at: how many cores it has, and how many milliseconds pass between two samples.
+#[derive(Clone, Copy, Debug)]
+struct Looks {
+    cores: usize,
+    pace: u64,
 }
 
 impl LawPrompt {
     /// Tries the text on the past.
-    fn consider(&mut self, history: &History, laws: &Laws, customs: Option<&Customs>) {
+    fn consider(&mut self, history: &History, laws: &Laws, customs: Option<&Customs>, looks: Looks) {
         self.ready = false;
         self.reading = None;
+        self.breaking = None;
         self.answer = if let Some(which) = repealed(&self.text, laws) {
             self.ready = !which.is_empty();
             if which.is_empty() { "there is no such law" } else { "repeals it" }.to_owned()
@@ -154,6 +168,7 @@ impl LawPrompt {
             match laws::fill(&self.text, past.map(|s| &**s)) {
                 Ok(law) => {
                     self.ready = true;
+                    self.breaking = Some(story::imagine(&law, looks.cores, looks.pace));
                     self.reading = Some(law.text().to_owned());
                     let count = history.latest_seq().map_or(0, |last| last + 1 - history.first_seq());
                     format!("the tightest that the last {count} samples have kept:")
@@ -164,6 +179,7 @@ impl LawPrompt {
             match laws::read(&self.text) {
                 Ok(law) => {
                     self.ready = true;
+                    self.breaking = Some(story::imagine(&law, looks.cores, looks.pace));
                     let whole = law.to_string();
                     self.reading = whole.contains('(').then_some(whole);
                     let past = laws::watch(law, history);
@@ -421,6 +437,8 @@ pub struct Model {
     pub experiment: Option<Experiment>,
     /// The job that is done in the lulls of the machine.
     pub lull: Option<Lull>,
+    /// Why a law was broken, once that was asked.
+    pub proof: Option<Proof>,
     /// The same past without one program, if that is asked for.
     pub without: Option<Without>,
     /// What experiments have shown programs to cause.
@@ -507,6 +525,7 @@ impl Model {
             edge: 0,
             experiment: None,
             lull: config.lull.clone(),
+            proof: None,
             attempt: config.attempt.clone(),
             released: config.released,
             coin: Pcg32::new(config.coin, 0xC014),
@@ -1184,7 +1203,7 @@ impl Model {
                 // While it was read, the past went on. Only what was read is laid down.
                 if prompt.text.contains('?') {
                     let read = prompt.reading.clone();
-                    prompt.consider(&self.history, &self.laws, self.customs());
+                    prompt.consider(&self.history, &self.laws, self.customs(), self.looks());
                     if prompt.reading != read {
                         prompt.answer.insert_str(0, if prompt.ready { "just moved: " } else { "" });
                         self.mode = Mode::Law(prompt);
@@ -1212,8 +1231,31 @@ impl Model {
                 }
             }
         }
-        prompt.consider(&self.history, &self.laws, self.customs());
+        prompt.consider(&self.history, &self.laws, self.customs(), self.looks());
         self.mode = Mode::Law(prompt);
+    }
+
+    fn looks(&self) -> Looks {
+        Looks { cores: self.host.logical_cores as usize, pace: self.interval.as_millis() as u64 }
+    }
+
+    /// Shows why a law was broken: the break at the shown moment, or else the last one before it.
+    fn ask_why(&mut self) {
+        let shown = self.shown_seq().unwrap_or(0);
+        let broken = self.laws.list().iter().flat_map(|w| w.breaks().iter().map(move |b| (w, b)));
+        let Some((law, b)) = broken.filter(|(_, b)| b.seq <= shown).max_by_key(|(_, b)| b.seq + b.samples) else {
+            let none =
+                if self.laws.list().is_empty() { "no laws yet — press : to write one" } else { "no law was broken" };
+            let text = if self.paused() { format!("{none} up to here") } else { none.to_owned() };
+            return self.flash(Severity::Info, text);
+        };
+        match story::prove(law.law(), law.number(), &self.history, b.seq, b.samples) {
+            Ok(proof) => {
+                self.proof = Some(proof);
+                self.call_up(Side::Proof);
+            }
+            Err(why) => self.flash(Severity::Info, why),
+        }
     }
 
     fn lay_down(&mut self, law: Law) {
@@ -1370,6 +1412,7 @@ impl Model {
             KeyCode::Char('v') => Side::Versus,
             KeyCode::Char('E') => Side::Experiment,
             KeyCode::Char('r') if self.lull.is_some() => Side::Lull,
+            KeyCode::Char('y') if self.proof.is_some() => Side::Proof,
             KeyCode::Char('w') if self.without.is_some() => Side::Without,
             _ => return true,
         };
@@ -1403,12 +1446,14 @@ impl Model {
             KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Help,
             KeyCode::Char(':') => {
                 let mut prompt = LawPrompt::default();
-                prompt.consider(&self.history, &self.laws, self.customs());
+                prompt.consider(&self.history, &self.laws, self.customs(), self.looks());
                 self.mode = Mode::Law(prompt);
             }
             KeyCode::Char('r') if self.lull.is_none() => {
                 self.flash(Severity::Info, "no job — omni --lull 20m --within 2h -- COMMAND does one in the lulls");
             }
+            KeyCode::Char('y') if self.side() == Side::Proof => self.put_away(Side::Proof),
+            KeyCode::Char('y') => self.ask_why(),
             KeyCode::Char('r') if self.side() == Side::Lull => self.put_away(Side::Lull),
             KeyCode::Char('r') => self.call_up(Side::Lull),
             KeyCode::Char('u') if self.side() == Side::Customs => self.put_away(Side::Customs),
