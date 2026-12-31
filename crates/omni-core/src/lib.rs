@@ -13,6 +13,8 @@
 //! | [`ring`]      | A fixed-capacity circular buffer with exact-size, double-ended iteration |
 //! | [`window`]    | Sliding-window minimum / maximum in amortised O(1) (monotonic deque)  |
 //! | [`pyramid`]   | A stream at every scale at once: all of it, in logarithmic memory      |
+//! | [`chapters`]  | The best division of a stream into stretches, and which cuts are certain |
+//! | [`mine`]      | What a law that nobody wrote needs: two groups, waits, luck, room |
 //! | [`stats`]     | Welford's online moments (with Chan's parallel merge) and EWMA/EWMV    |
 //! | [`quantile`]  | The P² algorithm: percentiles in O(1) memory, without storing samples |
 //! | [`anomaly`]   | An adaptive z-score spike detector with warm-up and refractory period |
@@ -22,8 +24,13 @@
 //! | [`fuzzy`]     | An fzy-style optimal fuzzy matcher with match positions for highlighting |
 //! | [`braille`]   | A 2×4 sub-cell Braille rasteriser with Bresenham lines and area fills  |
 //! | [`law`]       | Statements about time (metric temporal logic), judged on a stream      |
+//! | [`clock`]     | Between which two values the difference of two clocks lies, for certain  |
+//! | [`accord`]    | The correlation of two series at every shift in time at once: agreement, or luck? |
+//! | [`atlas`]     | Points in a frame, near what they are tied to, never made worse by a step |
+//! | [`lull`]      | When to run a job that can wait: exact plans from a chain of load levels  |
 //! | [`trial`]     | Exact judgement of paired, randomised trials with many outcomes        |
 //! | [`codec`]     | LEB128 varints and zig-zag coding for the session recording format    |
+//! | [`entropy`]   | An arithmetic coder whose probabilities are learnt from what it codes   |
 //! | [`rng`]       | PCG32 and fractal value noise for deterministic synthetic workloads    |
 //! | [`fmt`]       | Allocation-free human readable byte sizes, rates and durations        |
 //! | [`math`]      | The handful of float routines `core` does not provide                 |
@@ -37,16 +44,23 @@
 
 extern crate alloc;
 
+pub mod accord;
 pub mod align;
 pub mod analog;
 pub mod anomaly;
+pub mod atlas;
 pub mod braille;
+pub mod chapters;
+pub mod clock;
 pub mod codec;
+pub mod entropy;
 pub mod fmt;
 pub mod forecast;
 pub mod fuzzy;
 pub mod law;
+pub mod lull;
 pub mod math;
+pub mod mine;
 pub mod pyramid;
 pub mod quantile;
 pub mod rhythm;

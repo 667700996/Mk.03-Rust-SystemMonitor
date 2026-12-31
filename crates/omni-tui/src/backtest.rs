@@ -20,8 +20,8 @@
 
 use crate::app::history::History;
 use crate::app::outlook::Outlook;
-use anyhow::{Context, Result};
-use omni_collect::recording::{RecordingReader, Tail};
+use crate::headless;
+use anyhow::Result;
 use omni_core::forecast::{Guard, HORIZON};
 use omni_core::stats::EwmStats;
 use omni_core::{Forecaster, Ring};
@@ -29,6 +29,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::sync_channel;
 
 /// Samples every forecaster learns from.
 const MEMORY: usize = 600;
@@ -223,16 +224,23 @@ impl Lists {
 
 /// Replays the recording at `path` and reports how the forecasts would have done.
 pub fn backtest(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut reader = RecordingReader::new(bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    let (mut reader, _) = headless::open(path)?;
     let (mut cpu, mut mem, mut lists) = (Contest::new(), Contest::new(), Lists::new());
-    while let Some(s) = reader.next_frame() {
-        cpu.push(f64::from(s.cpu.total));
-        mem.push(s.memory.used_pct());
-        lists.push(s);
-    }
+    // The three have nothing to do with each other, and each takes much longer than the reading.
+    std::thread::scope(|scope| {
+        let ((to_cpu, cpus), (to_mem, mems)) = (sync_channel(64), sync_channel(64));
+        scope.spawn(|| cpus.into_iter().for_each(|pct| cpu.push(pct)));
+        scope.spawn(|| mems.into_iter().for_each(|pct| mem.push(pct)));
+        for s in reader.by_ref() {
+            let _ = to_cpu.send(f64::from(s.cpu.total));
+            let _ = to_mem.send(s.memory.used_pct());
+            lists.push(s);
+        }
+        // Nobody would end before that is over.
+        drop((to_cpu, to_mem));
+    });
     let needed = FROM + HORIZON as u64;
-    let damaged = if matches!(reader.tail(), Some(Tail::Clean) | None) { "" } else { " (up to the damaged frame)" };
+    let damaged = reader.damage().map_or_else(String::new, |damage| format!(" ({damage})"));
     if cpu.seen <= needed {
         anyhow::bail!("{}: {} samples{damaged}; a backtest needs more than {needed}", path.display(), cpu.seen);
     }

@@ -1,36 +1,91 @@
 //! `omni` — a real-time system observatory for the terminal.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::Parser;
-use omni_collect::{LiveSource, hold, RecordingWriter, ReplaySource, Sampler, Source, SyntheticSource};
+use omni_collect::{Fleet, LiveSource, ReplaySource, Sampler, Source, SyntheticSource, fleet, hold};
 use omni_core::Law;
+use omni_tui::app::constellation::Constellation;
 use omni_tui::app::experiment::SLOWEST;
-use omni_tui::app::laws;
+use omni_tui::app::laws::{self, Report};
+use omni_tui::app::lull::Errand;
 use omni_tui::app::procs::SortKey;
 use omni_tui::app::reference::Reference;
+use omni_tui::app::without::Program;
 use omni_tui::app::{Config, Model};
 use omni_tui::cli::{Cli, ColorMode};
 use omni_tui::runtime::{self, Exit};
 use omni_tui::signals::{self, ExitSignals};
 use omni_tui::ui::theme::{ColorDepth, Theme};
-use omni_tui::{backtest, headless, terminal::TerminalGuard};
+use omni_tui::{backtest, headless, rehearsal, terminal::TerminalGuard};
 use ratatui::crossterm::style::force_color_output;
-use std::fs::File;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, IsTerminal};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The laws on the command line, then those in the file.
-fn laws(cli: &Cli) -> Result<Vec<Law>> {
-    let mut all = cli.law.clone();
+/// The laws on the command line, then those in the file, as `read` understands them.
+fn laws<T>(cli: &Cli, read: impl Fn(&str) -> Result<T, String>) -> Result<Vec<T>> {
+    let one = |text: &String| match read(text) {
+        Err(e) if text.contains('?') => bail!("{text}: {e}; --mine FILE --law '{text}' does that"),
+        read => read.map_err(|e| anyhow!("{text}: {e}")),
+    };
+    let mut all: Vec<T> = cli.law.iter().map(one).collect::<Result<_>>()?;
     if let Some(path) = &cli.laws {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        all.extend(laws::parse_file(&text).with_context(|| format!("in {}", path.display()))?);
+        all.extend(laws::parse_file(&text, &read).with_context(|| format!("in {}", path.display()))?);
     }
     Ok(all)
+}
+
+/// Answers whoever holds the other end of the pipes.
+fn pipe(cli: &Cli) -> Result<()> {
+    let (questions, answers) = (std::io::stdin(), std::io::stdout());
+    ensure!(
+        !questions.is_terminal() && !answers.is_terminal(),
+        "--pipe talks to another omni, not to a person: omni --machine starts it on the other end"
+    );
+    // Unlocked and unbuffered on this side: an answer has to leave at once.
+    if cli.demo {
+        fleet::serve(&mut SyntheticSource::new(cli.seed), questions.lock(), answers.lock())?;
+    } else {
+        fleet::serve(&mut LiveSource::new(), questions.lock(), answers.lock())?;
+    }
+    Ok(())
+}
+
+/// Watches several machines.
+fn watch_all(cli: &Cli, mut config: Config, themes: &[Theme], depth: ColorDepth) -> Result<()> {
+    let mut machines = cli.machine.clone();
+    fleet::tell_apart(&mut machines);
+    let names: Vec<Arc<str>> = machines.iter().map(|m| m.name.as_str().into()).collect();
+    let (common, own) = laws(cli, |text| laws::read_among(text, &names))?.into_iter().partition(|(_, p)| !p.is_empty());
+    let (common, own): (Vec<_>, Vec<(Law, Vec<usize>)>) = (common, own);
+    config.laws = own.into_iter().map(|(law, _)| law).collect();
+    let sky = Constellation::new(names.iter().map(|name| &**name), config, common);
+    if let Some(path) = &cli.export_svg {
+        let shot = headless::Shot { frames: cli.frames, rewind: cli.rewind, size: cli.size };
+        return headless::export_all_svg(sky, &machines, shot, themes, path);
+    }
+    force_color_output(depth != ColorDepth::Monochrome);
+    let exit_signals = ExitSignals::install()?;
+    let fleet = Fleet::call(&machines, sky.interval);
+    let mut guard = TerminalGuard::enter()?;
+    let result = runtime::run_all(guard.terminal(), &fleet, &exit_signals, sky, themes, depth);
+    drop(guard);
+    drop(fleet);
+    if let Exit::Signal(signal) = result? {
+        signals::terminate(signal)?;
+    }
+    Ok(())
+}
+
+/// What `--lull` asks for.
+fn errand(cli: &Cli) -> Result<Option<Errand>> {
+    let (Some(takes_ms), Some(within_ms)) = (cli.lull, cli.within) else { return Ok(None) };
+    ensure!(takes_ms <= within_ms, "--lull is longer than --within: the job cannot be done in time");
+    Ok(Some(Errand { takes_ms, within_ms, whole: cli.whole }))
 }
 
 /// The status `--check` reports trouble with: 1 is taken, it means "broken".
@@ -48,13 +103,17 @@ fn main() -> ExitCode {
         };
     }
     let outcome = if let Some(path) = &cli.check {
-        let judged = laws(&cli).and_then(|laws| {
+        let judged = laws(&cli, laws::read).and_then(|laws| {
             ensure!(!laws.is_empty(), "--check needs a law: give one with --law or --laws");
-            headless::check(path, laws)
+            headless::check(path, laws, cli.without.as_deref().map(|name| Program::new(name.into(), None)))
         });
-        judged.map(|(broken, report)| {
-            print!("{report}");
-            ExitCode::from(u8::from(broken > 0))
+        judged.map(|report| {
+            print!("{}", headless::plain(&report.text));
+            ExitCode::from(match report {
+                Report { broken: 1.., .. } => 1,
+                Report { unclear: 1.., .. } => TROUBLE,
+                _ => 0,
+            })
         })
     } else {
         run(&cli).map(|()| ExitCode::SUCCESS)
@@ -66,13 +125,42 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<()> {
+    if cli.pipe {
+        return pipe(cli);
+    }
+
     if let Some(path) = &cli.inspect {
-        print!("{}", headless::inspect(path)?);
+        print!("{}", headless::plain(&headless::inspect(path)?));
+        return Ok(());
+    }
+
+    if let Some(path) = &cli.contents {
+        print!("{}", headless::plain(&headless::contents(path)?));
+        return Ok(());
+    }
+
+    if let Some(path) = &cli.atlas {
+        print!("{}", headless::plain(&headless::atlas(path)?));
+        return Ok(());
+    }
+
+    if let Some(path) = &cli.mine {
+        print!("{}", headless::plain(&headless::mine(path, &cli.law)?));
+        return Ok(());
+    }
+
+    if let (Some(path), Some(errand)) = (&cli.rehearse, errand(cli)?) {
+        print!("{}", headless::plain(&rehearsal::report(path, errand)?));
+        return Ok(());
+    }
+
+    if let (Some(old), Some(new)) = (&cli.repack, &cli.record) {
+        print!("{}", headless::plain(&headless::repack(old, new)?));
         return Ok(());
     }
 
     if let Some(path) = &cli.backtest {
-        print!("{}", backtest::backtest(path)?);
+        print!("{}", headless::plain(&backtest::backtest(path)?));
         return Ok(());
     }
 
@@ -105,18 +193,33 @@ fn run(cli: &Cli) -> Result<()> {
             (Some(against), Some(replay)) => Some(Arc::new(Reference::open(against, replay)?)),
             _ => None,
         },
-        laws: laws(cli)?,
+        damage: None,
+        laws: if cli.machine.is_empty() { laws(cli, laws::read)? } else { Vec::new() },
+        without: cli.without.clone(),
         attempt: cli.attempt.clone(),
+        released: 0,
         // The demo is the same every time. Elsewhere nobody can foresee the coins: the standard library
         // keys its hash maps with numbers from the operating system.
         coin: if cli.demo || cli.export_svg.is_some() { cli.seed } else { RandomState::new().build_hasher().finish() },
     };
 
+    if !cli.machine.is_empty() {
+        return watch_all(cli, config, &themes, depth);
+    }
+
+    let mut frames = cli.frames;
     let source: Box<dyn Source> = if let Some(path) = &cli.replay {
-        Box::new(ReplaySource::open(path, cli.speed).with_context(|| format!("opening {}", path.display()))?)
+        let mut replay = ReplaySource::open(path, cli.speed).with_context(|| format!("opening {}", path.display()))?;
+        config.damage = replay.damage().map(|damage| damage.to_string());
+        if let Some(moment) = cli.at {
+            let found = replay.go_to(moment, cli.history - 1);
+            frames = found.with_context(|| format!("{} ends before that", path.display()))? as usize;
+        }
+        Box::new(replay)
     } else if cli.demo || cli.export_svg.is_some() {
         Box::new(SyntheticSource::new(cli.seed))
     } else {
+        config.released = hold::release_forgotten();
         Box::new(match std::env::current_exe() {
             Ok(program) => LiveSource::new().guarded_by(program),
             Err(_) => LiveSource::new(),
@@ -125,28 +228,31 @@ fn run(cli: &Cli) -> Result<()> {
 
     if let Some(path) = &cli.export_svg {
         config.recording_to = None;
-        let shot = headless::Shot { frames: cli.frames, rewind: cli.rewind, size: cli.size };
+        let shot = headless::Shot { frames, rewind: cli.rewind, size: cli.size };
         return headless::export_svg(source, shot, &themes[theme], &config, path);
     }
-
-    let recorder = match &cli.record {
-        Some(path) => {
-            let file = File::create(path).with_context(|| format!("creating {}", path.display()))?;
-            Some(RecordingWriter::new(BufWriter::new(file), source.host())?)
-        }
-        None => None,
-    };
 
     let model = Model::new(source.host().clone(), source.kind(), &config);
     // crossterm drops colours by itself when NO_COLOR is set; `depth` has already
     // taken that into account, and an explicit --color outranks it.
     force_color_output(depth != ColorDepth::Monochrome);
     let exit_signals = ExitSignals::install()?;
-    let sampler = Sampler::spawn(source, interval, recorder);
     let mut guard = TerminalGuard::enter()?;
+    // Last of all, when nothing else can go wrong: whoever cannot begin leaves the files as they are.
+    let (recorder, aside) = match &cli.record {
+        Some(path) => {
+            let (recorder, aside) = headless::begin_recording(path, source.host())?;
+            (Some(recorder), aside)
+        }
+        None => (None, None),
+    };
+    let sampler = Sampler::spawn(source, interval, recorder);
     let result = runtime::run(guard.terminal(), &sampler, &exit_signals, model, &themes, depth);
     drop(guard);
     drop(sampler);
+    if let Some(old) = aside {
+        eprintln!("omni: the recording that was there before is now {}", old.display());
+    }
     if let Exit::Signal(signal) = result? {
         signals::terminate(signal)?;
     }

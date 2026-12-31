@@ -5,7 +5,7 @@
 //! both streams through the reducer, and demands that every derived
 //! statistic, every detected anomaly and every rendered process row agree.
 
-use omni_collect::recording::RecordingReader;
+use omni_collect::recording::{RecordingReader, Tail};
 use omni_collect::{RecordingWriter, ReplaySource, Sampler, SamplerEvent, Source, SyntheticSource};
 use omni_tui::app::{Config, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
@@ -25,6 +25,7 @@ fn collect(sampler: &Sampler, n: usize) -> Vec<Box<omni_collect::Snapshot>> {
         match sampler.events().recv_timeout(Duration::from_secs(20)).expect("sampler stalled") {
             SamplerEvent::Snapshot { snapshot, .. } => out.push(snapshot),
             SamplerEvent::Finished => break,
+            SamplerEvent::Held(_) => {}
             SamplerEvent::RecorderFailed(e) => panic!("recorder failed: {e}"),
         }
     }
@@ -102,6 +103,9 @@ fn replay_is_indistinguishable_from_the_original() {
     let per_frame = bytes.len() / FRAMES;
     assert!(per_frame < 400, "{per_frame} B/frame");
     let mut reader = RecordingReader::new(bytes).unwrap();
-    assert_eq!(reader.by_ref().count(), original.len());
+    let recorded: Vec<_> = reader.by_ref().map(Box::new).collect();
+    // The sampler may be a sample or three ahead of whoever takes them when it is told to stop.
+    assert!((0..=3).contains(&(recorded.len() - original.len())), "{} recorded", recorded.len());
+    assert!(recorded[..original.len()] == original[..] && reader.tail() == Some(Tail::Clean));
     std::fs::remove_dir_all(&dir).unwrap();
 }

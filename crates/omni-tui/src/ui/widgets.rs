@@ -22,12 +22,14 @@ use omni_core::{BrailleCanvas, Ring};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::text::Span;
+use std::borrow::Cow;
 
 /// Reusable per-frame scratch space.
 #[derive(Debug)]
 pub struct Scratch {
-    crest: BrailleCanvas,
-    fill: BrailleCanvas,
+    pub(super) crest: BrailleCanvas,
+    pub(super) fill: BrailleCanvas,
 }
 
 impl Default for Scratch {
@@ -120,7 +122,11 @@ pub fn area_chart(
     };
     let mut prev: Option<(isize, isize)> = None;
     for x in 0..w {
-        let Some(e) = axis.dot_at(x, w).and_then(&dot) else { continue };
+        let Some(e) = axis.dot_at(x, w).and_then(&dot) else {
+            // Nothing is known here, so nothing is drawn across it either.
+            prev = None;
+            continue;
+        };
         let ((_, y), (some, mean)) = (row(e.max), row(e.mean()));
         if some {
             if style.inverted { fill.vline(x, 0, mean) } else { fill.vline(x, mean, h - 1) }
@@ -490,6 +496,30 @@ pub fn put_bold(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, colour: 
     put(buf, x, y, text, max, Style::new().fg(colour.color()).add_modifier(Modifier::BOLD))
 }
 
+/// A name in at most `room` columns: if it is longer its two ends, for names often differ only in the last word.
+///
+/// Only what is shown is measured, for a name can be as long as whoever chose it liked.
+pub fn ends(name: &str, room: usize) -> Cow<'_, str> {
+    let wide = |c: char| Span::raw(c.encode_utf8(&mut [0; 4]) as &str).width();
+    // How much of it fits, letter by letter, and how wide that is.
+    let fitting = |letters: &mut dyn Iterator<Item = char>, room: usize| {
+        let (mut bytes, mut used) = (0, 0);
+        for c in letters {
+            if used + wide(c) > room || bytes > 8 * room {
+                break;
+            }
+            (bytes, used) = (bytes + c.len_utf8(), used + wide(c));
+        }
+        (bytes, used)
+    };
+    if fitting(&mut name.chars(), room).0 == name.len() {
+        return Cow::Borrowed(name);
+    }
+    let (tail, used) = fitting(&mut name.chars().rev(), room / 2);
+    let (head, _) = fitting(&mut name.chars(), room.saturating_sub(used + 1));
+    Cow::Owned(format!("{}…{}", &name[..head], &name[name.len() - tail..]))
+}
+
 /// Writes `text` right-aligned so that it ends at column `right` (exclusive).
 pub fn put_right(buf: &mut Buffer, right: u16, y: u16, text: &str, style: Style) -> u16 {
     let w = ratatui::text::Span::raw(text).width() as u16;
@@ -511,6 +541,25 @@ mod tests {
 
     fn row(buf: &Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_long_name_keeps_both_ends() {
+        assert_eq!(ends("rustc", 5), "rustc");
+        assert_eq!(ends("Google Chrome Helper", 18), "Google C…me Helper");
+        assert_ne!(ends("Google Chrome Helper (GPU)", 18), ends("Google Chrome Helper (Renderer)", 18));
+        for name in ["크롬 도우미 프로세스 (렌더러)", "aaaaaaaaaaaaaaaaaaaaaaaa", "👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧 family"]
+        {
+            for room in 1..24 {
+                let short = ends(name, room);
+                assert!(Span::raw(&*short).width() <= room, "{short} in {room}");
+            }
+        }
+        // As fast for a book as for a word, and one without any width does not get far either.
+        for c in ["a", "\u{301}"] {
+            let book = c.repeat(4_000_000);
+            assert!((0..200).all(|_| ends(&book, 18).len() < 400));
+        }
     }
 
     #[test]

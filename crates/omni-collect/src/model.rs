@@ -118,6 +118,22 @@ pub struct ProcessKey {
     pub start_time: u64,
 }
 
+impl std::fmt::Display for ProcessKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.pid, self.start_time)
+    }
+}
+
+impl std::str::FromStr for ProcessKey {
+    type Err = std::num::ParseIntError;
+
+    /// Reads back what `Display` writes.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (pid, start_time) = text.split_once(':').unwrap_or((text, ""));
+        Ok(Self { pid: pid.parse()?, start_time: start_time.parse()? })
+    }
+}
+
 /// A mounted volume.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiskSample {
@@ -235,13 +251,14 @@ fn pct(part: u64, whole: u64) -> f64 {
 /// Rounds a percentage to the model's 0.01 % resolution.
 #[must_use]
 pub fn quantize_pct(v: f32) -> f32 {
-    if v.is_finite() { (v.clamp(0.0, 1e7) * 100.0).round() / 100.0 } else { 0.0 }
+    // Plus nothing: that makes a negative zero, which no recording knows, an ordinary one.
+    if v.is_finite() { (v.clamp(0.0, 1e7) * 100.0).round() / 100.0 + 0.0 } else { 0.0 }
 }
 
 /// Rounds a temperature to the model's 0.1 °C resolution.
 #[must_use]
 pub fn quantize_celsius(v: f32) -> f32 {
-    if v.is_finite() { (v * 10.0).round() / 10.0 } else { 0.0 }
+    if v.is_finite() { (v * 10.0).round() / 10.0 + 0.0 } else { 0.0 }
 }
 
 /// Rounds a load average to 0.01.
@@ -249,12 +266,23 @@ pub fn quantize_celsius(v: f32) -> f32 {
 pub fn quantize_load(v: f64) -> f32 {
     // Computed in f32 so that decoding (`n as f32 / 100.0`) is bit-identical.
     let v = v as f32;
-    if v.is_finite() { (v.clamp(0.0, 1e6) * 100.0).round() / 100.0 } else { 0.0 }
+    if v.is_finite() { (v.clamp(0.0, 1e6) * 100.0).round() / 100.0 + 0.0 } else { 0.0 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_are_kept_as_finely_as_promised() {
+        assert_eq!([12.346, 1234.56, 99.994, 1e9].map(quantize_pct), [12.35, 1234.56, 99.99, 1e7]);
+        assert_eq!([45.67, -3.21, 0.04].map(quantize_celsius), [45.7, -3.2, 0.0]);
+        assert_eq!([1.234, 0.006, 2e6].map(quantize_load), [1.23, 0.01, 1e6]);
+        // Nothing is nothing, with or without a sign.
+        for zero in [quantize_pct(-0.0), quantize_celsius(-0.04), quantize_load(-0.0)] {
+            assert_eq!(zero.to_bits(), 0);
+        }
+    }
 
     #[test]
     fn quantisation_is_idempotent() {

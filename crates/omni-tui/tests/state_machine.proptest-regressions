@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 800ac3a4d0d7a4266be2a08e67612fa114e163e5141eeabaaa6748ae956ba06b # shrinks to seed = 0, history = 4, actions = [Key(Char('j'), KeyModifiers(0x0))]
+cc df739b1a6fa793447e4fb5e318251e30002891c52cbc451b3581241602f08ecd # shrinks to seed = 0, history = 4, fates = [Back(1), Act(Key(Char('2'), KeyModifiers(0x0))), Round([false, true, false]), Act(Key(Char(' '), KeyModifiers(0x0))), Act(Key(Char('M'), KeyModifiers(0x0))), Back(0), Act(Key(Char('1'), KeyModifiers(0x0))), Round([false, true, false]), Act(Key(Tab, KeyModifiers(0x0)))]

@@ -4,6 +4,9 @@ This is the specification behind the [format section of the README](../README.md
 the complete [field reference](#field-reference), one real file walked through byte by byte and the
 decoder's validation rules in the order it applies them.
 
+There are two versions. They share the signature and the header; [version 2](#version-2), which omni writes,
+has its own section, and everything else here is about version 1, which omni still reads.
+
 ## Field reference
 
 All integers except the version byte, the tag bytes and the CRCs are LEB128 varints: `uvarint` is
@@ -18,11 +21,11 @@ temperatures in tenths, load averages in hundredths ([Quantised at the source](.
 | Offset (size) | Field | Value |
 |---|---|---|
 | 0 (8) | signature | `4F4D 4E49`<br>`8952 4543`<br><sub>"OMNI\x89REC"</sub> |
-| 8 (1) | version | `01` |
+| 8 (1) | version | `01` or `02` |
 | 9 (varint) | header length _L_ |  |
 | … (_L_) | header payload | see below |
 | … (4) | CRC-32 of the header payload | little-endian |
-| … | frames | `uvarint len`<br>`‖ payload ‖ crc32`<br>until end of file |
+| … | frames | version 1: `uvarint len`<br>`‖ payload ‖ crc32`<br>until end of file |
 
 ### Header payload
 
@@ -88,12 +91,82 @@ a full record (its _no_ branch: new, or with a changed start time, parent or nam
 [Checking the specification](#checking-the-specification) decodes real files from these tables alone. The script does not handle a file cut
 off mid-frame; the inspect summary reports those as truncated.
 
+## Version 2
+
+A file of version 2 has the version byte `02`. After the header come frames of two kinds:
+
+| Frame | Bytes |
+|---|---|
+| key | `00 89 4B 45 59` ‖ timestamp_ms, 8 bytes little-endian ‖ `uvarint len + 1` ‖ coded sample ‖ CRC-32 of the time and the coded sample |
+| other | `uvarint len + 1` ‖ coded sample ‖ CRC-32 of the coded sample |
+
+The first frame is a key frame, and then every 600th. A length is stored plus one, so no other frame begins with
+`00`. At a key frame the model below, its table of strings and the sample before are forgotten. A reader may begin
+at any key frame; the time in front lets it find the right one without decoding.
+
+### The coder
+
+A coded sample is one number between two bounds, narrowed by one binary decision after another. `low` starts at 0 and
+`high` at 2³² − 1. A decision whose answer is _yes_ with probability _one_ / 65536 (1 to 65535) divides the range at
+
+```math
+\mathrm{mid} = \mathrm{low} + \left\lfloor \frac{(\mathrm{high} - \mathrm{low}) \cdot \mathrm{one}}{65536} \right\rfloor
+```
+
+_yes_ sets `high = mid`, _no_ sets `low = mid + 1`. While the first bytes of the two are equal, that byte is written and
+shifted out, zeros following in `low` and ones in `high`. At the end one more byte is written, the first byte of `low` plus
+one, unless `low` is zero. A reader takes missing bytes for zeros; more than four of them mean damage.
+
+### The probabilities
+
+Each decision has a _kind_, which selects six weights, and six contexts, each hashed to one of 2¹⁸ memories. A memory
+holds a probability of 22 bits and a count of up to 30 sightings; the logits of the six are added up with the weights, and
+the sum gives _one_. After the decision each memory moves towards the answer by 1 / (count + 1.6) of the way, and each
+weight by the product of the error and its logit. All of it is integer arithmetic.
+[`Predictor`](../crates/omni-core/src/entropy.rs) is the reference for the exact scales, the tables and how a number is
+split into decisions: first how many bits it has, then the bits.
+
+### The fields
+
+[`Learner::walk`](../crates/omni-collect/src/learned.rs) is the reference for the order of the fields and for the contexts of
+each decision. In outline:
+
+1. time, uptime and duration of the sample, each against the step before;
+2. the cores, the total and the three loads, in hundredths, each against the sample before;
+3. memory, swap and the network's rates and totals;
+4. disks and sensors: their number, then each one against the one that was in its place;
+5. the largest power of two, at most 2²⁰, that divides every process's memory;
+6. for every process of the sample before, by PID: whether it still runs; if so, whether nothing about it changed, and
+   otherwise its parent, CPU, memory and state;
+7. the number of new processes, then each with its PID, parent, name, start time, CPU, memory and state.
+
+A string is the number it has in the table of strings, or the table's length followed by its letters.
+
+This section is no substitute for the source: a decoder needs every context exactly as it is there. No independent
+decoder of version 2 has been written. What the format promises is held by tests instead: the bytes of a session are
+pinned (`the_second_version_is_what_it_was`), so neither the model nor the coder can change without a new version.
+
+### Damage in version 2
+
+A frame is damaged if its bytes run out, its checksum is wrong, the coded sample ends too early or too late, or a
+decoded value is impossible: more than 2¹⁸ of anything, text that is not UTF-8, a PID out of order or beyond 32 bits. The
+reader then looks for the mark of a key frame whose checksum is right, notes a hole and goes on there. If there is none, the
+file ends as `Truncated` or `Corrupt`. The search looks through at most eight times the length of the file, so a file made of
+false marks costs no more than that.
+
+### Over a pipe
+
+`omni --pipe` writes the same bytes to its standard output, one frame for every byte that comes in on standard input, whatever
+that byte is ([Several machines](../README.md#several-machines)). There is nothing else in either direction. A reader that
+follows a stream cannot look ahead: it takes a frame as soon as all of it is there, and gives the line up at the first damage
+instead of looking for the next key frame.
+
 ## The example file
 
 The file is a two-sample recording of the demo machine:
 
 ```sh
-cargo run --release -p omni-collect --example synth -- two.omni 2 42
+cargo run --release -p omni-collect --example synth -- two.omni 2 42 1
 # two.omni: 2 frames, 1436 bytes (718 B/frame)
 ```
 
@@ -161,9 +234,9 @@ name and value and is about four times larger.
 ## The decoder's checks, in order
 
 1. The file is at least 9 bytes long and starts with the magic; otherwise `NotARecording`.
-2. The version byte is 1; otherwise `UnsupportedVersion`.
+2. The version byte is 1 or 2; otherwise `UnsupportedVersion`.
 3. The header frame's length fits in the file, its CRC matches and it decodes; otherwise `Header`.
-4. For each frame: a length varint, that many payload bytes and four CRC bytes must be present
+4. For each frame of version 1 (for version 2 see [there](#damage-in-version-2)): a length varint, that many payload bytes and four CRC bytes must be present
    (otherwise the tail is `Truncated`), and the CRC must match (otherwise `Corrupt(Checksum)`).
 5. Inside the payload:
    - no varint may exceed 64 bits;
@@ -176,8 +249,8 @@ name and value and is about four times larger.
      arithmetic), while 64-bit counters wrap exactly as the encoder wrapped them;
    - the payload must end exactly after its last field.
 
-   Any failure here is `Corrupt(Decode)`, except that running out of bytes is reported as
-   `Truncated` (see [Known limits](../README.md#known-limits)).
+   Any failure here is `Corrupt(Decode)`, running out of bytes too: the frame is all there, so nobody cut
+   it short.
 6. Every frame before the first failure has already been yielded.
 
 The reader checks every count against the bytes that remain before it allocates anything (`Reader::len` requires a minimum size per element).

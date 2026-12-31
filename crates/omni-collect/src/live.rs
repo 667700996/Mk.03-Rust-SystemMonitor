@@ -1,20 +1,36 @@
 //! Real measurements of the local machine via [`sysinfo`].
 
+use crate::hold::{HoldError, Warden};
 use crate::model::{
     CpuSample, DiskSample, HostInfo, MemorySample, NetworkSample, ProcState, ProcessKey, ProcessSample, SensorSample,
-    Snapshot,
-    quantize_celsius, quantize_load, quantize_pct,
+    Snapshot, quantize_celsius, quantize_load, quantize_pct,
 };
-use crate::hold::{HoldError, Warden};
 use crate::source::{Interner, Source, SourceKind};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{Components, Disks, Networks, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 /// Process tables, disks and sensors are expensive to enumerate (hundreds of
 /// syscalls); they are refreshed at most this often, while CPU, memory and
-/// network — which are cheap — follow the requested interval exactly.
+/// network — which are cheap — follow the requested interval exactly. A
+/// sample may come a sixteenth early, to make up for one that came late.
 const SLOW_REFRESH: Duration = Duration::from_millis(900);
+
+/// The CPU time of a process as `sysinfo` reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spent {
+    total_ms: u64,
+    cpu: f32,
+}
+
+impl Spent {
+    /// The usage since `before`. On macOS `sysinfo` leaves the old figure standing when a process
+    /// has not run at all in the meantime; it is known by the time spent, which stands still too.
+    fn since(self, before: Option<&Self>) -> f32 {
+        if before == Some(&self) { 0.0 } else { self.cpu }
+    }
+}
 
 /// Samples the machine omni runs on.
 pub struct LiveSource {
@@ -30,6 +46,8 @@ pub struct LiveSource {
     /// The program that can be a warden, and the one that is.
     guard: Option<PathBuf>,
     warden: Option<Warden>,
+    /// What every process had spent at the last slow refresh.
+    spent: HashMap<ProcessKey, Spent>,
     // Cached outputs of the slow refreshes.
     processes: Vec<ProcessSample>,
     disk_samples: Vec<DiskSample>,
@@ -71,6 +89,7 @@ impl LiveSource {
             samples: 0,
             guard: None,
             warden: None,
+            spent: HashMap::new(),
             processes: Vec::new(),
             disk_samples: Vec::new(),
             sensor_samples: Vec::new(),
@@ -85,6 +104,8 @@ impl LiveSource {
     }
 
     fn refresh_slow(&mut self) {
+        // Counted from its beginning: it takes a tenth of a second itself, which would make the next one late.
+        self.last_slow = Some(Instant::now());
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -94,6 +115,8 @@ impl LiveSource {
         self.components.refresh(true);
 
         let interner = &mut self.interner;
+        let held = self.warden.as_ref().map_or(&[][..], Warden::held);
+        let before = std::mem::take(&mut self.spent);
         self.processes.clear();
         self.processes.extend(
             self.sys
@@ -101,14 +124,21 @@ impl LiveSource {
                 .values()
                 // On Linux, threads are listed as tasks; they would double count.
                 .filter(|p| p.thread_kind().is_none())
-                .map(|p| ProcessSample {
-                    pid: p.pid().as_u32(),
-                    parent: p.parent().map(sysinfo::Pid::as_u32),
-                    name: interner.intern(&p.name().to_string_lossy()),
-                    cpu: quantize_pct(p.cpu_usage()),
-                    memory: p.memory(),
-                    start_time: p.start_time(),
-                    state: map_state(p.status()),
+                .map(|p| {
+                    let key = ProcessKey { pid: p.pid().as_u32(), start_time: p.start_time() };
+                    let spent = Spent { total_ms: p.accumulated_cpu_time(), cpu: p.cpu_usage() };
+                    let cpu = spent.since(before.get(&key));
+                    self.spent.insert(key, spent);
+                    ProcessSample {
+                        pid: key.pid,
+                        parent: p.parent().map(sysinfo::Pid::as_u32),
+                        name: interner.intern(&p.name().to_string_lossy()),
+                        cpu: quantize_pct(cpu),
+                        memory: p.memory(),
+                        start_time: key.start_time,
+                        // sysinfo does not see on every platform that a process was stopped.
+                        state: if held.contains(&key) { ProcState::Stopped } else { map_state(p.status()) },
+                    }
                 }),
         );
         self.processes.sort_unstable_by_key(|p| p.pid);
@@ -139,7 +169,6 @@ impl LiveSource {
         if self.interner.len() > 4 * (self.processes.len() + 64) {
             self.interner.collect_garbage();
         }
-        self.last_slow = Some(Instant::now());
     }
 }
 
@@ -178,7 +207,7 @@ impl Source for LiveSource {
         let net_elapsed = self.last_net.elapsed();
         self.last_net = Instant::now();
 
-        if self.last_slow.is_none_or(|t| t.elapsed() >= SLOW_REFRESH) {
+        if self.last_slow.is_none_or(|t| t.elapsed() >= SLOW_REFRESH - SLOW_REFRESH / 16) {
             self.refresh_slow();
         }
 
@@ -188,6 +217,8 @@ impl Source for LiveSource {
             (acc.0 + n.received(), acc.1 + n.transmitted(), acc.2 + n.total_received(), acc.3 + n.total_transmitted())
         });
         let load = System::load_average();
+        // Both at once: whoever asked for this from afar can tell from them when it was begun.
+        let collect_us = started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         let timestamp_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         self.samples += 1;
 
@@ -215,7 +246,7 @@ impl Source for LiveSource {
             disks: self.disk_samples.clone(),
             sensors: self.sensor_samples.clone(),
             processes: self.processes.clone(),
-            collect_us: started.elapsed().as_micros().min(u128::from(u32::MAX)) as u32,
+            collect_us,
         })
     }
 
@@ -247,6 +278,16 @@ impl Source for LiveSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_has_not_run_uses_nothing() {
+        let busy = Spent { total_ms: 1_200, cpu: 31.5 };
+        assert_eq!(busy.since(None), 31.5);
+        assert_eq!(busy.since(Some(&Spent { total_ms: 900, cpu: 31.5 })), 31.5, "steady work is work");
+        assert_eq!(busy.since(Some(&busy)), 0.0);
+        let hardly = Spent { cpu: 0.02, ..busy };
+        assert_eq!(hardly.since(Some(&busy)), 0.02, "less than a millisecond");
+    }
 
     #[test]
     fn rates_use_elapsed_time() {

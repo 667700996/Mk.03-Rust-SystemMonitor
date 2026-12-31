@@ -53,6 +53,8 @@ pub enum SourceKind {
     Synthetic,
     /// A recorded session being played back.
     Replay,
+    /// Real measurements that another process takes, on another machine most of the time.
+    Remote,
 }
 
 impl SourceKind {
@@ -63,6 +65,7 @@ impl SourceKind {
             Self::Live => "LIVE",
             Self::Synthetic => "DEMO",
             Self::Replay => "REPLAY",
+            Self::Remote => "REMOTE",
         }
     }
 }

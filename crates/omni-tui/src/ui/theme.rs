@@ -193,6 +193,20 @@ impl Theme {
         vec![Self::nebula(), Self::aurora(), Self::ember(), Self::paper()]
     }
 
+    /// Whether it is dark writing on a light ground.
+    pub(super) fn is_light(&self) -> bool {
+        Oklab::from(self.surface).l > 0.5
+    }
+
+    /// A background for things that are told apart by number only: as light as the panels ask for, each hue as far
+    /// from the ones before as the golden angle can take it.
+    #[must_use]
+    pub fn tint(&self, n: usize) -> Rgb {
+        let (l, chroma) = if self.is_light() { (0.87, 0.07) } else { (0.38, 0.085) };
+        let angle = (n as f64 * 137.507_764 + 250.0).to_radians();
+        Oklab { l, a: chroma * angle.cos(), b: chroma * angle.sin() }.into()
+    }
+
     /// Looks a built-in theme up by (case-insensitive) name.
     #[must_use]
     pub fn by_name(name: &str) -> Option<Self> {
@@ -358,8 +372,10 @@ impl ColorDepth {
         }
     }
 
-    /// Rewrites every RGB colour in `buf`, drawn with `theme`, for this depth.
+    /// Makes `buf`, drawn with `theme`, fit for a terminal of this depth: every RGB colour is rewritten, and whatever
+    /// a terminal would obey instead of showing it is taken out.
     pub fn apply(self, buf: &mut Buffer, theme: &Theme) {
+        disarm(buf);
         match self {
             Self::TrueColor => {}
             Self::Ansi256 => {
@@ -392,6 +408,19 @@ impl ColorDepth {
     #[must_use]
     pub fn track(self, colour: Rgb) -> Option<Rgb> {
         (self != Self::Monochrome).then_some(colour)
+    }
+}
+
+/// Takes out what a terminal would obey instead of showing it: control characters, and marks that turn the direction
+/// of writing around. Names of programs and machines come from elsewhere, and anything may be in them.
+fn disarm(buf: &mut Buffer) {
+    let obeyed = |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    for cell in &mut buf.content {
+        // Nearly every cell holds one printable letter or one sign of ours.
+        if cell.symbol().chars().any(obeyed) {
+            let rest: String = cell.symbol().chars().filter(|c| !obeyed(*c)).collect();
+            cell.set_symbol(if rest.is_empty() { " " } else { &rest });
+        }
     }
 }
 
@@ -459,6 +488,30 @@ mod tests {
         assert_eq!(to_ansi256(Rgb(255, 255, 255)), 231);
         assert_eq!(to_ansi256(Rgb(255, 0, 0)), 196);
         assert_eq!(to_ansi256(Rgb(128, 128, 128)), 244);
+        // What the palette has is found, and beyond its greys there is white.
+        assert_eq!(to_ansi256(Rgb(95, 135, 175)), 16 + 36 + 12 + 3);
+        assert_eq!((to_ansi256(Rgb(238, 238, 238)), to_ansi256(Rgb(17, 17, 17))), (255, 232));
+        assert_eq!((to_ansi256(Rgb(252, 252, 252)), to_ansi256(Rgb(248, 248, 248))), (231, 231));
+    }
+
+    #[test]
+    fn a_terminal_of_256_colours_is_sent_no_others() {
+        let theme = Theme::nebula();
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 3, 1));
+        buf.set_string(0, 0, "abc", ratatui::style::Style::new().fg(theme.accent.color()).bg(theme.bg.color()));
+        ColorDepth::Ansi256.apply(&mut buf, &theme);
+        let (fg, bg) = (Color::Indexed(to_ansi256(theme.accent)), Color::Indexed(to_ansi256(theme.bg)));
+        assert!(buf.content.iter().all(|c| c.fg == fg && c.bg == bg));
+    }
+
+    #[test]
+    fn a_gradient_is_even_to_the_eye() {
+        let g = Gradient::new(&[Rgb::hex(0x0000FF), Rgb::hex(0xFFFF00)]);
+        let light = |at: f64| Oklab::from(g.at(at)).l;
+        let (dark, bright) = (light(0.0), light(1.0));
+        for at in [0.25, 0.5, 0.75] {
+            assert!((light(at) - dark - (bright - dark) * at).abs() < 0.01, "at {at}");
+        }
     }
 
     #[test]
@@ -478,5 +531,23 @@ mod tests {
         dedup.dedup();
         assert_eq!(names, dedup);
         assert!(Theme::by_name("NEBULA").is_some());
+    }
+
+    #[test]
+    fn text_can_be_read_on_every_tint_and_neighbours_differ() {
+        let light = |c: Rgb| {
+            let [r, g, b] = [c.0, c.1, c.2].map(srgb_to_linear);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        for theme in Theme::all() {
+            for n in 0..64 {
+                let tint = theme.tint(n);
+                let (a, b) = (light(theme.text) + 0.05, light(tint) + 0.05);
+                let ratio = a.max(b) / a.min(b);
+                assert!(ratio >= 4.5, "{} {n}: {ratio:.2}", theme.name);
+                let (x, y) = (Oklab::from(tint), Oklab::from(theme.tint(n + 1)));
+                assert!((x.a - y.a).hypot(x.b - y.b) > 0.1, "{} {n}: {tint:?}", theme.name);
+            }
+        }
     }
 }

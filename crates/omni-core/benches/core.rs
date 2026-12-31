@@ -3,6 +3,7 @@
 #![allow(missing_docs)]
 
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use omni_core::trial::judge;
 use omni_core::{
     AnalogSearch, BrailleCanvas, Forecaster, FuzzyMatcher, Law, P2Quantile, Pcg32, Ring, SlidingMax, SpikeDetector,
     Welford,
@@ -104,6 +105,18 @@ fn law(c: &mut Criterion) {
     g.finish();
 }
 
+fn trial(c: &mut Criterion) {
+    let mut g = c.benchmark_group("trial");
+    let mut rng = Pcg32::new(7, 7);
+    for outcomes in [25, 105] {
+        let pairs: Vec<Vec<f64>> = (0..outcomes).map(|_| (0..10).map(|_| rng.next_f64() - 0.4).collect()).collect();
+        g.bench_with_input(BenchmarkId::new("judge_10_pairs", outcomes), &pairs, |b, pairs| {
+            b.iter(|| judge(black_box(pairs), 0.05).len());
+        });
+    }
+    g.finish();
+}
+
 fn fuzzy(c: &mut Criterion) {
     let mut g = c.benchmark_group("fuzzy");
     let corpus: Vec<String> = (0..1000).map(|i| format!("{}-{i}", NAMES[i % NAMES.len()])).collect();
@@ -143,5 +156,5 @@ fn braille(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, stream, forecast, law, fuzzy, braille);
+criterion_group!(benches, stream, forecast, law, trial, fuzzy, braille);
 criterion_main!(benches);

@@ -59,9 +59,13 @@ strip = true
 debug = true
 strip = false
 
-# The forecaster does a few hundred thousand integer steps per sample. Debug
-# builds and tests keep their checks but not that slowness.
+# The forecaster does a few hundred thousand integer steps per sample, and the
+# learnt codec some thousand per snapshot. Debug builds and tests keep their
+# checks but not that slowness.
 [profile.dev.package.omni-core]
+opt-level = 2
+
+[profile.dev.package.omni-collect]
 opt-level = 2
 
 # Optimised, but with every check a debug build has: for long randomised runs

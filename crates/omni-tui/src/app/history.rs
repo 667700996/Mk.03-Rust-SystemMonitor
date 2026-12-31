@@ -172,16 +172,10 @@ pub struct History {
     pub cpu: Series,
     /// Memory used, percent.
     pub mem: Series,
-    /// Swap used, percent.
-    pub swap: Series,
     /// Receive rate, bytes/s.
     pub rx: Series,
     /// Transmit rate, bytes/s.
     pub tx: Series,
-    /// Hottest sensor, °C.
-    pub temp: Series,
-    /// Collector cost, microseconds.
-    pub collect: Series,
     cores: Vec<Ring<f32>>,
     /// Global sequence number corresponding to the core rings' sequence 0
     /// (the rings restart when the core count changes).
@@ -204,11 +198,8 @@ impl History {
             loads: Pyramid::new(DOTS),
             cpu: Series::new(capacity),
             mem: Series::new(capacity),
-            swap: Series::new(capacity),
             rx: Series::new(capacity),
             tx: Series::new(capacity),
-            temp: Series::new(capacity),
-            collect: Series::new(capacity),
             cores: Vec::new(),
             core_base: 0,
             traces: HashMap::new(),
@@ -228,13 +219,10 @@ impl History {
         let s = &*snapshot;
         self.cpu.push(f64::from(s.cpu.total));
         self.mem.push(s.memory.used_pct());
-        self.swap.push(s.memory.swap_pct());
         self.rx.push(s.network.rx_rate as f64);
         self.tx.push(s.network.tx_rate as f64);
-        self.temp.push(s.max_temperature().map_or(f64::NAN, f64::from));
-        self.collect.push(f64::from(s.collect_us));
         let step = self.latest().map_or(0, |last| s.timestamp_ms.saturating_sub(last.timestamp_ms));
-        let elapsed = self.elapsed.latest().map_or(0, |before| before + step);
+        let elapsed = self.elapsed.latest().map_or(0, |before| before.saturating_add(step));
         self.elapsed.push(elapsed);
         self.starts.push(Start(elapsed));
         self.loads.push(Loads(s.cpu.per_core.clone().into(), 1));

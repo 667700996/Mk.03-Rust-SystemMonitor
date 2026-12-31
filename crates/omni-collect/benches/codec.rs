@@ -1,39 +1,27 @@
-//! Throughput of the `.omni` codec on a realistic synthetic session.
+//! Throughput of both versions of the `.omni` codec on a realistic synthetic session.
 #![allow(missing_docs)]
 
 use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
-use omni_collect::recording::{Decoder, Encoder, encode_all};
+use omni_collect::recording::{encode_all, encode_first_version};
 use omni_collect::{RecordingReader, Source, SyntheticSource};
 
 fn codec(c: &mut Criterion) {
     let mut source = SyntheticSource::new(42);
     let frames: Vec<_> = (0..600).map(|_| source.sample().unwrap()).collect();
-    let bytes = encode_all(source.host(), &frames);
 
     let mut g = c.benchmark_group("omni_codec");
     g.throughput(Throughput::Elements(frames.len() as u64));
-    g.bench_function("encode_600_frames", |b| {
-        let mut out = Vec::with_capacity(1 << 20);
-        b.iter(|| {
-            let mut enc = Encoder::new();
-            out.clear();
-            for f in &frames {
-                enc.encode(black_box(f), &mut out);
-            }
-            out.len()
+    for (version, encode) in [(1, encode_first_version as fn(&_, &[_]) -> Vec<u8>), (2, encode_all)] {
+        let bytes = encode(source.host(), &frames);
+        g.bench_function(format!("encode_600_frames_v{version}"), |b| {
+            b.iter(|| encode(source.host(), black_box(&frames)));
         });
-    });
-    g.bench_function("decode_600_frames", |b| {
-        b.iter(|| RecordingReader::new(black_box(bytes.clone())).unwrap().count());
-    });
+        g.bench_function(format!("decode_600_frames_v{version}"), |b| {
+            b.iter(|| RecordingReader::new(black_box(bytes.clone())).unwrap().count());
+        });
+        println!("version {version}: {} frames → {} bytes", frames.len(), bytes.len());
+    }
     g.finish();
-    let _ = Decoder::new();
-    println!(
-        "omni codec: {} frames → {} bytes ({:.0} B/frame)",
-        frames.len(),
-        bytes.len(),
-        bytes.len() as f64 / frames.len() as f64
-    );
 }
 
 criterion_group!(benches, codec);

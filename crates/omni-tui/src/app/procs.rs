@@ -140,11 +140,6 @@ impl ProcessView {
         self.query = query;
     }
 
-    /// The matcher for the active query (for highlighting).
-    pub fn matcher(&mut self) -> &mut FuzzyMatcher {
-        &mut self.matcher
-    }
-
     /// Visible rows.
     #[must_use]
     pub fn rows(&self) -> &[Row] {
@@ -191,6 +186,11 @@ impl ProcessView {
         let index = index.min(self.rows.len() - 1);
         self.selected_index = index;
         self.selected = Some(snapshot.processes[self.rows[index].index as usize].key());
+    }
+
+    /// Selects the process `key`; the next [`rebuild`](Self::rebuild) finds its row.
+    pub fn select(&mut self, key: ProcessKey) {
+        self.selected = Some(key);
     }
 
     /// Moves the selection by `delta` rows.

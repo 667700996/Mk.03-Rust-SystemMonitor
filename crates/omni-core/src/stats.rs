@@ -316,6 +316,26 @@ mod tests {
             prop_assert_eq!(merged.max(), all.max());
         }
 
+        /// A sum over all that was seen, each weighed by how long ago it was.
+        #[test]
+        fn ewm_stats_are_a_weighted_mean_and_variance(
+            xs in proptest::collection::vec(-1e3f64..1e3, 1..120), span in 1u32..50
+        ) {
+            let (mut stats, mut average) = (EwmStats::with_span(span), Ewma::with_span(span));
+            for &x in &xs {
+                stats.push(x);
+                average.push(x);
+            }
+            let alpha = 2.0 / (f64::from(span) + 1.0);
+            let ago = |i: usize| (0..xs.len() - 1 - i).fold(1.0, |w, _| w * (1.0 - alpha));
+            let weight = |i: usize| ago(i) * if i == 0 { 1.0 } else { alpha };
+            let mean: f64 = xs.iter().enumerate().map(|(i, x)| weight(i) * x).sum();
+            let var: f64 = xs.iter().enumerate().map(|(i, x)| weight(i) * (x - mean) * (x - mean)).sum();
+            prop_assert!((stats.mean().unwrap() - mean).abs() < 1e-8);
+            prop_assert!((average.get().unwrap() - mean).abs() < 1e-8);
+            prop_assert!((stats.variance().unwrap() - var).abs() < 1e-7 * var.max(1.0));
+        }
+
         #[test]
         fn ewma_stays_within_observed_range(xs in proptest::collection::vec(-1e3f64..1e3, 1..200), span in 1u32..50) {
             let mut e = Ewma::with_span(span);

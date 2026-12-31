@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [decode_recording, fuzzy_match, law, varint]
+        target: [decode_recording, fuzzy_match, law, learned, varint]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

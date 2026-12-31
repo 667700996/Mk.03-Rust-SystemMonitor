@@ -1,8 +1,9 @@
 //! The experiment: what it is about to do, how far it is, and what it found.
 
+use super::overlay::centered;
 use super::theme::{Rgb, Theme};
 use super::widgets::{TimeAxis, put, put_bold, put_right};
-use super::{age_label, centered, panel, style, title};
+use super::{panel, span, style, title};
 use crate::app::experiment::{Experiment, Findings, MISS, PAIRS, State, Subject, is_real};
 use crate::app::{Model, fmt_interval};
 use omni_core::fmt::{Bytes, Rate};
@@ -86,16 +87,35 @@ impl Scale {
         for x in from..=to {
             let cap = match (x == from, x == to) {
                 (true, true) => "─",
-                (true, _) => if low.is_ok() { "├" } else { "‹" },
-                (_, true) => if high.is_ok() { "┤" } else { "›" },
+                (true, _) => {
+                    if low.is_ok() {
+                        "├"
+                    } else {
+                        "‹"
+                    }
+                }
+                (_, true) => {
+                    if high.is_ok() {
+                        "┤"
+                    } else {
+                        "›"
+                    }
+                }
                 _ => "─",
             };
             put(buf, x, y, cap, 1, style(tone));
         }
         if let Ok(x) = self.column(e.mean) {
-            put_bold(buf, x, y, "●", 1, tone);
+            // Hollow where nothing is shown, for whoever sees no colours.
+            put_bold(buf, x, y, if is_real(e) { "●" } else { "○" }, 1, tone);
         }
     }
+}
+
+/// One effect on a scale of its own.
+#[cfg(test)]
+pub(super) fn draw_effect(buf: &mut Buffer, width: u16, e: &Effect, theme: &Theme) {
+    Scale::new([e.low, e.high].into_iter(), 0, width).interval(buf, 0, e, theme.warn, theme);
 }
 
 fn signed(v: f64) -> String {
@@ -110,20 +130,28 @@ pub(super) fn draw_experiment(buf: &mut Buffer, area: Rect, model: &Model, exper
     let about = Span::styled(subject.name.to_string(), style(theme.text).add_modifier(Modifier::BOLD));
     let what = Span::styled(format!(" ({})", subject.key.pid), style(theme.muted));
     let inner = panel(buf, area, theme, title("EXPERIMENT", theme.accent, vec![about, what]), None);
-    if inner.height < 4 || inner.width < 30 {
-        return;
-    }
     let mut y = inner.y;
     let (stretches, paused) = experiment.progress();
     let status = match experiment.state() {
         State::Running => {
             let left = experiment.left() * model.history.pace_ms().unwrap_or(1_000);
-            format!("{} · {} left", if paused { "paused" } else { "running" }, age_label(left.next_multiple_of(1_000)))
+            format!("{} · {} left", if paused { "paused" } else { "running" }, span(left.next_multiple_of(1_000)))
         }
         State::Done(_) => "E hides this".to_owned(),
         State::Ended(_) => "given up".to_owned(),
     };
     let tone = if paused { theme.accent } else { theme.text_dim };
+    if inner.height < 4 || inner.width < 30 {
+        let text = match experiment.state() {
+            State::Running => status,
+            State::Done(found) => format!("{} {}", subject.name, found.verdict()),
+            State::Ended(why) => format!("given up: {why}"),
+        };
+        for (y, line) in (inner.y..inner.bottom()).zip(wrap(&text, inner.width)) {
+            put(buf, inner.x, y, &line, inner.width, style(theme.text));
+        }
+        return;
+    }
     let right = put_right(buf, inner.right(), y, &status, style(tone));
     // What the coins have not decided yet nobody needs to know.
     let mut x = inner.x;
@@ -136,7 +164,8 @@ pub(super) fn draw_experiment(buf: &mut Buffer, area: Rect, model: &Model, exper
                 None => ("·", theme.muted),
             };
             if x + 1 < right {
-                let bold = if half + 1 == stretches && experiment.is_running() { Modifier::BOLD } else { Modifier::empty() };
+                let bold =
+                    if half + 1 == stretches && experiment.is_running() { Modifier::BOLD } else { Modifier::empty() };
                 put(buf, x, y, mark, 1, style(tone).add_modifier(bold));
             }
             x += 1;
@@ -145,8 +174,12 @@ pub(super) fn draw_experiment(buf: &mut Buffer, area: Rect, model: &Model, exper
     }
     y += 1;
     match experiment.state() {
-        State::Running => draw_pairs(buf, Rect { y: y + 1, height: inner.bottom() - y - 1, ..inner }, experiment, theme),
-        State::Done(found) => draw_findings(buf, Rect { y, height: inner.bottom() - y, ..inner }, subject, found, theme),
+        State::Running => {
+            draw_pairs(buf, Rect { y: y + 1, height: inner.bottom() - y - 1, ..inner }, experiment, theme);
+        }
+        State::Done(found) => {
+            draw_findings(buf, Rect { y, height: inner.bottom() - y, ..inner }, subject, found, theme);
+        }
         State::Ended(why) => {
             put(buf, inner.x, y + 1, why, inner.width, style(theme.warn));
             put(buf, inner.x, y + 2, "no verdict without all pairs", inner.width, style(theme.muted));
@@ -195,19 +228,25 @@ fn draw_findings(buf: &mut Buffer, inner: Rect, subject: &Subject, found: &Findi
     let roomy = inner.height >= 9;
     if roomy {
         put(buf, inner.x, y, "% OF A CORE", name_w, style(theme.muted));
-        put(buf, scale_x, y, "WITH IT − WITHOUT", inner.right().saturating_sub(scale_x), style(theme.muted));
+        let room = inner.right().saturating_sub(scale_x);
+        let head = if room < 17 { "DIFFERENCE" } else { "WITH IT − WITHOUT" };
+        put(buf, scale_x, y, head, room, style(theme.muted));
         y += 1;
     }
 
-    let named = [("itself", &found.own), ("all others", &found.others), ("whole machine", &found.machine)];
-    let moved = found.moved.iter().map(|(name, e)| (&**name, e));
+    // First itself, then what it moves, and last what may be weather.
+    let sums = [("all others", &found.others), ("whole machine", &found.machine)];
+    let mut list = vec![("itself", &found.own)];
+    list.extend(sums.iter().filter(|(_, e)| is_real(e)));
+    list.extend(found.moved.iter().map(|(name, e)| (&**name, e)));
     // Where nothing is shown, the interval may be wide: it runs off the scale.
-    let clear = named.iter().map(|(_, e)| *e).chain(found.moved.iter().map(|(_, e)| e));
-    let ends = clear.filter(|e| e.p <= MISS).flat_map(|e| [e.low, e.high]).chain([found.others.mean, found.machine.mean]);
+    let ends: Vec<f64> = list.iter().flat_map(|(_, e)| [e.low, e.high]).collect();
+    let ends = ends.into_iter();
+    list.extend(sums.iter().filter(|(_, e)| !is_real(e)));
     let scale = Scale::new(ends, scale_x, inner.right().saturating_sub(scale_x));
     let note_y = inner.bottom() - u16::from(roomy);
-    let total = named.len() + found.moved.len();
-    for ((name, e), row) in named.into_iter().chain(moved).zip(0usize..) {
+    let total = list.len();
+    for ((name, e), row) in list.into_iter().zip(0usize..) {
         if y >= note_y {
             break;
         }
@@ -228,13 +267,14 @@ fn draw_findings(buf: &mut Buffer, inner: Rect, subject: &Subject, found: &Findi
         scale.interval(buf, y, e, tone, theme);
         y += 1;
     }
-    for text in rest(found) {
+    let late = found.catches_up().map(|_| "It may be catching up: it moves less when left alone.".to_owned());
+    for text in rest(found).chain(late) {
         if y < note_y {
             put(buf, inner.x, y, &text, inner.width, style(theme.text));
             y += 1;
         }
     }
-    let note = format!("{} programs watched · false alarm in ≤{:.0}% of trials", found.tested, MISS * 100.0);
+    let note = format!("{} watched · ○ not shown · errs in ≤{:.0}%", found.tested, MISS * 100.0);
     if roomy {
         put(buf, inner.x, note_y, &note, inner.width, style(theme.muted));
     }
@@ -288,8 +328,12 @@ pub(super) fn draw_try(buf: &mut Buffer, area: Rect, theme: &Theme, subject: &Su
     let (stretch, total) = Experiment::lasts(model.interval);
     let plan = [
         format!("omni pauses it{with}"),
-        format!("{PAIRS} times for {} within {}, at moments", fmt_interval(stretch), age_label(total.as_millis() as u64)),
-        "that coins decide, and watches what the others do.".to_owned(),
+        format!(
+            "{PAIRS} times for {} within {}, at moments that coins decide",
+            fmt_interval(stretch),
+            span(total.as_millis() as u64)
+        ),
+        format!("(at most {} on end), and watches what the others do.", fmt_interval(stretch * 2)),
     ];
     for line in &plan {
         put(buf, x, y, line, w, style(theme.text_dim));

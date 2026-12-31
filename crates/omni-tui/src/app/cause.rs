@@ -118,6 +118,12 @@ impl Suspects {
         self.trial = Some(Trial { baseline, best: None, left: TRIAL });
     }
 
+    /// Whether there is no open case.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.trial.as_ref().is_none_or(|t| t.left == 0)
+    }
+
     /// While a case is open: the best explanation so far, given the machine's CPU
     /// `total` in the newest sample. Call it once per sample.
     pub fn verdict(&mut self, total: f32) -> Option<Option<&Cause>> {

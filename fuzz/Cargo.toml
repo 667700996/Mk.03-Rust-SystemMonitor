@@ -34,6 +34,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "learned"
+path = "fuzz_targets/learned.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "varint"
 path = "fuzz_targets/varint.rs"
 test = false

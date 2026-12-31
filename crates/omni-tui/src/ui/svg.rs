@@ -152,6 +152,10 @@ pub fn to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
                     break;
                 }
                 x += 1;
+                // What does not reach the next cell cannot be one with it.
+                if rect.2 < 1.0 {
+                    break;
+                }
             }
             let (rx, ry, rw, rh) = rect;
             let _ = write!(
@@ -230,11 +234,17 @@ mod tests {
         assert_eq!(block_rect("▇"), Some((0.0, 0.125, 1.0, 0.875)));
         assert_eq!(block_rect("▏"), Some((0.0, 0.0, 0.125, 1.0)));
         assert_eq!(block_rect("▉"), Some((0.0, 0.0, 0.875, 1.0)));
+        // Two cores in one cell: the upper one is drawn in front, the lower one is what is behind.
+        assert_eq!(block_rect("▀"), Some((0.0, 0.0, 1.0, 0.5)));
+        assert_eq!(block_rect("▄"), Some((0.0, 0.5, 1.0, 0.5)));
         assert_eq!(block_rect("a"), None);
         let theme = Theme::nebula();
         let mut buf = Buffer::empty(Rect::new(0, 0, 4, 1));
         buf.set_string(0, 0, "███a", Style::new().fg(theme.accent.color()));
         let svg = to_svg(&buf, &theme, "");
         assert!(svg.contains(r#"width="25.60""#), "three merged cells: {svg}");
+        buf.set_string(0, 0, "▏▏▏a", Style::new().fg(theme.accent.color()));
+        let svg = to_svg(&buf, &theme, "");
+        assert_eq!(svg.matches(r#"width="1.05""#).count(), 3, "three thin lines: {svg}");
     }
 }

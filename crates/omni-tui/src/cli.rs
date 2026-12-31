@@ -1,7 +1,8 @@
 //! Command-line interface.
 
 use clap::{Parser, ValueEnum};
-use omni_core::Law;
+use omni_collect::Machine;
+use omni_collect::replay::Moment;
 use std::path::PathBuf;
 
 /// A real-time system observatory for the terminal.
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 /// travel through the last N samples and into the next minute, and lossless
 /// session recording.
 #[derive(Debug, Parser)]
+#[allow(clippy::struct_excessive_bools)] // every flag is its own
 #[command(name = "omni", version, about, long_about = None, after_help = AFTER_HELP)]
 pub struct Cli {
     /// Sampling interval in milliseconds.
@@ -25,7 +27,7 @@ pub struct Cli {
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
 
-    /// Record the session to a .omni file.
+    /// Record the session to a .omni file; one that is there already is kept with a ~ after its name.
     #[arg(short, long, value_name = "FILE", conflicts_with = "replay")]
     pub record: Option<PathBuf>,
 
@@ -38,8 +40,8 @@ pub struct Cli {
     pub against: Option<PathBuf>,
 
     /// A law the machine has to keep, such as "cpu > 80 -> cpu < 50 within 1m" (can be repeated).
-    #[arg(short, long, value_name = "LAW", value_parser = crate::app::laws::read)]
-    pub law: Vec<Law>,
+    #[arg(short, long, value_name = "LAW", value_parser = crate::app::laws::statement)]
+    pub law: Vec<String>,
 
     /// A file with a law on every line; empty lines and lines with # are skipped.
     #[arg(long, value_name = "FILE")]
@@ -53,6 +55,11 @@ pub struct Cli {
     #[arg(long, default_value_t = 1.0)]
     pub speed: f64,
 
+    /// Begin --replay at a time of day in UTC (14:30) or so long after the start (1h20m), with the past before it.
+    #[arg(long, value_name = "WHEN", requires = "replay",
+          conflicts_with_all = ["against", "frames", "demo", "record", "check", "inspect", "backtest"])]
+    pub at: Option<Moment>,
+
     /// Samples kept for charts and time travel.
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(16..=100_000))]
     pub history: u64,
@@ -61,9 +68,25 @@ pub struct Cli {
     #[arg(long, value_name = "N", default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=20))]
     pub zoom: u32,
 
+    /// Show what the machine would have looked like without a program; with --check, judge the laws without it.
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["inspect", "backtest"])]
+    pub without: Option<String>,
+
     /// Find out what a program causes: pause it at random moments and watch the others.
     #[arg(long = "try", value_name = "NAME|PID", conflicts_with = "replay")]
     pub attempt: Option<String>,
+
+    /// Watch another machine, over ssh, where omni has to be installed too; repeat it for several. TARGET is what ssh
+    /// takes, "." for this machine, "!COMMAND" for anything that leads to an `omni --pipe`, or demo:SEED[+SECONDS]
+    /// for a fictional one whose story runs so many seconds late.
+    #[arg(short, long, value_name = "[NAME=]TARGET",
+          conflicts_with_all = ["demo", "replay", "record", "check", "inspect", "contents", "mine", "repack", "backtest", "attempt", "without", "ahead", "pipe"])]
+    pub machine: Vec<Machine>,
+
+    /// Answer every byte that comes in with a sample, written to standard output as a recording, until there are no
+    /// more: what --machine starts on the other machine.
+    #[arg(long, conflicts_with_all = ["replay", "record", "check", "inspect", "contents", "mine", "repack", "backtest", "attempt", "export_svg"])]
+    pub pipe: bool,
 
     /// Pause processes on orders from another omni, and let go when it is gone.
     #[arg(long, hide = true)]
@@ -114,6 +137,51 @@ pub struct Cli {
     #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg"])]
     pub inspect: Option<PathBuf>,
 
+    /// Print the table of contents of a .omni recording: what the machine was doing, chapter by chapter, and exit.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check"])]
+    pub contents: Option<PathBuf>,
+
+    /// Print which programs of a .omni recording move together, and exit.
+    #[arg(long, value_name = "FILE",
+          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "mine", "machine", "pipe", "without"])]
+    pub atlas: Option<PathBuf>,
+
+    /// Do a job in the lulls of the machine: run COMMAND, which takes so long (20m, 1h30m), while others need little, and
+    /// pause it while they need much. Together with --demo or --replay the job is only imagined.
+    #[arg(long, value_name = "TAKES", value_parser = span_ms, requires = "within")]
+    pub lull: Option<u64>,
+
+    /// For --lull: it has to be done after so long at the latest. Then it runs whatever the others do.
+    #[arg(long, value_name = "TIME", value_parser = span_ms, requires = "lull")]
+    pub within: Option<u64>,
+
+    /// For --lull: wait for the right moment, but once the job has begun do not pause it.
+    #[arg(long, requires = "lull")]
+    pub whole: bool,
+
+    /// For --lull: learn the habits of the machine from this recording first.
+    #[arg(long, value_name = "FILE", requires = "lull")]
+    pub learn: Option<PathBuf>,
+
+    /// For --lull: try it on a .omni recording, print what would have come of it, and exit.
+    #[arg(long, value_name = "FILE", requires = "lull",
+          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "machine", "pipe", "without", "attempt", "learn", "demo"])]
+    pub rehearse: Option<PathBuf>,
+
+    /// For --lull: the job, after --, with everything it needs.
+    #[arg(last = true, value_name = "COMMAND", requires = "lull")]
+    pub command: Vec<String>,
+
+    /// Write down the laws that a .omni recording has kept, for --laws to read, and exit; with --law "cpu < ?", the
+    /// tightest value for each ?.
+    #[arg(long, value_name = "FILE",
+          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "laws", "without"])]
+    pub mine: Option<PathBuf>,
+
+    /// Write a .omni recording anew, in the newest and smallest format, to the file --record names, and exit.
+    #[arg(long, value_name = "FILE", requires = "record", conflicts_with_all = ["demo", "inspect", "export_svg", "check", "attempt"])]
+    pub repack: Option<PathBuf>,
+
     /// Score the forecasts against a .omni recording, next to simpler ones, and exit.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect"])]
     pub backtest: Option<PathBuf>,
@@ -137,17 +205,39 @@ Examples:
   omni --demo                           a deterministic synthetic workstation
   omni -r today.omni                    observe and record
   omni --replay today.omni --speed 4    play it back at 4x
+  omni --replay today.omni --at 14:30   begin there, with the past before it
   omni --replay new.omni --against old.omni
                                         what is different this time?
   omni --inspect today.omni             summarise a recording
+  omni --contents today.omni            what was the machine doing, and when?
+  omni --atlas today.omni               which programs move together?
+  omni --repack old.omni -r new.omni    the same recording, many times smaller
   omni --backtest today.omni            how good would the forecasts have been?
   omni -l 'cpu > 90 -> cpu < 60 within 30s'
                                         hold this machine to a law
   omni --check today.omni -l 'mem < 85' was it kept? (exit status 0 or 1)
+  omni --check today.omni -l 'mem < 85' --without chrome
+                                        and would it have been without that?
+  omni --mine good.omni > laws.txt      which laws did it keep, though nobody wrote them?
+  omni --check new.omni --laws laws.txt and does the next one?
+  omni --mine good.omni -l 'cpu > 80 -> cpu < 50 within ?'
+                                        how long did that take at most?
   omni --try postgres                   what does it cause? pause it at random and see
+  omni -m web1 -m db=me@10.0.0.7 -m .   several machines on one time axis, over ssh
+  omni -m web1 -m db1 -l 'cpu@web1 > 80 -> cpu@db1 > 50 within 5s'
+                                        a law between two of them
+  omni -m a=demo:1 -m b=demo:2+4        the same with fictional machines
   omni --demo --export-svg shot.svg     render a frame to SVG
 
 Press ? inside omni for every key binding.";
+
+/// Reads `1h30m`, `90s` or `90`, in milliseconds.
+fn span_ms(text: &str) -> Result<u64, String> {
+    match text.parse() {
+        Ok(Moment::After(secs)) if (1..=31 * 86_400).contains(&secs) => Ok(secs * 1_000),
+        _ => Err(format!("'{text}' is no length of time between a second and 31 days, such as 1h30m")),
+    }
+}
 
 fn parse_size(s: &str) -> Result<(u16, u16), String> {
     let (w, h) = s.split_once(['x', 'X', '×']).ok_or("expected COLSxROWS, e.g. 160x48")?;

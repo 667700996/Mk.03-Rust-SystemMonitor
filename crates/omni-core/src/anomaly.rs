@@ -23,6 +23,9 @@ pub struct Anomaly {
     pub baseline: f64,
     /// Signed distance from the baseline in (floored) standard deviations.
     pub z: f64,
+    /// For so many observations right before this one the value may have been as odd without a word: the baseline was
+    /// still being learned, or the last alert was not long ago.
+    pub unseen: u32,
 }
 
 /// Exponentially weighted z-score detector with warm-up and refractory period.
@@ -45,6 +48,7 @@ pub struct SpikeDetector {
     noise_floor: f64,
     refractory: u32,
     quiet_for: u32,
+    unseen: u32,
     only_upward: bool,
 }
 
@@ -60,6 +64,7 @@ impl SpikeDetector {
             noise_floor: 1e-9,
             refractory: span / 2,
             quiet_for: 0,
+            unseen: 0,
             only_upward: true,
         }
     }
@@ -91,16 +96,20 @@ impl SpikeDetector {
         if x.is_nan() {
             return None;
         }
+        let learning = self.stats.count() < self.warmup;
         let verdict = match (self.stats.mean(), self.stats.std_dev()) {
             (Some(mean), Some(sd)) if self.stats.count() >= self.warmup => {
                 let z = (x - mean) / sd.max(self.noise_floor);
                 let magnitude = if self.only_upward { z } else { math::abs(z) };
-                (magnitude > self.threshold).then_some(Anomaly { value: x, baseline: mean, z })
+                (magnitude > self.threshold).then_some(Anomaly { value: x, baseline: mean, z, unseen: self.unseen })
             }
             _ => None,
         };
         self.stats.push(x);
 
+        // What is odd and not told is remembered until something normal comes.
+        let silent = learning || (self.quiet_for > 0 && verdict.is_some());
+        self.unseen = if silent { self.unseen.saturating_add(1) } else { 0 };
         if self.quiet_for > 0 {
             self.quiet_for -= 1;
             return None;
@@ -145,6 +154,21 @@ mod tests {
         }
         let alerts = (0..30).filter(|_| d.observe(95.0).is_some()).count();
         assert_eq!(alerts, 1);
+    }
+
+    #[test]
+    fn an_alert_says_for_how_long_it_may_have_been_too_late() {
+        let mut d = SpikeDetector::new(20, 3.0).with_noise_floor(0.5).with_refractory(5);
+        // Whatever came while it learned may have been odd; nobody could tell.
+        (0..20).for_each(|_| assert!(d.observe(10.0).is_none()));
+        assert_eq!(d.observe(90.0).unwrap().unseen, 20);
+        // One normal value, and the next alert is on time, or as late as the silence made it.
+        let mut d = SpikeDetector::new(20, 3.0).with_noise_floor(0.5).with_refractory(5);
+        (0..40).for_each(|_| assert!(d.observe(10.0).is_none()));
+        assert_eq!(d.observe(90.0).unwrap().unseen, 0);
+        (0..3).for_each(|_| assert!(d.observe(10.0).is_none()));
+        (0..2).for_each(|_| assert!(d.observe(500.0).is_none()));
+        assert_eq!(d.observe(5_000.0).unwrap().unseen, 2);
     }
 
     #[test]

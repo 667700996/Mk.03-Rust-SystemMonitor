@@ -6,13 +6,16 @@
 //! travels in time with everything else.
 
 use super::history::{DOTS, History};
-use omni_collect::Snapshot;
+use super::without::{Gone, Program};
+use omni_collect::model::MemorySample;
+use omni_collect::{ProcessSample, Snapshot};
 use omni_core::fmt::Bytes;
-use omni_core::law::{Formula, Judgement, Law, Monitor, Operator, Term, Unit, Verdict, Witness};
+use omni_core::law::{Blank, Fit, Formula, Judgement, Law, Monitor, Operator, Scale, Term, Unit, Verdict, Witness};
 use omni_core::pyramid::Merge;
 use omni_core::{Pyramid, Ring};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// Breaks that are remembered per law while it is watched live. A report remembers them all.
 const MOST_BREAKS: usize = 256;
@@ -25,7 +28,7 @@ const MACHINE: [&str; 9] = ["cpu", "core", "mem", "swap", "rx", "tx", "temp", "l
 
 /// What a program's name can be asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Facet {
+pub(super) enum Facet {
     Cpu,
     Memory,
     Count,
@@ -33,7 +36,7 @@ enum Facet {
 
 /// A name in a law, tied to what it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Reading {
+pub(super) enum Reading {
     Cpu,
     Core,
     Memory,
@@ -52,7 +55,7 @@ enum Reading {
 }
 
 impl Reading {
-    fn of(name: &str) -> Self {
+    pub(super) fn of(name: &str) -> Self {
         match name {
             "cpu" => Self::Cpu,
             "core" => Self::Core,
@@ -75,7 +78,7 @@ impl Reading {
     }
 
     /// The value in `s`, and whether there was anything to read.
-    fn read(&self, s: &Snapshot) -> (f64, bool) {
+    pub(super) fn read(&self, s: &Snapshot) -> (f64, bool) {
         let whole = |v: f64| (v, true);
         match self {
             Self::Cpu => whole(f64::from(s.cpu.total)),
@@ -87,18 +90,43 @@ impl Reading {
             Self::Temperature => whole(s.max_temperature().map_or(f64::NAN, f64::from)),
             Self::Load => whole(f64::from(s.cpu.load[0])),
             Self::Processes => whole(s.processes.len() as f64),
-            Self::Program { name, begins, facet } => {
-                let named = |p: &&omni_collect::ProcessSample| {
-                    if *begins { p.name.starts_with(name.as_str()) } else { &*p.name == name }
-                };
-                s.processes.iter().filter(named).fold((0.0, false), |(sum, _), p| {
-                    let value = match facet {
-                        Facet::Cpu => f64::from(p.cpu),
-                        Facet::Memory => p.memory as f64,
-                        Facet::Count => 1.0,
-                    };
-                    (sum + value, true)
-                })
+            Self::Program { .. } => self.programs(s.processes.iter()),
+        }
+    }
+
+    /// Whether it is about programs called `other`.
+    fn names(&self, other: &str) -> bool {
+        match self {
+            Self::Program { name, begins, .. } => other == name || *begins && other.starts_with(name.as_str()),
+            _ => false,
+        }
+    }
+
+    /// The value of a program's reading if there are these `processes`, and whether it is one of them.
+    fn programs<'a>(&self, processes: impl Iterator<Item = &'a ProcessSample>) -> (f64, bool) {
+        processes.filter(|p| self.names(&p.name)).fold((0.0, false), |(sum, _), p| {
+            let value = match self {
+                Self::Program { facet: Facet::Memory, .. } => p.memory as f64,
+                Self::Program { facet: Facet::Count, .. } => 1.0,
+                _ => f64::from(p.cpu),
+            };
+            (sum + value, true)
+        })
+    }
+
+    /// Between which two values it lay in `s` if `gone` is taken away.
+    fn between(&self, s: &Snapshot, gone: &Gone) -> [f64; 2] {
+        match self {
+            Self::Cpu => gone.total(s),
+            Self::Core => gone.busiest(s),
+            Self::Memory => gone.memory(s).map(|used| MemorySample { used, ..s.memory }.used_pct()),
+            // Traffic ends with the program, but swap, heat and the load average outlast it.
+            Self::Received | Self::Sent => gone.traffic(self.read(s).0),
+            Self::Swap | Self::Temperature | Self::Load => gone.lasting(self.read(s).0),
+            Self::Processes => [(s.processes.len() - gone.count()) as f64; 2],
+            Self::Program { facet, .. } => {
+                let (left, some) = self.programs(s.processes.iter().filter(|p| !gone.has(p.pid)));
+                if *facet == Facet::Cpu && some { gone.others(left, |other| self.names(other)) } else { [left; 2] }
             }
         }
     }
@@ -192,10 +220,114 @@ impl Kind {
 /// Reads a law about this machine: its readings must be held against their own kind.
 pub fn read(text: &str) -> Result<Law, String> {
     let law = Law::parse(text).map_err(|e| e.to_string())?;
+    if let Some(place) = law.places().iter().flatten().next() {
+        return Err(format!("@{place}: machines can be named where several are shown, see --machine"));
+    }
+    check(law)
+}
+
+fn check(law: Law) -> Result<Law, String> {
     let readings: Vec<Reading> = law.signals().iter().map(|s| Reading::of(s)).collect();
     match Kind::check(law.formula(), &readings) {
         Ok(()) => Ok(law),
         Err((a, b)) => Err(format!("this holds {} against {}", a.words(), b.words())),
+    }
+}
+
+/// Reads a law about one or several of the machines called `names`, and says whose every one of its readings is.
+/// None of them say so if it is a law for each of the machines.
+pub fn read_among(text: &str, names: &[Arc<str>]) -> Result<(Law, Vec<usize>), String> {
+    let law = Law::parse(text).map_err(|e| e.to_string())?;
+    if law.places().iter().all(Option::is_none) {
+        return check(law).map(|law| (law, Vec::new()));
+    }
+    let whose = law.places().iter().enumerate().map(|(i, place)| {
+        let Some(place) = place else {
+            let (signal, name) = (as_written(&law, i), names.first().map_or("name", |n| &**n));
+            return Err(format!("whose {signal}? say {signal}@{name}"));
+        };
+        let known = names.iter().position(|name| **name == **place);
+        known.ok_or_else(|| format!("there is no machine called {place}: there are {}", names.join(", ")))
+    });
+    let whose = whose.collect::<Result<Vec<usize>, String>>()?;
+    Ok((check(law)?, whose))
+}
+
+/// Reading `i` of `law`, as a law names it: in quotes if it needs them, and with its machine.
+fn as_written(law: &Law, i: usize) -> String {
+    let name = &law.signals()[i];
+    let plain = Law::parse(&format!("{name} < 1")).is_ok_and(|law| law.signals() == [name.as_str()]);
+    let name = if plain { name.clone() } else { format!("\"{name}\"") };
+    law.places()[i].as_ref().map_or(name.clone(), |place| format!("{name}@{place}"))
+}
+
+/// Accepts what can become a law of this machine: one that is complete, or one with a `?`.
+pub fn statement(text: &str) -> Result<String, String> {
+    match Blank::parse(text) {
+        Ok(_) => Ok(text.to_owned()),
+        Err(e) if text.contains('?') => Err(e.to_string()),
+        // Whether there is such a machine is not known yet.
+        Err(_) => match Law::parse(text) {
+            Ok(law) if law.places().iter().any(Option::is_some) => check(law).map(|_| text.to_owned()),
+            _ => read(text).map(|_| text.to_owned()),
+        },
+    }
+}
+
+/// How a law asks for the CPU of the program called `name`, or for its `memory`, if it can: in quotes unless it reads
+/// as itself, and by its full name if the short one means something else.
+#[must_use]
+pub fn name_in_law(name: &str, memory: bool) -> Option<String> {
+    // One law is one line of text.
+    if name.contains(char::is_control) {
+        return None;
+    }
+    let facet = if memory { Facet::Memory } else { Facet::Cpu };
+    let reads = |text: &str| Reading::of(text) == Reading::Program { name: name.to_owned(), begins: false, facet };
+    let full = if reads(name) { name.to_owned() } else { format!("{name}.{}", if memory { "mem" } else { "cpu" }) };
+    let plain = Law::parse(&format!("{full} < 1")).is_ok_and(|law| *law.signals() == [full.as_str()]);
+    let text = if plain { full.clone() } else { format!("\"{full}\"") };
+    (reads(&full) && Law::parse(&format!("{text} < 1")).is_ok_and(|law| *law.signals() == [full.as_str()]))
+        .then_some(text)
+}
+
+/// Fills in the `?` of a law with the tightest value that `past` has kept. The error says why there is none.
+pub fn fill<'a>(text: &str, past: impl Iterator<Item = &'a Snapshot>) -> Result<Law, String> {
+    let blank = Blank::parse(text).map_err(|e| e.to_string())?;
+    let readings: Vec<Reading> = blank.signals().iter().map(|s| Reading::of(s)).collect();
+    let words = |(a, b): (Kind, Kind)| format!("this holds {} against {}", a.words(), b.words());
+    let scale = match blank.beside().map(|term| Kind::of(term, &readings)).transpose().map_err(words)? {
+        None => Scale::Time,
+        Some(Kind::Bytes) => Scale::Bytes,
+        Some(Kind::Rate) => Scale::Rate,
+        Some(_) => Scale::Plain,
+    };
+    // The rest of the law can be wrong about its readings, too.
+    read(blank.fill(&scale.write(0)).map_err(|e| e.to_string())?.text())?;
+    let (mut times, mut values) = (Vec::new(), Vec::new());
+    for s in past {
+        times.push(s.timestamp_ms);
+        values.extend(readings.iter().map(|r| r.read(s).0));
+    }
+    let (mut judged, mut tested) = (Vec::new(), false);
+    let fit = blank.tightest(scale, |law| {
+        let mut monitor = law.monitor();
+        for (i, time) in times.iter().enumerate() {
+            judged.clear();
+            monitor.push(*time, &values[i * readings.len()..][..readings.len()], &mut judged);
+            tested |= judged.iter().any(|j| j.tested);
+            if judged.iter().any(|j| !j.verdict.holds) {
+                return false;
+            }
+        }
+        // One that is still open speaks against the law only if it is lost already.
+        monitor.pending().iter().all(|(best, _)| best.verdict.holds)
+    });
+    match fit {
+        Fit::Found(law) => Ok(law),
+        Fit::Always if tested => Err("whatever stands there, this was kept".to_owned()),
+        Fit::Always => Err("nothing seen so far puts this to the test".to_owned()),
+        Fit::Never => Err("whatever stands there, this was broken".to_owned()),
     }
 }
 
@@ -255,13 +387,19 @@ pub struct Break {
     pub samples: u64,
     /// The worst verdict in it.
     pub worst: Verdict,
+    /// Whether omni caused it by keeping a program paused.
+    pub paused: bool,
 }
 
 /// One law and its record.
 #[derive(Clone, Debug)]
 pub struct Watched {
     law: Law,
+    /// Its name for life, whatever becomes of those before it.
+    number: usize,
     readings: Vec<Reading>,
+    /// Which machine each of them is taken from, if there are several; empty if there is one.
+    places: Vec<usize>,
     /// Which readings have ever found something.
     found: Vec<bool>,
     monitor: Monitor,
@@ -283,8 +421,9 @@ pub struct Watched {
     breaks: VecDeque<Break>,
     /// How many of them are kept.
     memory: usize,
-    /// How many breaks there were in all.
+    /// How many breaks there were in all, and how many of them omni caused by pausing a program.
     break_count: u64,
+    paused_count: u64,
     /// The first samples of those that came to light since the last look.
     news: Vec<u64>,
     /// The narrowest escape among the samples where the law was tested and held.
@@ -305,8 +444,10 @@ impl Watched {
         Self {
             found: vec![false; readings.len()],
             readings,
+            places: Vec::new(),
             monitor: law.monitor(),
             law,
+            number: 1,
             base,
             lane: Ring::with_capacity(capacity),
             late: VecDeque::new(),
@@ -318,6 +459,7 @@ impl Watched {
             breaks: VecDeque::new(),
             memory: MOST_BREAKS,
             break_count: 0,
+            paused_count: 0,
             news: Vec::new(),
             closest: None,
             waiting_since: None,
@@ -328,18 +470,40 @@ impl Watched {
         }
     }
 
+    /// A law about several machines: `places` says from which one each reading is.
+    fn among(law: Law, places: Vec<usize>, base: u64, capacity: usize) -> Self {
+        Self { places, ..Self::new(law, base, capacity) }
+    }
+
     /// Takes in one sample. [`settle`](Self::settle) has to follow the last one.
     fn take(&mut self, s: &Snapshot) {
+        self.read(|_, reading| reading.read(s));
+        self.judge(s.timestamp_ms);
+    }
+
+    /// Takes in what several machines have answered in one round, begun at `time`. Who has not answered was not
+    /// measured, and that breaks no law and proves none.
+    fn take_round(&mut self, time: u64, shots: &[Option<Arc<Snapshot>>]) {
+        let places = std::mem::take(&mut self.places);
+        self.read(|i, reading| shots[places[i]].as_ref().map_or((f64::NAN, false), |s| reading.read(s)));
+        self.places = places;
+        self.judge(time);
+    }
+
+    fn read(&mut self, read: impl Fn(usize, &Reading) -> (f64, bool)) {
         self.values.clear();
-        for (reading, found) in self.readings.iter().zip(&mut self.found) {
-            let (value, any) = reading.read(s);
+        for (i, (reading, found)) in self.readings.iter().zip(&mut self.found).enumerate() {
+            let (value, any) = read(i, reading);
             *found |= any && value.is_finite();
             self.values.push(value);
         }
+    }
+
+    fn judge(&mut self, time: u64) {
         let mut judged = std::mem::take(&mut self.judged);
-        self.monitor.push(s.timestamp_ms, &self.values, &mut judged);
+        self.monitor.push(time, &self.values, &mut judged);
         self.late.extend(self.lane.push(Standing::Open));
-        self.known.push_back((s.timestamp_ms, false));
+        self.known.push_back((time, false));
         for j in judged.drain(..) {
             self.file(&j);
             self.escape(&j);
@@ -436,7 +600,7 @@ impl Watched {
         let next = self.breaks.partition_point(|b| b.seq <= seq);
         let joins_last = next > 0 && self.breaks[next - 1].seq + self.breaks[next - 1].samples == seq;
         let joins_next = self.breaks.get(next).is_some_and(|b| b.seq == seq + 1);
-        let new = Break { seq, time: j.time, samples: 1, worst: j.verdict };
+        let new = Break { seq, time: j.time, samples: 1, worst: j.verdict, paused: false };
         match (joins_last, joins_next) {
             (false, false) => {
                 self.break_count += 1;
@@ -453,13 +617,15 @@ impl Watched {
             }
             (false, true) => {
                 let b = &mut self.breaks[next];
-                *b = Break { samples: b.samples + 1, worst: worse(b.worst, j.verdict), ..new };
+                *b = Break { samples: b.samples + 1, worst: worse(b.worst, j.verdict), paused: b.paused, ..new };
             }
             (true, true) => {
                 self.break_count -= 1;
                 let gone = self.breaks.remove(next).unwrap_or(new);
                 let last = &mut self.breaks[next - 1];
                 last.samples += 1 + gone.samples;
+                self.paused_count -= u64::from(last.paused && gone.paused);
+                last.paused |= gone.paused;
                 last.worst = worse(worse(last.worst, j.verdict), gone.worst);
             }
         }
@@ -511,10 +677,48 @@ impl Watched {
         (self.tested, self.broken)
     }
 
+    /// Its number, which it keeps for life.
+    #[must_use]
+    pub const fn number(&self) -> usize {
+        self.number
+    }
+
+    /// Whether `b` says that the processors worked too hard, or got too hot.
+    #[must_use]
+    pub fn blames_load(&self, b: &Break) -> bool {
+        let Some(witness) = b.worst.witness.as_ref().filter(|_| !b.worst.holds) else { return false };
+        let clause = self.law.clause(witness);
+        // The side that was too large.
+        let side = if clause.relation.starts_with('<') { &clause.left } else { &clause.right };
+        if !clause.relation.starts_with(['<', '>']) {
+            return false;
+        }
+        let mut words = side.split(|c: char| !(c.is_alphanumeric() || "._-".contains(c)));
+        let load = |r: &Reading| matches!(r, Reading::Cpu | Reading::Core | Reading::Load | Reading::Temperature);
+        let names = self.law.signals().iter().zip(&self.readings).filter(|(_, r)| load(r));
+        let names: Vec<&str> = names.map(|(name, _)| name.as_str()).collect();
+        words.any(|word| names.contains(&word))
+    }
+
+    /// The samples that a break is about: its first and, if the law looks elsewhere from there, the one that decided.
+    #[must_use]
+    pub fn samples_behind(&self, b: &Break) -> [u64; 2] {
+        let decided = b.worst.witness.as_ref().map_or(b.seq, |w| self.base + w.index);
+        // Whatever comes later than the law can see from the first one only made it worse.
+        let sight = (self.monitor.due(b.time) - b.time).div_ceil(self.monitor.pace().unwrap_or(1_000).max(1));
+        [b.seq, if decided <= b.seq + sight { decided } else { b.seq }]
+    }
+
     /// How often it was broken: runs of samples, not samples.
     #[must_use]
     pub const fn times_broken(&self) -> u64 {
         self.break_count
+    }
+
+    /// How many of those are omni's own doing, because it kept a program paused.
+    #[must_use]
+    pub const fn times_paused(&self) -> u64 {
+        self.paused_count
     }
 
     /// The most recent breaks, oldest first.
@@ -539,14 +743,15 @@ impl Watched {
     #[must_use]
     pub fn remarks(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for (name, _) in self.law.signals().iter().zip(&self.found).filter(|(_, found)| !**found) {
-            let meant = MACHINE.iter().find(|m| m.eq_ignore_ascii_case(program(name)));
+        for (i, _) in self.found.iter().enumerate().filter(|(_, found)| !**found) {
+            let (bare, name) = (&self.law.signals()[i], as_written(&self.law, i));
+            let meant = MACHINE.iter().find(|m| m.eq_ignore_ascii_case(program(bare)));
             out.push(match meant {
-                Some(m) if m == name => format!("{name} was never measured"),
+                Some(m) if *m == bare => format!("{name} was never measured"),
                 Some(m) => {
-                    format!("no process was ever called \"{}\"; the machine's own reading is {m}", program(name))
+                    format!("no process was ever called \"{}\"; the machine's own reading is {m}", program(bare))
                 }
-                None => format!("no process was ever called \"{}\"", program(name)),
+                None => format!("no process was ever called \"{}\"", program(bare)),
             });
         }
         if let (Some(span), Some(pace)) = (self.law.shortest_span(), self.monitor.pace()) {
@@ -591,24 +796,199 @@ impl Watched {
     }
 }
 
+/// How often a law was broken, and how often it would have been without a program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// Samples looked at.
+    pub samples: u64,
+    /// Those at which it was broken.
+    pub was: u64,
+    /// Those at which it would still have been, for certain.
+    pub least: u64,
+    /// Those at which it may have been.
+    pub most: u64,
+    /// Those of which only the time to come will tell.
+    pub open: u64,
+    /// Whether it ever came to a test.
+    pub tested: bool,
+}
+
+/// What becomes of a law without a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It would still be broken, for certain.
+    Broken,
+    /// Nobody can tell, not even later.
+    Unclear,
+    /// The time to come will tell.
+    Undecided,
+    /// It would have been kept, for certain, but it never came to a test.
+    Untested,
+    /// It would have been kept, for certain.
+    Kept,
+}
+
+impl Outcome {
+    /// What `answer` comes to; none means that the law needs exact readings.
+    #[must_use]
+    pub const fn of(answer: Option<Answer>) -> Self {
+        match answer {
+            Some(Answer { least: 1.., .. }) => Self::Broken,
+            None | Some(Answer { most: 1.., .. }) => Self::Unclear,
+            Some(Answer { open: 1.., .. }) => Self::Undecided,
+            Some(Answer { tested: false, .. }) => Self::Untested,
+            Some(_) => Self::Kept,
+        }
+    }
+
+    /// In a word.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Broken => "BROKEN",
+            Self::Unclear => "unclear",
+            Self::Undecided => "undecided",
+            Self::Untested => "untested",
+            Self::Kept => "kept",
+        }
+    }
+}
+
+/// A law on a machine that lacks a program ([`super::without`]).
+#[derive(Clone, Debug)]
+pub struct Alibi {
+    readings: Vec<Reading>,
+    truth: Monitor,
+    /// Those who say where it surely held, and where it may have held.
+    judges: Option<[Monitor; 2]>,
+    /// What was decided, without and with those verdicts that wait but are certain.
+    decided: Answer,
+    now: Answer,
+    /// Samples until the waiting ones are looked at again.
+    rest: usize,
+}
+
+impl Alibi {
+    /// No samples yet.
+    #[must_use]
+    pub fn new(law: &Law) -> Self {
+        Self {
+            readings: law.signals().iter().map(|s| Reading::of(s)).collect(),
+            truth: law.monitor(),
+            judges: law.between(),
+            decided: Answer::default(),
+            now: Answer::default(),
+            rest: 0,
+        }
+    }
+
+    /// Takes in one sample, and what is gone from it.
+    pub fn take(&mut self, s: &Snapshot, gone: &Gone) {
+        let Some([surely, maybe]) = &mut self.judges else { return };
+        let was: Vec<f64> = self.readings.iter().map(|r| r.read(s).0).collect();
+        let ends: Vec<f64> = self.readings.iter().flat_map(|r| r.between(s, gone)).collect();
+        self.decided.samples += 1;
+        let (mut out, mut tested) = (Vec::new(), false);
+        for (judge, values, broken) in [
+            (&mut self.truth, &was, &mut self.decided.was),
+            (surely, &ends, &mut self.decided.most),
+            (maybe, &ends, &mut self.decided.least),
+        ] {
+            judge.push(s.timestamp_ms, values, &mut out);
+            for judged in out.drain(..) {
+                *broken += u64::from(!judged.verdict.holds);
+                tested |= judged.tested;
+            }
+        }
+        self.decided.tested |= tested;
+        self.now.samples = self.decided.samples;
+    }
+
+    /// Looks at the waiting verdicts again, unless that was done a moment ago and there are many.
+    pub fn glance(&mut self) {
+        match self.rest.checked_sub(1) {
+            Some(rest) => self.rest = rest,
+            None => self.settle(),
+        }
+    }
+
+    /// Counts the verdicts that wait for their time but cannot change any more.
+    pub fn settle(&mut self) {
+        let Some([surely, maybe]) = &self.judges else { return };
+        // Broken for certain, open, and whether there was a test.
+        let look = |judge: &Monitor| {
+            let mut sum = (0, 0, false);
+            for (best, worst) in judge.pending() {
+                match Judgement::certain(&best, &worst) {
+                    Some(judged) => {
+                        sum.0 += u64::from(!judged.verdict.holds);
+                        sum.2 |= judged.tested;
+                    }
+                    // An end that was not tested by now will not be: the law holds there.
+                    None if !best.tested && !worst.tested => {}
+                    None => sum.1 += 1,
+                }
+            }
+            sum
+        };
+        let ((was, open, _), (most, waiting, a), (least, _, b)) = (look(&self.truth), look(surely), look(maybe));
+        let done = self.decided;
+        self.now = Answer {
+            samples: done.samples,
+            was: done.was + was,
+            least: done.least + least,
+            most: done.most + most,
+            open: waiting,
+            tested: done.tested || a || b,
+        };
+        self.rest = open as usize * self.truth.parts() / 300;
+    }
+
+    /// What is known so far; nothing if the law can only be judged on exact readings.
+    #[must_use]
+    pub fn answer(&self) -> Option<Answer> {
+        self.judges.as_ref().map(|_| self.now)
+    }
+}
+
 /// Every law in force.
 #[derive(Clone, Debug, Default)]
 pub struct Laws {
     list: Vec<Watched>,
+    /// The number that was given last.
+    last: usize,
 }
 
 impl Laws {
-    /// Lays down a law, from the oldest retained sample on.
+    /// Lays down a law, from the oldest retained sample on. Up to 9, for which there is a key, no number is given
+    /// twice; then the lowest one that is free.
     pub fn add(&mut self, law: Law, history: &History) {
-        self.list.push(watch(law, history));
+        self.enact(watch(law, history));
     }
 
-    /// Takes in one sample, and returns what it brought to light: the number of a law, and one of its breaks.
+    /// Lays down a law that has seen the past already.
+    pub fn enact(&mut self, watched: Watched) {
+        self.last += 1;
+        let free = |n: &usize| self.get(*n).is_none();
+        let number = if self.last <= 9 { self.last } else { (1..=self.last).find(free).unwrap_or(self.last) };
+        self.list.push(Watched { number, ..watched });
+    }
+
+    /// Takes in one sample, and returns what it brought to light: the place of a law in the list, and one of its breaks.
     pub fn observe(&mut self, s: &Snapshot) -> Vec<(usize, Break)> {
+        self.observe_with(|watched| watched.take(s))
+    }
+
+    /// Takes in what several machines have answered in a round that was begun at `time`.
+    pub fn observe_round(&mut self, time: u64, shots: &[Option<Arc<Snapshot>>]) -> Vec<(usize, Break)> {
+        self.observe_with(|watched| watched.take_round(time, shots))
+    }
+
+    fn observe_with(&mut self, take: impl Fn(&mut Watched)) -> Vec<(usize, Break)> {
         let mut broken = Vec::new();
         for (i, watched) in self.list.iter_mut().enumerate() {
             watched.news.clear();
-            watched.take(s);
+            take(watched);
             watched.glance();
             let mut found: Vec<Break> = watched.news.iter().filter_map(|&seq| watched.break_at(seq)).copied().collect();
             // Two that met since are one.
@@ -618,9 +998,27 @@ impl Laws {
         broken
     }
 
-    /// Repeals law `i`.
-    pub fn remove(&mut self, i: usize) -> Option<Watched> {
-        (i < self.list.len()).then(|| self.list.remove(i))
+    /// Marks those breaks of law `i` as omni's own doing that `held` says were seen during a pause, and that
+    /// `which` picks. Returns whether there were any.
+    pub fn excuse(&mut self, i: usize, which: impl Fn(&Break) -> bool, held: impl Fn(u64) -> bool) -> bool {
+        let Some(watched) = self.list.get_mut(i) else { return false };
+        let behind = |b: &Break| which(b) && !b.paused && watched.samples_behind(b).into_iter().any(&held);
+        let found: Vec<usize> = (0..watched.breaks.len()).filter(|&n| behind(&watched.breaks[n])).collect();
+        watched.paused_count += found.len() as u64;
+        found.iter().for_each(|&n| watched.breaks[n].paused = true);
+        !found.is_empty()
+    }
+
+    /// Repeals law `number`.
+    pub fn remove(&mut self, number: usize) -> Option<Watched> {
+        let i = self.list.iter().position(|w| w.number == number)?;
+        Some(self.list.remove(i))
+    }
+
+    /// Law `number`, if it is in force.
+    #[must_use]
+    pub fn get(&self, number: usize) -> Option<&Watched> {
+        self.list.iter().find(|w| w.number == number)
     }
 
     /// Every law, in the order they were laid down.
@@ -642,6 +1040,26 @@ pub fn watch(law: Law, history: &History) -> Watched {
     watched
 }
 
+/// What several machines have answered in one round, and when it began.
+pub type Round = (u64, Vec<Option<Arc<Snapshot>>>);
+
+/// Judges every `round` that is retained, the first of which is number `base`, by a law from [`read_among`].
+#[must_use]
+pub fn watch_among(
+    law: Law,
+    places: Vec<usize>,
+    base: u64,
+    capacity: usize,
+    rounds: impl Iterator<Item = Round>,
+) -> Watched {
+    let mut watched = Watched::among(law, places, base, capacity);
+    for (time, shots) in rounds {
+        watched.take_round(time, &shots);
+    }
+    watched.settle();
+    watched
+}
+
 /// Judges a whole recording, one sample after the other. Only the list of breaks grows with it.
 #[derive(Debug)]
 pub struct Trial {
@@ -651,6 +1069,8 @@ pub struct Trial {
     last_ms: u64,
     /// Where the clock was set back, and by how much.
     back: Vec<(u64, u64)>,
+    /// A program to do without, and what becomes of every law then.
+    without: Option<(Program, Vec<Alibi>)>,
 }
 
 impl Trial {
@@ -658,7 +1078,14 @@ impl Trial {
     #[must_use]
     pub fn new(laws: Vec<Law>) -> Self {
         let list = laws.into_iter().map(|law| Watched { memory: usize::MAX, ..Watched::new(law, 0, 1) }).collect();
-        Self { list, samples: 0, first_ms: 0, last_ms: 0, back: Vec::new() }
+        Self { list, samples: 0, first_ms: 0, last_ms: 0, back: Vec::new(), without: None }
+    }
+
+    /// Also asks what would have become of the laws without `program`.
+    #[must_use]
+    pub fn without(self, program: Option<Program>) -> Self {
+        let alibis = || self.list.iter().map(|w| Alibi::new(&w.law)).collect();
+        Self { without: program.map(|program| (program, alibis())), ..self }
     }
 
     /// Takes in one sample.
@@ -671,6 +1098,10 @@ impl Trial {
         self.last_ms = s.timestamp_ms;
         self.samples += 1;
         self.list.iter_mut().for_each(|w| w.take(s));
+        if let Some((program, alibis)) = &mut self.without {
+            let gone = program.gone(self.samples, s);
+            alibis.iter_mut().for_each(|a| a.take(s, &gone));
+        }
     }
 
     /// Samples taken in so far.
@@ -679,9 +1110,9 @@ impl Trial {
         self.samples
     }
 
-    /// Closes the case: how many laws were broken, and a report.
+    /// Closes the case with a report.
     #[must_use]
-    pub fn close(mut self) -> (usize, String) {
+    pub fn close(mut self) -> Report {
         use omni_core::fmt::Uptime;
         let mut out = String::new();
         // By the samples' clock, which only ever went on.
@@ -748,7 +1179,62 @@ impl Trial {
             }
         }
         let _ = writeln!(out, "\n{broken} of {} laws broken", self.list.len());
-        (broken, out)
+        match self.without {
+            Some((program, alibis)) => {
+                let laws: Vec<&Law> = self.list.iter().map(|w| &w.law).collect();
+                acquit(&program, alibis, &laws, out)
+            }
+            None => Report { broken, unclear: 0, text: out },
+        }
+    }
+}
+
+/// What a trial comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// How many laws were broken; if a program was thought away, how many still are for certain.
+    pub broken: usize,
+    /// Of how many nobody can tell without that program.
+    pub unclear: usize,
+    /// All of it in words.
+    pub text: String,
+}
+
+/// Adds to a report what becomes of the laws without `program`.
+fn acquit(program: &Program, alibis: Vec<Alibi>, laws: &[&Law], mut text: String) -> Report {
+    let name = &program.name;
+    let _ = writeln!(text, "\nwithout {name} and everything below it\n");
+    let (mut broken, mut unclear) = (0, 0);
+    for (n, (mut alibi, law)) in (1..).zip(alibis.into_iter().zip(laws)) {
+        alibi.settle();
+        let answer = alibi.answer();
+        let outcome = Outcome::of(answer);
+        let word = outcome.word();
+        broken += usize::from(outcome == Outcome::Broken);
+        unclear += usize::from(outcome == Outcome::Unclear);
+        let _ = writeln!(text, "  {n}  {word:<9}  {}", law.text());
+        let _ = match answer {
+            Some(a) => {
+                let open = if a.open > 0 { format!(", {} still open", a.open) } else { String::new() };
+                writeln!(text, "     broken at {a} of {} samples instead of {}{open}", a.samples, a.was)
+            }
+            None => writeln!(text, "     it multiplies readings or divides by one, so it needs their exact values"),
+        };
+    }
+    if !program.ran() {
+        unclear = unclear.max(1);
+        let _ = writeln!(text, "     note: no process was ever called \"{name}\"");
+    }
+    let _ = write!(text, "\n{broken} of {} laws broken without {name}", laws.len());
+    let rest = if unclear > 0 { format!(", {unclear} unclear") } else { String::new() };
+    let _ = writeln!(text, "{rest}");
+    Report { broken, unclear, text }
+}
+
+/// The samples at which the law would have been broken: "0", "7" or "3 to 9".
+impl std::fmt::Display for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.least == self.most { write!(f, "{}", self.least) } else { write!(f, "{} to {}", self.least, self.most) }
     }
 }
 
@@ -759,7 +1245,7 @@ pub fn program(name: &str) -> &str {
 }
 
 /// Reads one law per line; empty lines and those that begin with `#` are left out.
-pub fn parse_file(text: &str) -> anyhow::Result<Vec<Law>> {
+pub fn parse_file<T>(text: &str, read: impl Fn(&str) -> Result<T, String>) -> anyhow::Result<Vec<T>> {
     text.lines()
         .zip(1..)
         .filter(|(line, _)| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
@@ -770,6 +1256,33 @@ pub fn parse_file(text: &str) -> anyhow::Result<Vec<Law>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whose_a_reading_is_can_be_said_where_there_are_several_machines() {
+        let names: Vec<Arc<str>> = ["web-1", "10.0.0.7"].map(Into::into).into();
+        let read = |text: &str| read_among(text, &names).map(|(law, whose)| (law.signals().to_vec(), whose));
+        let said = ["cpu", "rustc.mem", "rust-analyzer"].map(str::to_owned);
+        let law = "cpu@web-1 > 80->rustc.mem@10.0.0.7 < 2GiB and rust-analyzer@web-1 < 100";
+        assert_eq!(read(law), Ok((said.into(), vec![0, 1, 0])));
+        assert_eq!(read("cpu@web-1 > cpu@10.0.0.7").unwrap().1, [0, 1], "one reading of two machines is two");
+        assert_eq!(read("\"Web Content\"@web-1 < 9"), Ok((vec!["Web Content".to_owned()], vec![0])));
+        // What is said to be missing can be written as it is said.
+        let missing = read("\"Web Content\" < 50 -> cpu@web-1 < 5").unwrap_err();
+        assert!(missing.ends_with("say \"Web Content\"@web-1"), "{missing}");
+        assert!(read("cpu@web-1->cpu < 1").unwrap_err().contains("character"));
+        // For one machine alone an @ in quotes is a letter like any other, as it always was.
+        for text in ["cpu < 90", "\"getty@tty1\" < 5", "\"cpu@web-1\" < 5"] {
+            assert_eq!(read(text).unwrap().1, [0usize; 0], "{text}");
+            assert!(super::read(text).is_ok() && statement(text).is_ok());
+        }
+        assert!(super::read("cpu@web-1 < 5").unwrap_err().contains("--machine"));
+        assert!(statement("cpu@anyone < 5").is_ok(), "that is found out later");
+        assert!(read("cpu@ < 5").is_err());
+        assert!(read("cpu@web-2 < 5").unwrap_err().contains("no machine called web-2: there are web-1, 10.0.0.7"));
+        assert!(read("cpu@web-1 < 5 and \"getty@tty1\" < 5").unwrap_err().contains("whose \"getty@tty1\"?"));
+        assert!(read("cpu @web-1 < 5").is_err());
+    }
+
     use omni_collect::{Source, SyntheticSource};
     use std::sync::Arc;
 
@@ -874,7 +1387,7 @@ mod tests {
             trial.take(s);
             told += laws.observe(s).len();
         }
-        let (broken, report) = trial.close();
+        let Report { broken, text: report, .. } = trial.close();
         assert_eq!(broken, 2, "{report}");
         let watched = &laws.list()[0];
         assert!(told > 3 && watched.times_broken() == told as u64);
@@ -914,7 +1427,7 @@ mod tests {
                 assert_eq!(watched.explain(&watched.breaks()[0].worst), "temp was 90, not < 60", "at {i}");
             }
         }
-        assert!(trial.close().1.contains("temp was 90, not < 60"));
+        assert!(trial.close().text.contains("temp was 90, not < 60"));
     }
 
     #[test]
@@ -944,7 +1457,7 @@ mod tests {
             s.timestamp_ms -= if i >= 100 { 3_600_000 } else { 0 };
             trial.take(&s);
         }
-        let (_, report) = trial.close();
+        let report = trial.close().text;
         assert!(report.contains("200 samples over 3m 18s") && report.contains("+2m 29s"), "{report}");
         assert!(report.contains("at all 200 tested samples, with 90.0% to spare"), "{report}");
     }
@@ -961,7 +1474,13 @@ mod tests {
             let mut watched = Watched::new(law("cpu < 50"), 100, 9);
             for &i in &order {
                 let verdict = Verdict { holds: false, margin: -(i as f64), witness: None };
-                watched.account(&Judgement { index: i, time: samples[i as usize].timestamp_ms, verdict, tested: true });
+                watched.account(&Judgement {
+                    index: i,
+                    time: samples[i as usize].timestamp_ms,
+                    verdict,
+                    tested: true,
+                    sure: true,
+                });
             }
             let breaks: Vec<_> = watched.breaks().iter().map(|b| (b.seq, b.samples, b.worst.margin)).collect();
             assert_eq!(breaks, [(100, 2, -1.0), (103, 3, -5.0), (107, 2, -8.0)], "{order:?}");
@@ -977,7 +1496,7 @@ mod tests {
             s.cpu.total = if i % 2 == 0 { 99.0 - i as f32 / 100.0 } else { 10.0 };
             trial.take(&s);
         }
-        let (_, report) = trial.close();
+        let report = trial.close().text;
         assert!(report.contains("broken 350 times") && report.contains("cpu was 99,"), "{report}");
         assert!(report.contains("and 345 more, less severe"));
     }
@@ -1003,7 +1522,7 @@ mod tests {
             s.sensors.clear();
             trial.take(&s);
         }
-        let (_, report) = trial.close();
+        let report = trial.close().text;
         assert!(report.contains("the machine's own reading is cpu"), "{report}");
         assert!(report.contains("2  untested") && report.contains("temp was never measured"), "{report}");
         assert!(report.contains("samples are 1.0s apart, so a span of 0.5s holds only one"), "{report}");
@@ -1035,7 +1554,7 @@ mod tests {
         let mut trial = Trial::new(texts.map(law).to_vec());
         let samples = demo(115);
         samples.iter().for_each(|s| trial.take(s));
-        let (broken, report) = trial.close();
+        let Report { broken, text: report, .. } = trial.close();
         assert_eq!(broken, 2, "{report}");
         let line = |n: usize| report.lines().find(|l| l.starts_with(&format!("  {n}  "))).unwrap().to_owned();
         assert!(line(1).contains("BROKEN") && line(2).contains("kept") && line(3).contains("untested"), "{report}");
@@ -1049,9 +1568,39 @@ mod tests {
 
     #[test]
     fn a_file_of_laws() {
-        let laws = parse_file("# the build machine\n\ncpu < 90\n  mem < 85 for 1m\n").unwrap();
+        let laws = parse_file("# the build machine\n\ncpu < 90\n  mem < 85 for 1m\n", super::read).unwrap();
         assert_eq!(laws.iter().map(Law::text).collect::<Vec<_>>(), ["cpu < 90", "mem < 85 for 1m"]);
-        let error = parse_file("cpu < 90\ncpu <\n").unwrap_err().to_string();
+        let error = parse_file("cpu < 90\ncpu <\n", super::read).unwrap_err().to_string();
         assert!(error.starts_with("line 2: the law stops short"), "{error}");
+    }
+
+    #[test]
+    fn without_a_program_a_law_is_not_kept_before_its_time() {
+        let shot = |i: u64, pct: f32| Snapshot {
+            timestamp_ms: i * 1_000,
+            cpu: omni_collect::model::CpuSample { per_core: vec![pct], total: pct, load: [0.0; 3] },
+            ..Snapshot::default()
+        };
+        let outcome = |text: &str| {
+            let mut trial = Trial::new(vec![law(text)]).without(Some(Program::new("nobody".into(), None)));
+            (0..10).for_each(|i| trial.take(&shot(i, 90.0)));
+            trial.close()
+        };
+        let report = outcome("load < 1 -> load > 5 within 1h");
+        assert!(
+            report.text.matches("undecided  load < 1").count() == 2 && report.text.contains(", 10 still open"),
+            "{}",
+            report.text
+        );
+        assert_eq!(report.broken, 0);
+        // What was never asked for is not waited for either, however long its time.
+        for text in ["load > 1 -> load > 5", "load > 1 -> load > 5 within 1h"] {
+            let report = outcome(text);
+            assert!(report.text.matches("untested").count() == 2, "{}", report.text);
+        }
+        assert_eq!(outcome("load > 1").broken, 1);
+        assert!(
+            outcome("load < 1").text.contains("  1  kept       load < 1\n     broken at 0 of 10 samples instead of 0")
+        );
     }
 }

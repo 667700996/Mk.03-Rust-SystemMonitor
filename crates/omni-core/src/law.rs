@@ -37,6 +37,9 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
+mod blank;
+pub use blank::{Blank, Fit, Scale};
+
 /// Most parts (comparisons, connectives, time words, terms) a law may have.
 const MOST_PARTS: usize = 256;
 /// Deepest nesting of parentheses and prefixes.
@@ -55,6 +58,17 @@ pub enum Fold {
     Min,
     /// `max(…, 30s)`
     Max,
+}
+
+impl Operator {
+    fn apply(self, a: f64, b: f64) -> f64 {
+        match self {
+            Self::Plus => a + b,
+            Self::Minus => a - b,
+            Self::Times => a * b,
+            Self::Over => a / b,
+        }
+    }
 }
 
 /// The operators between two terms.
@@ -257,6 +271,7 @@ pub struct Clause {
 pub struct Law {
     text: String,
     signals: Vec<String>,
+    places: Vec<Option<String>>,
     formula: Formula,
     clauses: Vec<Clause>,
     fresh: Monitor,
@@ -274,13 +289,20 @@ impl Law {
     }
 
     fn understand(text: &str) -> Result<Self, LawError> {
-        let mut parser = Parser { tokens: lex(text)?, next: 0, signals: Vec::new(), parts: 0, depth: 0 };
+        let mut parser = Parser::new(text)?;
         let formula = parser.law()?;
-        let mut builder = Builder { nodes: Vec::new(), clauses: Vec::new(), signals: &parser.signals };
+        if let Some(at) = parser.blank {
+            return fail(at, "a ? has to be filled in before this is a law");
+        }
+        let mut builder = Builder::new(Names(&parser.signals, &parser.places), None);
         builder.formula(&formula, true);
-        let Builder { nodes, clauses, .. } = builder;
-        let fresh = Monitor { nodes, first: None, pace: Pace::default(), taken: 0, judged: 0, reach: reach(&formula) };
-        Ok(Self { text: text.trim().to_string(), signals: parser.signals, formula, clauses, fresh })
+        let (clauses, fresh) = (core::mem::take(&mut builder.clauses), builder.monitor(&formula));
+        let Parser { signals, places, .. } = parser;
+        Ok(Self { text: text.trim().to_string(), signals, places, formula, clauses, fresh })
+    }
+
+    fn names(&self) -> Names<'_> {
+        Names(&self.signals, &self.places)
     }
 
     /// The law as it was written.
@@ -295,6 +317,20 @@ impl Law {
         &self.signals
     }
 
+    /// The machine that each of the [`signals`](Self::signals) is read on, where the law says so.
+    ///
+    /// ```
+    /// use omni_core::Law;
+    ///
+    /// let law = Law::parse("cpu@web > 80 -> \"Web Content\"@db < 50 and cpu < 90").unwrap();
+    /// assert_eq!(law.signals(), ["cpu", "Web Content", "cpu"]);
+    /// assert_eq!(law.places(), [Some("web".into()), Some("db".into()), None]);
+    /// ```
+    #[must_use]
+    pub fn places(&self) -> &[Option<String>] {
+        &self.places
+    }
+
     /// What was understood.
     #[must_use]
     pub const fn formula(&self) -> &Formula {
@@ -305,6 +341,20 @@ impl Law {
     #[must_use]
     pub fn clause(&self, witness: &Witness) -> &Clause {
         &self.clauses[witness.clause]
+    }
+
+    /// Whether `other` says the same about the same readings, but for the numbers and the time spans in it.
+    ///
+    /// ```
+    /// use omni_core::Law;
+    ///
+    /// let law = |text| Law::parse(text).unwrap();
+    /// assert!(law("cpu > 48 -> cpu < 48 within 20s").resembles(&law("cpu > 47 -> cpu < 47 within 1m")));
+    /// assert!(!law("cpu < 80").resembles(&law("cpu > 80")) && !law("cpu < 80").resembles(&law("mem < 80")));
+    /// ```
+    #[must_use]
+    pub fn resembles(&self, other: &Self) -> bool {
+        (&self.signals, &self.places) == (&other.signals, &other.places) && bare(&self.formula) == bare(&other.formula)
     }
 
     /// How far into the future a verdict may have to look, in milliseconds.
@@ -325,13 +375,61 @@ impl Law {
     pub fn monitor(&self) -> Monitor {
         self.fresh.clone()
     }
+
+    /// Two judges for readings that are only known to lie between two values: the first says at how many
+    /// samples the law holds *whatever* they were, and the second where it *could* have held. Where the second says
+    /// that it did not, it was broken for certain; where they disagree, nobody can tell.
+    ///
+    /// Both want two values for every one of [`signals`](Self::signals), the lowest it can have been and then the
+    /// highest. A law that multiplies two readings, or divides by one, has no such judges.
+    ///
+    /// ```
+    /// use omni_core::Law;
+    ///
+    /// let [mut surely, mut maybe] = Law::parse("cpu < 50 or mem > 80").unwrap().between().unwrap();
+    /// let (mut a, mut b) = (Vec::new(), Vec::new());
+    /// // CPU was somewhere from 40 to 60, and memory from 70 to 75.
+    /// surely.push(0, &[40.0, 60.0, 70.0, 75.0], &mut a);
+    /// maybe.push(0, &[40.0, 60.0, 70.0, 75.0], &mut b);
+    /// assert!(!a[0].verdict.holds && b[0].verdict.holds);
+    /// ```
+    #[must_use]
+    pub fn between(&self) -> Option<[Monitor; 2]> {
+        let judge = |favour| {
+            let mut builder = Builder::new(self.names(), Some(favour));
+            builder.formula(&self.formula, true);
+            (!builder.stuck).then(|| builder.monitor(&self.formula))
+        };
+        Some([judge(false)?, judge(true)?])
+    }
 }
 
 /// The law again, as it was understood: with parentheses around everything that belongs together.
 /// It reads back as the same law.
 impl fmt::Display for Law {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_bare(f, &self.formula, &self.signals)
+        write_bare(f, &self.formula, self.names())
+    }
+}
+
+/// The formula with every number and every span set to nothing.
+fn bare(formula: &Formula) -> Formula {
+    fn term(t: &Term) -> Term {
+        match t {
+            Term::Number(_) => Term::Number(Quantity { number: 0.0, unit: Unit::One }),
+            Term::Signal(i) => Term::Signal(*i),
+            Term::Window(fold, inner, _) => Term::Window(*fold, Box::new(term(inner)), 0),
+            Term::Binary(a, op, b) => Term::Binary(Box::new(term(a)), *op, Box::new(term(b))),
+        }
+    }
+    let part = |f: &Formula| Box::new(bare(f));
+    match formula {
+        Formula::Compare(a, relation, b) => Formula::Compare(term(a), *relation, term(b)),
+        Formula::Not(a) => Formula::Not(part(a)),
+        Formula::And(a, b) => Formula::And(part(a), part(b)),
+        Formula::Or(a, b) => Formula::Or(part(a), part(b)),
+        Formula::Implies(a, b) => Formula::Implies(part(a), part(b)),
+        Formula::Timed(a, tense, _) => Formula::Timed(part(a), *tense, 0),
     }
 }
 
@@ -348,7 +446,11 @@ impl fmt::Display for Span {
     }
 }
 
-struct TermText<'a>(&'a Term, &'a [String]);
+/// What the readings of a law are called, and whose they are if that was said.
+#[derive(Clone, Copy)]
+struct Names<'a>(&'a [String], &'a [Option<String>]);
+
+struct TermText<'a>(&'a Term, Names<'a>);
 
 impl fmt::Display for TermText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -356,11 +458,12 @@ impl fmt::Display for TermText<'_> {
         match term {
             Term::Number(n) => write!(f, "{n}"),
             Term::Signal(i) => {
-                let name = signals[*i].as_str();
+                let name = signals.0[*i].as_str();
                 // It needs no quotes if it reads as itself.
                 let plain = !KEYWORDS.contains(&name)
                     && matches!(lex(name).as_deref(), Ok([(0, Token::Name(read)), (_, Token::End)]) if read == name);
-                if plain { f.write_str(name) } else { write!(f, "\"{name}\"") }
+                if plain { f.write_str(name) } else { write!(f, "\"{name}\"") }?;
+                signals.1[*i].as_ref().map_or(Ok(()), |place| write!(f, "@{place}"))
             }
             Term::Binary(a, op, b) => {
                 let op = match op {
@@ -384,7 +487,7 @@ impl fmt::Display for TermText<'_> {
 }
 
 /// Writes a formula in parentheses, unless it is a comparison.
-fn write_formula(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: &[String]) -> fmt::Result {
+fn write_formula(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: Names<'_>) -> fmt::Result {
     if matches!(formula, Formula::Compare(..)) {
         return write_bare(f, formula, signals);
     }
@@ -394,7 +497,7 @@ fn write_formula(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: &[Strin
 }
 
 /// Writes a formula without its own parentheses. A chain of one word needs none inside, either.
-fn write_bare(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: &[String]) -> fmt::Result {
+fn write_bare(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: Names<'_>) -> fmt::Result {
     let write = |f: &mut fmt::Formatter<'_>, part: &Formula, chained: bool| {
         if chained { write_bare(f, part, signals) } else { write_formula(f, part, signals) }
     };
@@ -440,11 +543,14 @@ fn write_bare(f: &mut fmt::Formatter<'_>, formula: &Formula, signals: &[String])
 enum Token {
     Name(String),
     Quoted(String),
+    /// Whose reading the name before it is.
+    Place(String),
     Number(Quantity),
     Span(u64),
     Relation(Relation),
     Symbol(char),
     Arrow,
+    Blank,
     End,
 }
 
@@ -463,6 +569,15 @@ fn fail<T>(at: usize, message: impl Into<String>) -> Result<T, LawError> {
 /// The length of the longest prefix whose characters all pass.
 fn prefix(text: &str, pass: impl Fn(char) -> bool) -> usize {
     text.find(|c| !pass(c)).unwrap_or(text.len())
+}
+
+/// Where a name that began at `from` ends.
+const fn ends_at(from: usize, token: &Token) -> Option<usize> {
+    match token {
+        Token::Name(name) => Some(from + name.len()),
+        Token::Quoted(name) => Some(from + name.len() + 2),
+        _ => None,
+    }
 }
 
 fn lex(text: &str) -> Result<Vec<(usize, Token)>, LawError> {
@@ -497,6 +612,17 @@ fn lex(text: &str) -> Result<Vec<(usize, Token)>, LawError> {
                 }
                 (Token::Name(rest[..len].to_string()), len)
             }
+            // Whose reading it is: cpu@web-1, "Web Content"@10.0.0.7. Every hyphen but that of an arrow belongs to it.
+            '@' if tokens.last().is_some_and(|(from, last)| ends_at(*from, last) == Some(at)) => {
+                let place = &rest[1..];
+                let len = prefix(place, |c| is_name_part(c) || c == '-');
+                let len = if place[..len].ends_with('-') && place[len..].starts_with('>') { len - 1 } else { len };
+                if len == 0 {
+                    return fail(at, "the name of a machine should follow the @");
+                }
+                (Token::Place(place[..len].to_string()), len + 1)
+            }
+            '?' => (Token::Blank, 1),
             '=' => return fail(at, "compare with <, <=, > or >="),
             other => return fail(at, alloc::format!("{other:?} means nothing here")),
         };
@@ -561,11 +687,24 @@ struct Parser {
     tokens: Vec<(usize, Token)>,
     next: usize,
     signals: Vec<String>,
+    places: Vec<Option<String>>,
     parts: usize,
     depth: usize,
+    /// Where a `?` stands.
+    blank: Option<usize>,
 }
 
 impl Parser {
+    fn new(text: &str) -> Result<Self, LawError> {
+        let (signals, places) = (Vec::new(), Vec::new());
+        Ok(Self { tokens: lex(text)?, next: 0, signals, places, parts: 0, depth: 0, blank: None })
+    }
+
+    /// Notes a `?`; there is one at most.
+    fn blank(&mut self, at: usize) -> Result<(), LawError> {
+        if self.blank.replace(at).is_some() { fail(at, "only one ? can be filled in at a time") } else { Ok(()) }
+    }
+
     fn peek(&self) -> &Token {
         &self.tokens[self.next].1
     }
@@ -706,6 +845,8 @@ impl Parser {
         let at = self.at();
         match self.take() {
             Token::Span(ms) => Ok(ms),
+            // No written span is this short.
+            Token::Blank => self.blank(at).map(|()| 0),
             _ => fail(at, "a time span is needed here, as in 10s or 1m30s"),
         }
     }
@@ -763,7 +904,8 @@ impl Parser {
             Token::Symbol('-') => {
                 let inner = self.deeper(Self::atom)?;
                 return Ok(Phrase::Term(match Self::term(inner, at + 1)? {
-                    Term::Number(n) => Term::Number(Quantity { number: -n.number, ..n }),
+                    // What is less than a blank is no blank.
+                    Term::Number(n) if !n.number.is_nan() => Term::Number(Quantity { number: -n.number, ..n }),
                     t => {
                         let zero = Quantity { number: 0.0, unit: Unit::One };
                         Term::Binary(Box::new(Term::Number(zero)), Operator::Minus, Box::new(t))
@@ -771,6 +913,10 @@ impl Parser {
                 }));
             }
             Token::Number(n) => return Ok(Phrase::Term(Term::Number(n))),
+            Token::Blank => {
+                self.blank(at)?;
+                return Ok(Phrase::Term(Term::Number(blank::NOTHING)));
+            }
             Token::Span(_) => return fail(at, "a time span needs a time word before it: for, in last, within"),
             Token::Quoted(name) => name,
             Token::Name(name) => {
@@ -791,9 +937,14 @@ impl Parser {
             Token::End => return fail(at, "the law stops short here"),
             _ => return fail(at, "a value is needed here, as in cpu or 90"),
         };
-        let known = self.signals.iter().position(|s| *s == name);
+        let place = if let Token::Place(place) = self.peek() { Some(place.clone()) } else { None };
+        if place.is_some() {
+            self.take();
+        }
+        let known = self.signals.iter().zip(&self.places).position(|(s, p)| (s, p) == (&name, &place));
         Ok(Phrase::Term(Term::Signal(known.unwrap_or_else(|| {
             self.signals.push(name);
+            self.places.push(place);
             self.signals.len() - 1
         }))))
     }
@@ -918,17 +1069,20 @@ pub struct Judgement {
     /// Whether there was anything to judge: something was measured, and for a law of the form
     /// `A -> B`, A held. A law that is never tested is kept, but proves nothing.
     pub tested: bool,
+    /// Whether it held and was tested whatever may still come.
+    pub sure: bool,
 }
 
 impl Judgement {
     /// The verdict on a sample whose future is not over, if no future can change whether the law
-    /// held there, or whether it was tested. By how much may still change.
+    /// held there, or whether it was tested. By how much may still change. That something was tested counts as
+    /// certain if one part of the law shows it alone.
     #[must_use]
     pub fn certain(best: &Self, worst: &Self) -> Option<Self> {
         if !best.verdict.holds {
             return Some(*best);
         }
-        (worst.verdict.holds && worst.tested && best.tested).then_some(*worst)
+        worst.sure.then_some(*worst)
     }
 }
 
@@ -949,6 +1103,15 @@ pub struct Monitor {
 struct Item {
     time: u64,
     verdict: Verdict,
+    /// It holds and is tested in every future.
+    sure: bool,
+}
+
+impl Item {
+    /// A verdict that no future can change.
+    fn known(time: u64, verdict: Verdict) -> Self {
+        Self { time, verdict, sure: verdict.holds && verdict.tested() }
+    }
 }
 
 /// How long it usually is from one sample to the next.
@@ -1012,6 +1175,8 @@ enum Part {
         any: bool,
         implication: bool,
         waiting: [VecDeque<Item>; 2],
+        /// Whether the first of the two may hold, for each conclusion of a step that closes a monitor.
+        maybe: Vec<bool>,
     },
     /// The best or the worst verdict of the span that ends at a sample.
     Past {
@@ -1019,6 +1184,8 @@ enum Part {
         any: bool,
         span: u64,
         queue: VecDeque<Item>,
+        /// Time of the latest sure one.
+        sure: Option<u64>,
     },
     /// The same for the span that begins at it. `open` holds the times of the samples whose span is
     /// not over; the first of them is number `next`.
@@ -1029,6 +1196,8 @@ enum Part {
         open: VecDeque<u64>,
         next: u64,
         queue: VecDeque<(u64, Verdict)>,
+        /// Number of the latest sure one.
+        sure: Option<u64>,
     },
 }
 
@@ -1041,8 +1210,12 @@ impl Part {
                 right.forget();
             }
             Self::Pair { waiting, .. } => waiting.iter_mut().for_each(VecDeque::clear),
-            Self::Past { queue, .. } => queue.clear(),
-            Self::Future { open, queue, .. } => {
+            Self::Past { queue, sure, .. } => {
+                queue.clear();
+                *sure = None;
+            }
+            Self::Future { open, queue, sure, .. } => {
+                *sure = None;
                 open.clear();
                 queue.clear();
             }
@@ -1075,12 +1248,18 @@ impl Node {
             Part::Compare { clause, left, relation, right } => {
                 let Some((index, time, readings)) = now else { return };
                 let (l, r) = (left.read(time, readings), right.read(time, readings));
-                out.push(Item { time, verdict: compare(*clause, index, l, *relation, r) });
+                out.push(Item::known(time, compare(*clause, index, l, *relation, r)));
             }
-            Part::Pair { of, any, implication, waiting: [a, b] } => {
+            Part::Pair { of, any, implication, waiting: [a, b], maybe } => {
+                // The best of endings is tried first, and its answers are at hand when the worst is.
+                let known = if ending == Some(Ending::Worst) { core::mem::take(maybe) } else { Vec::new() };
+                maybe.clear();
                 a.extend(&before[of[0]].out);
                 b.extend(&before[of[1]].out);
                 while let (Some(x), Some(y)) = (a.front(), b.front()) {
+                    let free = known.get(out.len()).copied().unwrap_or(x.verdict.holds);
+                    maybe.push(x.verdict.holds);
+                    let sure = if *implication { y.sure && !free } else { x.sure || y.sure };
                     let (x, y) = (x.verdict, y.verdict);
                     let better = x.order(&y, *any) == Ordering::Greater;
                     // What "A -> B" says of a moment without A is nothing, and with A it is B.
@@ -1089,46 +1268,51 @@ impl Node {
                         (false, _) if better == *any => x,
                         (_, false) | (false, true) => y,
                     };
-                    out.extend(a.pop_front().map(|item| Item { verdict, ..item }));
+                    let sure = sure && verdict.holds;
+                    out.extend(a.pop_front().map(|item| Item { verdict, sure, ..item }));
                     b.pop_front();
                 }
             }
-            Part::Past { of, any, span, queue } => {
+            Part::Past { of, any, span, queue, sure } => {
                 for &item in &before[*of].out {
                     while queue.front().is_some_and(|oldest| oldest.time + *span < item.time) {
                         queue.pop_front();
                     }
                     enqueue(queue, item, *any, |i| i.verdict);
+                    *sure = if item.sure { Some(item.time) } else { *sure };
                     let unseen = item.time < first + *span;
                     let verdict = if *any && unseen { queue[0].verdict.or_unknown() } else { queue[0].verdict };
-                    out.push(Item { verdict, ..item });
+                    let sure = verdict.holds && sure.is_some_and(|last| last + *span >= item.time);
+                    out.push(Item { verdict, sure, ..item });
                 }
             }
-            Part::Future { of, any, span, open, next, queue } => {
+            Part::Future { of, any, span, open, next, queue, sure } => {
                 let mut index = *next + open.len() as u64;
-                let mut close = |time: u64, queue: &mut VecDeque<(u64, Verdict)>, known: bool| {
+                let mut close = |time: u64, queue: &mut VecDeque<(u64, Verdict)>, sure: Option<u64>, known: bool| {
                     while queue.front().is_some_and(|&(index, _)| index < *next) {
                         queue.pop_front();
                     }
+                    let sure = sure.is_some_and(|last| last >= *next);
                     *next += 1;
                     let verdict = match ending {
                         Some(Ending::Best) if *any && !known => queue[0].1.or_unknown(),
                         Some(Ending::Worst) if !*any && !known => Verdict::LOST,
                         _ => queue[0].1,
                     };
-                    out.push(Item { time, verdict });
+                    out.push(Item { time, verdict, sure: sure && verdict.holds });
                 };
                 for item in &before[*of].out {
                     while open.front().is_some_and(|time| time + *span < item.time) {
-                        open.pop_front().into_iter().for_each(|time| close(time, queue, true));
+                        open.pop_front().into_iter().for_each(|time| close(time, queue, *sure, true));
                     }
                     open.push_back(item.time);
                     enqueue(queue, (index, item.verdict), *any, |q| q.1);
+                    *sure = if item.sure { Some(index) } else { *sure };
                     index += 1;
                 }
                 if ending.is_some() {
                     for time in open.drain(..) {
-                        close(time, queue, false);
+                        close(time, queue, *sure, false);
                     }
                 }
             }
@@ -1176,7 +1360,7 @@ impl Monitor {
     fn close(&mut self, out: &mut Vec<Judgement>) {
         for (best, worst) in self.pending() {
             let certain = Judgement::certain(&best, &worst);
-            out.push(certain.unwrap_or(Judgement { verdict: Verdict::FREE, tested: false, ..best }));
+            out.push(certain.unwrap_or(Judgement { verdict: Verdict::FREE, tested: false, sure: false, ..best }));
         }
         self.judged = self.taken;
         self.first = None;
@@ -1194,11 +1378,17 @@ impl Monitor {
         if self.judged == self.taken {
             return Vec::new();
         }
-        let [best, worst] = [Ending::Best, Ending::Worst].map(|ending| {
-            let mut out = Vec::new();
-            self.clone().advance(None, Some(ending), &mut out);
-            out
-        });
+        let mut monitor = self.clone();
+        let (mut best, mut worst) = (Vec::new(), Vec::new());
+        monitor.advance(None, Some(Ending::Best), &mut best);
+        let answers = monitor.nodes;
+        let mut monitor = self.clone();
+        for (node, answer) in monitor.nodes.iter_mut().zip(answers) {
+            if let (Part::Pair { maybe, .. }, Part::Pair { maybe: found, .. }) = (&mut node.part, answer.part) {
+                *maybe = found;
+            }
+        }
+        monitor.advance(None, Some(Ending::Worst), &mut worst);
         best.into_iter().zip(worst).collect()
     }
 
@@ -1233,8 +1423,8 @@ impl Monitor {
             rest[0].step(before, now, first, ending);
         }
         for item in self.nodes.last().into_iter().flat_map(|root| &root.out) {
-            let Item { time, verdict } = *item;
-            out.push(Judgement { index: self.judged, time, verdict, tested: verdict.tested() });
+            let Item { time, verdict, sure } = *item;
+            out.push(Judgement { index: self.judged, time, verdict, tested: verdict.tested(), sure });
             self.judged += 1;
         }
     }
@@ -1306,12 +1496,7 @@ impl Meter {
             Self::Signal(i) => readings[*i],
             Self::Binary(a, op, b) => {
                 let (a, b) = (a.read(now, readings), b.read(now, readings));
-                match op {
-                    Operator::Plus => a + b,
-                    Operator::Minus => a - b,
-                    Operator::Times => a * b,
-                    Operator::Over => a / b,
-                }
+                op.apply(a, b)
             }
             Self::Extreme { of, largest, span, queue } => {
                 let value = of.read(now, readings);
@@ -1350,10 +1535,74 @@ impl Meter {
 struct Builder<'a> {
     nodes: Vec<Node>,
     clauses: Vec<Clause>,
-    signals: &'a [String],
+    signals: Names<'a>,
+    /// For readings with two ends: whether each is taken at the one that favours the law.
+    favour: Option<bool>,
+    /// There is no telling which end that is.
+    stuck: bool,
 }
 
-impl Builder<'_> {
+/// An end of a range.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Low,
+    High,
+}
+
+impl End {
+    const fn other(self) -> Self {
+        match self {
+            Self::Low => Self::High,
+            Self::High => Self::Low,
+        }
+    }
+}
+
+impl<'a> Builder<'a> {
+    fn new(signals: Names<'a>, favour: Option<bool>) -> Self {
+        Self { nodes: Vec::new(), clauses: Vec::new(), signals, favour, stuck: false }
+    }
+
+    fn monitor(self, formula: &Formula) -> Monitor {
+        let reach = reach(formula);
+        Monitor { nodes: self.nodes, first: None, pace: Pace::default(), taken: 0, judged: 0, reach }
+    }
+
+    /// The meter of `term`, or of one `end` of the range it lies in.
+    fn meter(&mut self, term: &Term, end: Option<End>) -> Meter {
+        match term {
+            Term::Number(n) => Meter::Number(n.value()),
+            Term::Signal(i) => Meter::Signal(end.map_or(*i, |end| 2 * i + usize::from(end == End::High))),
+            Term::Binary(a, op, b) => {
+                let ends = match (op, end) {
+                    (_, None) => [None; 2],
+                    (Operator::Plus, _) => [end; 2],
+                    (Operator::Minus, Some(e)) => [end, Some(e.other())],
+                    (Operator::Times | Operator::Over, Some(e)) => {
+                        // A number says by its sign which end becomes which; the other side may be anything.
+                        let by = |sign: f64| Some(if sign < 0.0 { e.other() } else { e });
+                        match (op, constant(a), constant(b)) {
+                            (_, _, Some(b)) => [by(b); 2],
+                            (Operator::Times, Some(a), None) => [by(a); 2],
+                            _ => {
+                                self.stuck = true;
+                                [end; 2]
+                            }
+                        }
+                    }
+                };
+                Meter::Binary(Box::new(self.meter(a, ends[0])), *op, Box::new(self.meter(b, ends[1])))
+            }
+            Term::Window(fold, inner, span) => {
+                let (of, span, queue) = (Box::new(self.meter(inner, end)), *span, VecDeque::new());
+                match fold {
+                    Fold::Mean => Meter::Mean { of, span, queue, sum: Sum::default() },
+                    Fold::Min | Fold::Max => Meter::Extreme { of, largest: *fold == Fold::Max, span, queue },
+                }
+            }
+        }
+    }
+
     fn formula(&mut self, formula: &Formula, wanted: bool) -> usize {
         let part = match formula {
             Formula::Not(a) => return self.formula(a, !wanted),
@@ -1361,7 +1610,11 @@ impl Builder<'_> {
                 let relation = if wanted { *relation } else { relation.negated() };
                 let [left, right] = [a, b].map(|t| TermText(t, self.signals).to_string());
                 self.clauses.push(Clause { left, relation: relation.symbol(), right });
-                Part::Compare { clause: self.clauses.len() - 1, left: meter(a), relation, right: meter(b) }
+                // The law wants its left side to be large, or small.
+                let large = matches!(relation, Relation::More | Relation::AtLeast);
+                let end = self.favour.map(|favour| if favour == large { End::High } else { End::Low });
+                let (left, right) = (self.meter(a, end), self.meter(b, end.map(End::other)));
+                Part::Compare { clause: self.clauses.len() - 1, left, relation, right }
             }
             Formula::And(a, b) | Formula::Or(a, b) => {
                 let any = matches!(formula, Formula::Or(..)) == wanted;
@@ -1370,6 +1623,7 @@ impl Builder<'_> {
                     any,
                     implication: false,
                     waiting: Default::default(),
+                    maybe: Vec::new(),
                 }
             }
             Formula::Implies(a, b) => Part::Pair {
@@ -1377,15 +1631,16 @@ impl Builder<'_> {
                 any: wanted,
                 implication: wanted,
                 waiting: Default::default(),
+                maybe: Vec::new(),
             },
             Formula::Timed(a, tense, span) => {
                 let of = self.formula(a, wanted);
                 let any = matches!(tense, Tense::InLast | Tense::Within) == wanted;
                 let span = *span;
                 if matches!(tense, Tense::For | Tense::InLast) {
-                    Part::Past { of, any, span, queue: VecDeque::new() }
+                    Part::Past { of, any, span, queue: VecDeque::new(), sure: None }
                 } else {
-                    Part::Future { of, any, span, open: VecDeque::new(), next: 0, queue: VecDeque::new() }
+                    Part::Future { of, any, span, open: VecDeque::new(), next: 0, queue: VecDeque::new(), sure: None }
                 }
             }
         };
@@ -1394,18 +1649,13 @@ impl Builder<'_> {
     }
 }
 
-fn meter(term: &Term) -> Meter {
+/// The value of a term that no reading has a say in.
+fn constant(term: &Term) -> Option<f64> {
     match term {
-        Term::Number(n) => Meter::Number(n.value()),
-        Term::Signal(i) => Meter::Signal(*i),
-        Term::Binary(a, op, b) => Meter::Binary(Box::new(meter(a)), *op, Box::new(meter(b))),
-        Term::Window(fold, inner, span) => {
-            let (of, span, queue) = (Box::new(meter(inner)), *span, VecDeque::new());
-            match fold {
-                Fold::Mean => Meter::Mean { of, span, queue, sum: Sum::default() },
-                Fold::Min | Fold::Max => Meter::Extreme { of, largest: *fold == Fold::Max, span, queue },
-            }
-        }
+        Term::Number(n) => Some(n.value()),
+        Term::Signal(_) => None,
+        Term::Binary(a, op, b) => Some(op.apply(constant(a)?, constant(b)?)),
+        Term::Window(_, inner, _) => constant(inner),
     }
 }
 
@@ -1477,6 +1727,22 @@ mod tests {
         let judged = judge("cpu > 80 -> cpu < 50 within 2s", &[10.0, 20.0, 90.0, 30.0]);
         assert!(judged.iter().all(|j| j.verdict.holds));
         assert_eq!(judged.iter().map(|j| j.tested).collect::<Vec<_>>(), [false, false, true, false]);
+    }
+
+    #[test]
+    fn it_is_certain_that_something_was_tested_only_if_no_future_can_undo_it() {
+        // The law is kept already, by its middle part. But if the first fails in the next second, that part has
+        // nothing to say, and the last may fail as well: then nothing was tested.
+        let law = Law::parse("(cpu <= 0 for next 1s -> mem >= 1) or cpu < 1 for next 1s").unwrap();
+        let mut monitor = law.monitor();
+        let mut out = Vec::new();
+        monitor.push(0, &[0.0, 1.0], &mut out);
+        let (best, worst) = monitor.pending()[0];
+        assert!(best.verdict.holds && best.tested && worst.verdict.holds && worst.tested && !worst.sure);
+        assert_eq!(Judgement::certain(&best, &worst), None);
+        monitor.push(500, &[1.0, 0.0], &mut out);
+        monitor.push(1_600, &[1.0, 0.0], &mut out);
+        assert!(out[0].verdict.holds && !out[0].tested && !out[0].sure);
     }
 
     #[test]
@@ -1596,6 +1862,31 @@ mod tests {
         let long = Law::parse(&alloc::format!("x > 1{}", " and x > 1".repeat(60))).unwrap();
         assert!(!long.to_string().contains('('));
         assert!(Law::parse(&alloc::format!("x > 1{}", " and x > 1".repeat(10_000))).is_err());
+    }
+
+    #[test]
+    fn a_range_is_judged_at_the_end_that_matters() {
+        let judge = |text: &str, ends: [f64; 2]| {
+            let judges = Law::parse(text).unwrap().between()?;
+            Some(judges.map(|mut judge| {
+                let mut out = Vec::new();
+                judge.push(0, &ends, &mut out);
+                out[0].verdict.holds
+            }))
+        };
+        for (text, ends, answer) in [
+            ("x < 5", [1.0, 4.0], Some([true, true])),
+            ("x < 5", [1.0, 6.0], Some([false, true])),
+            ("x < 5", [5.0, 6.0], Some([false, false])),
+            ("not x < 5", [1.0, 6.0], Some([false, true])),
+            ("10 - x > 5", [1.0, 6.0], Some([false, true])),
+            ("x * (0 - 2) > 0 - 9", [1.0, 4.0], Some([true, true])),
+            ("x / 2 >= 0.5", [1.0, 4.0], Some([true, true])),
+            ("x * x > 5", [1.0, 4.0], None),
+            ("5 / x > 5", [1.0, 4.0], None),
+        ] {
+            assert_eq!(judge(text, ends), answer, "{text}");
+        }
     }
 
     // ── against the definition ──
@@ -1751,6 +2042,30 @@ mod tests {
         }
     }
 
+    /// Whether a formula, or its opposite, holds at sample `i` and is tested, whatever comes after the last sample:
+    /// it holds even at worst, and one of its parts shows by itself that there was something to judge.
+    fn surely(f: &Formula, i: usize, wanted: bool, times: &[u64], xs: &[[f64; 2]]) -> bool {
+        let at = |f: &Formula, i: usize, wanted: bool| surely(f, i, wanted, times, xs);
+        let holds = |f: &Formula, wanted: bool, best: bool| meaning(f, i, wanted, best, times, xs).0;
+        holds(f, wanted, false)
+            && match f {
+                Formula::Compare(..) => meaning(f, i, wanted, false, times, xs) != (true, f64::INFINITY),
+                Formula::Not(a) => at(a, i, !wanted),
+                Formula::And(a, b) | Formula::Or(a, b) => at(a, i, wanted) || at(b, i, wanted),
+                Formula::Implies(a, b) if wanted => at(b, i, true) && !holds(a, false, true),
+                Formula::Implies(a, b) => at(a, i, true) || at(b, i, false),
+                Formula::Timed(a, tense, span) => (0..times.len()).any(|j| {
+                    let past = matches!(tense, Tense::For | Tense::InLast);
+                    let inside = if past {
+                        j <= i && times[j] + span >= times[i]
+                    } else {
+                        j >= i && times[j] <= times[i] + span
+                    };
+                    inside && at(a, j, wanted)
+                }),
+            }
+    }
+
     /// Where the samples fall apart: the first of every stretch without a silence.
     fn stretches(times: &[u64]) -> Vec<usize> {
         let (mut starts, mut steps) = (vec![0], Vec::new());
@@ -1812,7 +2127,7 @@ mod tests {
                     // At the end of a stretch only what is certain counts.
                     let closed = if !best.0 {
                         best
-                    } else if worst.0 && tested(worst) && tested(best) {
+                    } else if surely(&formula, i - from, true, &times[from..to], &xs[from..to]) {
                         worst
                     } else {
                         (true, f64::INFINITY)
@@ -1851,6 +2166,43 @@ mod tests {
             }
         }
 
+        /// Whatever the readings were between their ends: what holds surely holds, and what holds does so maybe.
+        #[test]
+        fn the_two_judges_have_every_reading_between_them(
+            formula in formulas(),
+            steps in proptest::collection::vec(
+                (prop_oneof![14 => 0u64..5, 1 => Just(400_000)], [(-4i32..5, 0i32..3, 0.0..1.0), (-4i32..5, 0i32..3, 0.0..1.0)]),
+                1..30,
+            ),
+        ) {
+            let law = law_of(&formula);
+            let Some([mut surely, mut maybe]) = law.between() else { return Ok(()) };
+            let (mut truth, mut time) = (law.monitor(), 0);
+            let mut out = [Vec::new(), Vec::new(), Vec::new()];
+            for (step, values) in steps {
+                time += step;
+                let (mut ends, mut exact) = ([0.0; 4], [0.0; 2]);
+                for (slot, name) in law.signals().iter().enumerate() {
+                    let (low, width, at) = values[usize::from(name == "b")];
+                    let low = if low == -4 { f64::NAN } else { f64::from(low) };
+                    (ends[2 * slot], ends[2 * slot + 1]) = (low, low + f64::from(width));
+                    exact[slot] = low + f64::from(width) * at;
+                }
+                surely.push(time, &ends, &mut out[0]);
+                truth.push(time, &exact, &mut out[1]);
+                maybe.push(time, &ends, &mut out[2]);
+            }
+            let ended = [&surely, &truth, &maybe].map(Monitor::pending);
+            for (i, pending) in ended.iter().enumerate() {
+                out[i].extend(pending.iter().map(|(best, _)| *best));
+            }
+            prop_assert_eq!((out[0].len(), out[2].len()), (out[1].len(), out[1].len()));
+            for ((surely, truth), maybe) in out[0].iter().zip(&out[1]).zip(&out[2]) {
+                prop_assert!(!surely.verdict.holds || truth.verdict.holds, "{} at {}", law, truth.index);
+                prop_assert!(!truth.verdict.holds || maybe.verdict.holds, "{} at {}", law, truth.index);
+            }
+        }
+
         #[test]
         fn a_law_written_out_reads_back_the_same(formula in formulas()) {
             let law = law_of(&formula);
@@ -1860,11 +2212,20 @@ mod tests {
         }
 
         #[test]
+        fn whose_a_reading_is_survives_being_written_out(name in "[ -!#-~]{1,9}", place in "[a-z0-9][a-z0-9.-]{0,8}") {
+            let text = alloc::format!("not \"{name}\"@{place} < 5 or \"{name}\" < 6");
+            let law = Law::parse(&text).unwrap();
+            prop_assert_eq!(law.places(), [Some(place), None]);
+            let again = Law::parse(&law.to_string()).unwrap();
+            prop_assert_eq!((again.signals(), again.places()), (law.signals(), law.places()), "{}", law);
+        }
+
+        #[test]
         fn any_text_is_a_law_or_an_error(
             words in proptest::collection::vec(
                 prop_oneof![
                     "\\PC{0,3}",
-                    "(cpu|mem|not|and|or|for|next|in|last|within|avg|max|->|<|>=|\\(|\\)|,|5|90%|10s|2GiB|-|/|\"a b\") ?",
+                    "(cpu|mem|not|and|or|for|next|in|last|within|avg|max|->|<|>=|\\(|\\)|,|5|90%|10s|2GiB|-|/|\"a b\"|@|@web-1) ?",
                 ],
                 0..20,
             )

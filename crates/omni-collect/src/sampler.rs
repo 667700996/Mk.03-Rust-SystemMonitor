@@ -9,9 +9,9 @@
 //!   between samples) is a `select!` that also listens to the control
 //!   channel, so `Drop` can always stop and join the thread.
 //! * *Deadline-based pacing* — the next sample is scheduled relative to when
-//!   the previous one *started*, so collection cost does not accumulate into
-//!   drift, and an interval change takes effect immediately rather than after
-//!   the current (possibly 10 s) wait.
+//!   the previous one was *due*, so neither what collecting takes nor how late
+//!   the thread wakes up accumulates into drift, and an interval change takes
+//!   effect immediately rather than after the current (possibly 60 s) wait.
 
 use crate::hold::HoldError;
 use crate::model::{HostInfo, ProcessKey, Snapshot};
@@ -140,6 +140,15 @@ struct Pace<'a> {
     answers: VecDeque<SamplerEvent>,
 }
 
+/// The moment from which the next sample is due, if this one was due at `due` and began at `started`.
+///
+/// Nobody wakes up to the microsecond. Counting from when a sample was due keeps those delays from adding up. But two
+/// samples must not come much closer than was asked for, so only a little is made up for at a time.
+fn on_time(due: Instant, started: Instant, pace: Duration) -> Instant {
+    let late = started.saturating_duration_since(due).min(pace / 16);
+    started.checked_sub(late).unwrap_or(started)
+}
+
 impl Pace<'_> {
     /// Does what a message asks for. Returns `false` if the sampler should stop.
     fn obey(&mut self, msg: Result<Control, RecvError>) -> bool {
@@ -194,6 +203,7 @@ impl Pace<'_> {
         if !self.wait(Instant::now(), |this| this.source.warmup()) {
             return;
         }
+        let mut due = Instant::now();
         loop {
             let started = Instant::now();
             let Some(snapshot) = self.source.sample() else {
@@ -218,9 +228,14 @@ impl Pace<'_> {
             }
 
             let event = SamplerEvent::Snapshot { snapshot: Box::new(snapshot), recording };
-            if !self.send(event) || !self.wait(started, |this| this.source.next_delay(this.interval)) {
+            if !self.send(event) {
                 return;
             }
+            let from = on_time(due, started, self.source.next_delay(self.interval));
+            if !self.wait(from, |this| this.source.next_delay(this.interval)) {
+                return;
+            }
+            due = from + self.source.next_delay(self.interval);
         }
     }
 }
@@ -247,6 +262,52 @@ mod tests {
         s.set_interval(Duration::from_millis(20));
         next_snapshot(&s);
         next_snapshot(&s);
+    }
+
+    #[test]
+    fn small_delays_do_not_add_up_and_large_ones_are_not_caught_up_with() {
+        let (begin, pace) = (Instant::now(), Duration::from_secs(1));
+        let ms = Duration::from_millis;
+        // Always ten milliseconds late: after a hundred samples, still ten.
+        let mut due = begin;
+        for _ in 0..100 {
+            due = on_time(due, due + ms(10), pace) + pace;
+        }
+        assert_eq!(due, begin + pace * 100);
+        // Five seconds late, once: the next is not due at once, let alone five of them.
+        let started = begin + ms(5_000);
+        assert_eq!(on_time(begin, started, pace) + pace / 16, started);
+        assert_eq!(on_time(begin, begin, pace), begin);
+    }
+
+    /// Fails after a few writes, as a full disk would.
+    struct Full(usize);
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(1).ok_or(std::io::ErrorKind::StorageFull)?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn sampling_goes_on_without_a_recorder_that_fails() {
+        let source = SyntheticSource::new(4);
+        let writer = RecordingWriter::new(Full(3), source.host()).unwrap();
+        let s = Sampler::spawn(Box::new(source), Duration::from_millis(1), Some(writer));
+        let (mut frames, mut failed, mut after) = (Vec::new(), 0, 0);
+        while after < 5 {
+            match s.events().recv_timeout(Duration::from_secs(10)).unwrap() {
+                SamplerEvent::Snapshot { recording: Some(stats), .. } => frames.push(stats.frames),
+                SamplerEvent::Snapshot { recording: None, .. } => after += 1,
+                SamplerEvent::RecorderFailed(why) => failed += usize::from(!why.is_empty()),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!((frames, failed), (vec![1, 2], 1));
     }
 
     #[test]

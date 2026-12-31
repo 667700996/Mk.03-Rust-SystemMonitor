@@ -258,7 +258,8 @@ impl SyntheticSource {
         let mut spared = 0.0;
         for p in processes {
             let held = self.held.contains(&p.pid);
-            let idle = ANSWERING.iter().find(|_| self.held.contains(&POLLER)).and(ANSWERING.iter().find(|a| a.0 == p.pid));
+            let idle =
+                ANSWERING.iter().find(|_| self.held.contains(&POLLER)).and(ANSWERING.iter().find(|a| a.0 == p.pid));
             let share = if held { 1.0 } else { idle.map_or(0.0, |a| a.1) };
             if share > 0.0 {
                 let left = quantize_pct((f64::from(p.cpu) * (1.0 - share)) as f32);

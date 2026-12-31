@@ -17,6 +17,7 @@ pub mod app;
 pub mod backtest;
 pub mod cli;
 pub mod headless;
+pub mod rehearsal;
 pub mod runtime;
 pub mod signals;
 pub mod terminal;

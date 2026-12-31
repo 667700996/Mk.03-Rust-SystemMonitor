@@ -12,6 +12,24 @@ pub fn abs(x: f64) -> f64 {
     f64::from_bits(x.to_bits() & !(1 << 63))
 }
 
+/// One divided by the square root of `x`, to eleven digits at least, for what is asked for by the hundred thousand: the
+/// answer is guessed from the bit pattern and refined four times, without a single division.
+///
+/// Only for normal numbers up to 1e300; anything else gives a meaningless result.
+///
+/// ```
+/// assert!((omni_core::math::inverse_sqrt(4.0) - 0.5).abs() < 1e-11);
+/// ```
+#[inline]
+#[must_use]
+pub fn inverse_sqrt(x: f64) -> f64 {
+    let mut y = f64::from_bits(0x5FE6_EB50_C7B5_37A9_u64.wrapping_sub(x.to_bits() >> 1));
+    for _ in 0..4 {
+        y *= 1.5 - 0.5 * x * y * y;
+    }
+    y
+}
+
 /// Correctly rounded square root for all finite non-negative inputs.
 ///
 /// The initial estimate halves the biased exponent straight in the IEEE-754

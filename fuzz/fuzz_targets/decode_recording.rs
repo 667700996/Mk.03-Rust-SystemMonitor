@@ -7,9 +7,9 @@ use omni_collect::recording::{MAGIC, RecordingReader, VERSION};
 fuzz_target!(|data: &[u8]| {
     // Half the inputs get a valid signature so the fuzzer reaches frame decoding.
     let mut bytes = Vec::with_capacity(data.len() + 9);
-    if data.first().is_some_and(|b| b & 1 == 0) {
+    if let Some(b) = data.first().filter(|&b| b & 1 == 0) {
         bytes.extend_from_slice(&MAGIC);
-        bytes.push(VERSION);
+        bytes.push(if b & 2 == 0 { VERSION } else { 1 });
         bytes.extend_from_slice(&data[1..]);
     } else {
         bytes.extend_from_slice(data);

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f5db3a7cfae651a05b4dbc75b1bbbf4b625eac3e8ee60dec022cb461a8024071 # shrinks to formula = Or(Implies(Timed(Compare(Binary(Number(Quantity { number: 0.0, unit: One }), Plus, Signal(0)), AtMost, Number(Quantity { number: 0.0, unit: One })), ForNext, 1), Compare(Number(Quantity { number: 0.001, unit: Bytes("KB") }), AtMost, Signal(1))), Timed(Compare(Window(Mean, Number(Quantity { number: 0.0, unit: One }), 1), Less, Number(Quantity { number: 0.001, unit: Bytes("KB") })), ForNext, 1)), steps = [(0, 0, 1), (0, 1, 0)]
