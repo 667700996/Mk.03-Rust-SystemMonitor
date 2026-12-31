@@ -16,11 +16,23 @@ pub struct ExitSignals {
 
 impl ExitSignals {
     /// Takes over SIGTERM, SIGHUP and SIGINT for the rest of the process.
-    #[cfg(unix)]
     pub fn install() -> io::Result<Self> {
+        Self::install_but(false)
+    }
+
+    /// The same, but leaves SIGHUP ignored if whoever started omni wanted it ignored, as `nohup` does.
+    pub fn install_politely() -> io::Result<Self> {
+        Self::install_but(hangup_is_ignored())
+    }
+
+    #[cfg(unix)]
+    fn install_but(hangup_ignored: bool) -> io::Result<Self> {
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
-        let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT])?;
+        let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT])?;
+        if !hangup_ignored {
+            signals.handle().add_signal(SIGHUP)?;
+        }
         let (tx, received) = crossbeam_channel::bounded(1);
         std::thread::Builder::new().name("omni-signals".into()).spawn(move || {
             for signal in signals.forever() {
@@ -34,7 +46,7 @@ impl ExitSignals {
 
     /// There are no such signals here: the channel stays silent.
     #[cfg(not(unix))]
-    pub fn install() -> io::Result<Self> {
+    fn install_but(_: bool) -> io::Result<Self> {
         Ok(Self { received: crossbeam_channel::never() })
     }
 
@@ -42,6 +54,22 @@ impl ExitSignals {
     pub fn received(&self) -> &Receiver<i32> {
         &self.received
     }
+}
+
+/// Whether SIGHUP is ignored. There is no way to ask without `unsafe`, but what a process ignores its children ignore
+/// as well: so one of them sends it to itself, and says whether it is still there.
+#[cfg(unix)]
+fn hangup_is_ignored() -> bool {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("/bin/sh");
+    child.args(["-c", "kill -HUP $$; exit 3"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    child.status().is_ok_and(|status| status.code() == Some(3))
+}
+
+/// There is no such signal here.
+#[cfg(not(unix))]
+const fn hangup_is_ignored() -> bool {
+    true
 }
 
 /// Makes this process outlive the signals that would end it, for as long as it has
@@ -79,6 +107,13 @@ mod tests {
     use super::*;
     use signal_hook::consts::{SIGHUP, SIGTERM};
     use std::time::Duration;
+
+    #[test]
+    fn a_hangup_is_not_ignored_by_itself() {
+        // Whoever runs the tests may have begun them with `nohup`: ask what comes of it in a shell of our own.
+        let ask = "trap '' HUP; sh -c 'kill -HUP $$; exit 3'; [ $? = 3 ]";
+        assert!(std::process::Command::new("/bin/sh").args(["-c", ask]).status().unwrap().success());
+    }
 
     #[test]
     fn signals_become_messages_instead_of_killing_the_process() {

@@ -31,7 +31,7 @@ pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("VIEW", ""),
             ("+  -  T", "interval / theme"),
             ("[  ]  C", "turn a chapter| / all"),
-            ("u", "unwritten laws"),
+            ("u  r", "unwritten laws| / job"),
             ("a  v", "atlas| of programs / versus"),
             ("Esc  q", "put away / quit"),
         ],

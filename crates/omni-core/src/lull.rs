@@ -38,8 +38,9 @@ const EDGES: [f64; LEVELS] = [0.02, 0.05, 0.08, 0.12, 0.17, 0.23, 0.31, 0.42, 0.
 const PRIOR: f64 = 2.0;
 /// …which is that the load most likely stays, and otherwise may go anywhere.
 const STAY: f64 = 0.8;
-/// The price of a step of rest: next to nothing, but of two ways that are as good the one that is done sooner is better.
-const WAIT: f32 = 0.001;
+/// What it has to save to wait until the last moment, as a share of the whole machine while the job runs: of two ways that
+/// are nearly as good the one that is done sooner is better, and a hope that nothing speaks for is not worth hours.
+const PATIENCE: f64 = 0.02;
 
 /// The level that a share of the machine belongs to.
 #[must_use]
@@ -53,16 +54,25 @@ pub fn bounds(level: usize) -> (f64, f64) {
     (if level == 0 { 0.0 } else { EDGES[level - 1] }, EDGES[level])
 }
 
-/// What a level costs a job that runs through it for one step: its middle.
-fn cost(level: usize) -> f32 {
-    let (low, high) = bounds(level);
-    f64::midpoint(low, high) as f32
+/// Below this share of the machine nobody notices the job, nor is there anything better worth waiting for.
+const CALM: f64 = 0.05;
+
+/// What it costs to run while others use `share`.
+fn toll(share: f64) -> f64 {
+    share.max(CALM)
 }
 
-/// How often each level of load has followed each other.
+/// The price of a step of rest: that of all there can be adds up to [`PATIENCE`].
+fn wait(steps: usize, work: usize) -> f64 {
+    PATIENCE * work as f64 / steps.saturating_sub(work).max(1) as f64
+}
+
+/// How often each level of load has followed each other, and what it was like.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chain {
     seen: [[f64; LEVELS]; LEVELS],
+    /// The loads of every level added up, and their number.
+    loads: [(f64, f64); LEVELS],
     last: Option<usize>,
 }
 
@@ -76,12 +86,14 @@ impl Chain {
     /// One that has seen nothing.
     #[must_use]
     pub const fn new() -> Self {
-        Self { seen: [[0.0; LEVELS]; LEVELS], last: None }
+        Self { seen: [[0.0; LEVELS]; LEVELS], loads: [(0.0, 0.0); LEVELS], last: None }
     }
 
     /// Learns the load of the next step.
     pub fn learn(&mut self, share: f64) {
         let now = level(share);
+        let (sum, count) = &mut self.loads[now];
+        (*sum, *count) = (*sum + share.clamp(0.0, 1.0), *count + 1.0);
         if let Some(last) = self.last {
             self.seen[last][now] += 1.0;
         }
@@ -97,6 +109,15 @@ impl Chain {
     #[must_use]
     pub fn steps(&self) -> f64 {
         self.seen.iter().flatten().sum()
+    }
+
+    /// What a level costs a job that runs through it for one step: the mean of the loads that were seen at it, and of its
+    /// middle. The middle alone would promise that the load is a little lower later, or higher, than it is now, where it
+    /// never changes.
+    #[must_use]
+    pub fn cost(&self, level: usize) -> f64 {
+        let ((low, high), (sum, count)) = (bounds(level), self.loads[level]);
+        toll((sum + f64::midpoint(low, high)) / (count + 1.0))
     }
 
     /// How likely each level is to come after `from`.
@@ -116,6 +137,7 @@ pub struct Plan {
     steps: usize,
     work: usize,
     switch: f32,
+    wait: f32,
     whole: bool,
     next: [[f32; LEVELS]; LEVELS],
     /// The load to be expected in a step, by the level of the one before.
@@ -134,9 +156,10 @@ impl Plan {
         let work = work.min(steps);
         let next: [[f32; LEVELS]; LEVELS] = core::array::from_fn(|from| chain.after(from).map(|p| p as f32));
         // The load of the step to be decided on is not known yet, only that of the one before.
-        let toll = next.map(|next| next.iter().enumerate().map(|(to, p)| p * cost(to)).sum::<f32>());
+        let toll = next.map(|next| next.iter().enumerate().map(|(to, p)| p * chain.cost(to) as f32).sum::<f32>());
         let worth = vec![[[f32::INFINITY; LEVELS]; 2]; (steps + 1) * (work + 1)];
-        let mut plan = Self { steps, work, switch: switch as f32, whole, next, toll, worth };
+        let mut plan =
+            Self { steps, work, switch: switch as f32, wait: wait(steps, work) as f32, whole, next, toll, worth };
         // The same one step later, before its level is known.
         let mut ahead = vec![[[f32::INFINITY; LEVELS]; 2]; work + 1];
         for left in 0..=steps {
@@ -144,13 +167,14 @@ impl Plan {
             plan.worth[row] = [[0.0; LEVELS]; 2];
             for work_left in 1..=work.min(left) {
                 let (after_run, after_rest) = (ahead[work_left - 1][1], ahead[work_left][0]);
-                let value = &mut plan.worth[row + work_left];
-                for (on, value) in value.iter_mut().enumerate() {
-                    for (level, value) in value.iter_mut().enumerate() {
+                let mut worth = [[0.0; LEVELS]; 2];
+                for (on, worth) in worth.iter_mut().enumerate() {
+                    for (level, value) in worth.iter_mut().enumerate() {
                         let run = toll[level] + after_run[level];
-                        *value = plan_choices(run, after_rest[level], plan.switch, whole, on == 1).0;
+                        *value = plan.choose(run, after_rest[level], on == 1).0;
                     }
                 }
+                plan.worth[row + work_left] = worth;
             }
             for (ahead, worth) in ahead.iter_mut().zip(&plan.worth[row..]) {
                 for (ahead, worth) in ahead.iter_mut().zip(worth) {
@@ -176,12 +200,23 @@ impl Plan {
             let worth = &self.worth[(left - 1) * (self.work + 1) + work][on];
             self.next[level].iter().zip(worth).map(|(p, v)| p * v).sum()
         };
-        plan_choices(self.toll[level] + ahead(work - 1, 1), ahead(work, 0), self.switch, self.whole, running).1
+        self.choose(self.toll[level] + ahead(work - 1, 1), ahead(work, 0), running).1
+    }
+
+    /// The better of the two things to do, and whether that is to run.
+    fn choose(&self, run: f32, rest: f32, running: bool) -> (f32, bool) {
+        let rest = rest + self.wait;
+        let (run, rest) = match (running, self.whole) {
+            (true, true) => (run, f32::INFINITY),
+            (true, false) => (run, rest + self.switch),
+            (false, _) => (run + self.switch, rest),
+        };
+        (run.min(rest), run <= rest)
     }
 
     /// What is to be expected from here on, after a step in which others used `share` of the machine: their load in all while
-    /// the job runs, in steps on a machine that is all in use, the price of its interruptions, and a thousandth for every
-    /// step of rest. Between whole steps it is as far between.
+    /// the job runs, in steps on a machine that is all in use, the price of its interruptions, and of every step of
+    /// rest. Between whole steps it is as far between.
     #[must_use]
     pub fn expects(&self, left: f64, work: f64, share: f64, running: bool) -> f64 {
         if work <= 0.0 {
@@ -227,12 +262,12 @@ impl Plan {
                 })
             })
             .collect();
-        let (switch, wait) = (f64::from(self.switch), f64::from(WAIT) * part);
+        let (switch, wait) = (f64::from(self.switch), f64::from(self.wait) * part);
         let mut first = running;
         for (at, share) in near.iter().enumerate().rev() {
             for done in 0..=at {
                 let over = work - done as f64 * part <= 0.0;
-                let (run, rest) = (share * part + worth[done + 1][1], worth[done][0] + wait);
+                let (run, rest) = (toll(*share) * part + worth[done + 1][1], worth[done][0] + wait);
                 let pause = if self.whole { f64::INFINITY } else { switch };
                 let choices = [(run + switch, rest), (run, rest + pause)];
                 if at == 0 {
@@ -244,13 +279,6 @@ impl Plan {
         }
         first
     }
-}
-
-/// The better of the two things to do, and whether that is to run.
-fn plan_choices(run: f32, rest: f32, switch: f32, whole: bool, on: bool) -> (f32, bool) {
-    let (run, rest) =
-        if on { (run, if whole { f32::INFINITY } else { rest + switch + WAIT }) } else { (run + switch, rest + WAIT) };
-    (run.min(rest), run <= rest)
 }
 
 #[cfg(test)]
@@ -265,11 +293,11 @@ mod tests {
         (steps, work, switch): (usize, usize, f64),
         decide: &impl Fn(usize, usize, usize, bool) -> bool,
     ) -> [f64; LEVELS] {
-        // By steps left, work left and whether it ran: the load to be expected from there on.
+        // The prices of a change and of a rest. By steps left, work left and whether it ran: the load to be expected from there on.
         fn from(
             chain: &Chain,
             (left, work, on): (usize, usize, bool),
-            switch: f64,
+            (switch, rest): (f64, f64),
             decide: &impl Fn(usize, usize, usize, bool) -> bool,
         ) -> [f64; LEVELS] {
             if work == 0 {
@@ -278,17 +306,21 @@ mod tests {
             assert!(work <= left, "the deadline is missed");
             let after = [false, true].map(|run| {
                 let work = work - usize::from(run);
-                if work >= left { [f64::INFINITY; LEVELS] } else { from(chain, (left - 1, work, run), switch, decide) }
+                if work >= left {
+                    [f64::INFINITY; LEVELS]
+                } else {
+                    from(chain, (left - 1, work, run), (switch, rest), decide)
+                }
             });
             core::array::from_fn(|level| {
                 let run = decide(left, work, level, on);
                 let ahead: f64 = (0..LEVELS).map(|to| chain.after(level)[to] * after[usize::from(run)][to]).sum();
-                let toll: f64 = (0..LEVELS).map(|to| chain.after(level)[to] * f64::from(cost(to))).sum();
-                let now = if run { toll } else { f64::from(WAIT) };
+                let toll: f64 = (0..LEVELS).map(|to| chain.after(level)[to] * chain.cost(to)).sum();
+                let now = if run { toll } else { rest };
                 now + switch * f64::from(u8::from(run != on)) + ahead
             })
         }
-        from(chain, (steps, work, false), switch, decide)
+        from(chain, (steps, work, false), (switch, wait(steps, work)), decide)
     }
 
     fn chains() -> impl Strategy<Value = Chain> {
@@ -308,7 +340,7 @@ mod tests {
         ) {
             let work = work.min(steps);
             let plan = Plan::solve(&chain, steps, work, switch, false);
-            let middle = |level| { let (low, high) = bounds(level); (low + high) / 2.0 };
+            let middle = |level| { let (low, high) = bounds(level); f64::midpoint(low, high) };
             let own = worth(&chain, (steps, work, switch), &|left, work, level, on| plan.runs(left, work, middle(level), on));
             let any = worth(&chain, (steps, work, switch), &|left, work, level, on| {
                 let dice = mix64(seed ^ (left * 1_000 + work * 100 + level * 2 + usize::from(on)) as u64);
@@ -330,13 +362,31 @@ mod tests {
             let work = work.min(steps);
             let plan = Plan::solve(&chain, steps, work, switch, whole);
             let (mut left, mut on, mut starts) = (work, false, 0);
-            for t in 0..steps {
-                let run = plan.runs(steps - t, left, loads[t], on);
+            for (t, load) in loads.iter().enumerate().take(steps) {
+                let run = plan.runs(steps - t, left, *load, on);
                 starts += usize::from(run && !on);
                 (left, on) = (left - usize::from(run), run);
             }
             prop_assert_eq!(left, 0);
             prop_assert!(!whole || starts == 1);
+        }
+
+        /// So it is with moments that are shorter than a step, whatever is said of the future.
+        #[test]
+        fn the_deadline_is_kept_in_moments(
+            chain in chains(), steps in 2usize..20, share in 0.1..1.0f64, part in 0.05..1.0f64, whole: bool,
+            loads in prop::collection::vec(0.0..1.2f64, 12), then in 0.0..1.0f64,
+        ) {
+            let work = steps as f64 * share;
+            let plan = Plan::solve(&chain, steps, work.ceil() as usize, 0.1, whole);
+            let (mut left, mut todo, mut on) = (steps as f64, work, false);
+            // As with samples: the last piece of the work may be shorter than a moment.
+            while todo > 1e-9 {
+                on = plan.decide(left, todo, part, &loads, &[then, 0.0], on);
+                let long = if on { part.min(todo) } else { part };
+                (left, todo) = (left - long, if on { todo - long } else { todo });
+            }
+            prop_assert!(left > -1e-6, "{left}");
         }
     }
 
@@ -356,7 +406,8 @@ mod tests {
         assert!((12..60).contains(&first(0.2)), "with {} steps left", first(0.2));
         // A job that must not be interrupted has less to wait for: every start leads through a busy stretch.
         let whole = Plan::solve(&chain, 200, 10, 0.02, true);
-        assert!(whole.expects(200.0, 10.0, 0.6, false) > 2.0 * plan.expects(200.0, 10.0, 0.6, false));
+        let above = |plan: &Plan| plan.expects(200.0, 10.0, 0.6, false) - 10.0 * CALM;
+        assert!(above(&whole) > 2.0 * above(&plan), "{} {}", above(&whole), above(&plan));
     }
 
     #[test]
@@ -380,7 +431,7 @@ mod tests {
                 said += if t == 0 { plan.expects(120.0, 30.0, last, false) } else { 0.0 };
                 let run = plan.runs(120 - t, left, last, on);
                 last = walk();
-                came += if run { last } else { 0.001 } + if run == on { 0.0 } else { 0.3 };
+                came += if run { last } else { wait(120, 30) } + if run == on { 0.0 } else { 0.3 };
                 (left, on) = (left - usize::from(run), run);
                 if left == 0 {
                     break;
@@ -388,6 +439,33 @@ mod tests {
             }
         }
         assert!((came / said - 1.0).abs() < 0.03, "{came} instead of {said}");
+    }
+
+    #[test]
+    fn a_vain_hope_is_not_waited_for() {
+        // The load never changes. That it might is never ruled out, but it is not worth waiting for.
+        let mut chain = Chain::new();
+        (0..2_000).for_each(|_| chain.learn(0.5));
+        let plan = Plan::solve(&chain, 256, 43, 0.07, false);
+        assert!((50..=256).all(|left| plan.runs(left, 43, 0.5, false)));
+        assert!((50..=256).all(|left| plan.decide(f64::from(left), 42.7, 0.14, &[0.5; 60], &[0.5; 3], false)));
+    }
+
+    #[test]
+    fn what_is_known_to_come_soon_counts() {
+        // By the habits the load goes up and down every few steps, half of the time each.
+        let mut chain = Chain::new();
+        (0..2_000).for_each(|t| chain.learn(if t / 4 % 2 == 0 { 0.8 } else { 0.1 }));
+        let plan = Plan::solve(&chain, 100, 10, 0.05, false);
+        let decide = |near: &[f64], work, on| plan.decide(80.0, work, 0.25, near, &[0.8, 0.1], on);
+        let soon = [[0.4; 8], [0.01; 8]].concat();
+        // Two steps of a lull that is better than any other are on the way; without them this one would do.
+        assert!(!decide(&soon, 2.0, false) && decide(&[0.1; 16], 2.0, false));
+        // Whoever is running stops for a long busy stretch, and not for a moment of it.
+        let blink = [&[0.3][..], &[0.05; 15]].concat();
+        assert!(!decide(&[0.9; 16], 2.0, true) && decide(&blink, 2.0, true));
+        // The deadline is kept, whatever is coming, also where the steps are cut in pieces.
+        assert!(plan.decide(2.2, 2.0, 0.25, &[1.0; 8], &[0.0], false) && !decide(&soon, 0.0, true));
     }
 
     #[test]
@@ -410,7 +488,7 @@ mod tests {
     fn every_share_has_its_level() {
         for level in 0..LEVELS {
             let (low, high) = bounds(level);
-            assert!(low < high && super::level(low) == level && super::level((low + high) / 2.0) == level);
+            assert!(low < high && super::level(low) == level && super::level(f64::midpoint(low, high)) == level);
         }
         assert_eq!((super::level(-1.0), super::level(7.0), super::level(f64::NAN)), (0, LEVELS - 1, LEVELS - 1));
     }

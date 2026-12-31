@@ -148,7 +148,8 @@ pub struct Cli {
 
     /// Do a job in the lulls of the machine: run COMMAND, which takes so long (20m, 1h30m), while others need little, and
     /// pause it while they need much. Together with --demo or --replay the job is only imagined.
-    #[arg(long, value_name = "TAKES", value_parser = span_ms, requires = "within")]
+    #[arg(long, value_name = "TAKES", value_parser = span_ms, requires = "within",
+          conflicts_with_all = ["inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "machine", "pipe", "attempt"])]
     pub lull: Option<u64>,
 
     /// For --lull: it has to be done after so long at the latest. Then it runs whatever the others do.
@@ -165,7 +166,7 @@ pub struct Cli {
 
     /// For --lull: try it on a .omni recording, print what would have come of it, and exit.
     #[arg(long, value_name = "FILE", requires = "lull",
-          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "machine", "pipe", "without", "attempt", "learn", "demo"])]
+          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "machine", "pipe", "without", "attempt", "learn", "demo", "command"])]
     pub rehearse: Option<PathBuf>,
 
     /// For --lull: the job, after --, with everything it needs.
@@ -268,5 +269,23 @@ mod tests {
         let cli = Cli::try_parse_from(["omni", "-i", "250", "--color", "256", "-t", "ember"]).unwrap();
         assert_eq!((cli.interval, cli.color, cli.theme.as_str()), (250, ColorMode::Ansi256, "ember"));
         assert!(Cli::try_parse_from(["omni", "-i", "5"]).is_err());
+    }
+
+    #[test]
+    fn a_job_is_never_dropped_in_silence() {
+        let parse = |more: &[&str]| {
+            let all = ["omni", "--lull", "1m", "--within", "1h"].iter().chain(more).chain(&["--", "true"]);
+            Cli::try_parse_from(all)
+        };
+        let cli = parse(&["-r", "new.omni", "--whole", "--learn", "old.omni"]).unwrap();
+        assert_eq!((cli.lull, cli.within, cli.command), (Some(60_000), Some(3_600_000), vec!["true".to_owned()]));
+        for mode in ["--inspect", "--check", "--contents", "--atlas", "--mine", "--backtest", "--rehearse"] {
+            assert!(parse(&[mode, "x.omni"]).is_err(), "{mode}");
+        }
+        assert!(parse(&["-m", "a=demo:1"]).is_err() && parse(&["--pipe"]).is_err() && parse(&["--try", "1"]).is_err());
+        assert!(parse(&["--repack", "x.omni", "-r", "y.omni"]).is_err());
+        assert!(Cli::try_parse_from(["omni", "--", "true"]).is_err());
+        let rehearse = ["omni", "--rehearse", "x.omni", "--lull", "1m", "--within", "1h"];
+        assert!(Cli::try_parse_from(rehearse).is_ok());
     }
 }

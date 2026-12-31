@@ -113,7 +113,7 @@ _Every section, grouped by what you came for._
 
 ◆&nbsp;**Understand it**<br>
 [Architecture](#-architecture)&nbsp;· [Deep&nbsp;dives](#-deep-dives)&nbsp;· [The&nbsp;`.omni`&nbsp;session&nbsp;format](#-the-omni-session-format)<br>
-<sub>[The&nbsp;event&nbsp;loop](#the-event-loop)&nbsp;· [The&nbsp;sampler&nbsp;thread](#the-sampler-thread)&nbsp;· [Quantised&nbsp;at&nbsp;the&nbsp;source](#quantised-at-the-source)&nbsp;· [Time&nbsp;travel](#time-travel)&nbsp;· [Deep&nbsp;time](#deep-time)&nbsp;· [The&nbsp;forecast](#the-forecast)&nbsp;· [Two&nbsp;recordings](#two-recordings-lined-up)&nbsp;· [Laws](#laws-over-time)&nbsp;· [Experiments](#experiments)&nbsp;· [Without&nbsp;a&nbsp;program](#without-a-program)&nbsp;· [Rings&nbsp;and&nbsp;windows](#rings-and-sliding-windows)&nbsp;· [Moments](#moments-without-storage)&nbsp;· [Quantiles](#quantiles-without-samples)&nbsp;· [Anomaly&nbsp;detection](#anomaly-detection)&nbsp;· [Surprise](#surprise)&nbsp;· [Chapters](#chapters)&nbsp;· [Unwritten&nbsp;laws](#unwritten-laws)&nbsp;· [The&nbsp;atlas](#the-atlas)&nbsp;· [Several&nbsp;machines](#several-machines)&nbsp;· [Fuzzy&nbsp;search](#fuzzy-search)&nbsp;· [Braille&nbsp;charts](#braille-charts)&nbsp;· [Colour](#colour-oklab-gradients-and-256-colour-fallback)&nbsp;· [Rendering&nbsp;and&nbsp;SVG](#rendering-and-svg-export)&nbsp;· [Signals](#signals-that-guard-against-pid-reuse)&nbsp;· [Process&nbsp;table&nbsp;and&nbsp;tree](#the-process-table-and-tree)&nbsp;· [`--inspect`](#--inspect-a-recording-in-one-pass)&nbsp;· [Synthetic&nbsp;workstation](#the-synthetic-workstation)&nbsp;· [Square&nbsp;root&nbsp;without&nbsp;std](#a-correctly-rounded-square-root-without-std)</sub>
+<sub>[The&nbsp;event&nbsp;loop](#the-event-loop)&nbsp;· [The&nbsp;sampler&nbsp;thread](#the-sampler-thread)&nbsp;· [Quantised&nbsp;at&nbsp;the&nbsp;source](#quantised-at-the-source)&nbsp;· [Time&nbsp;travel](#time-travel)&nbsp;· [Deep&nbsp;time](#deep-time)&nbsp;· [The&nbsp;forecast](#the-forecast)&nbsp;· [Two&nbsp;recordings](#two-recordings-lined-up)&nbsp;· [Laws](#laws-over-time)&nbsp;· [Experiments](#experiments)&nbsp;· [Without&nbsp;a&nbsp;program](#without-a-program)&nbsp;· [Lulls](#lulls)&nbsp;· [Rings&nbsp;and&nbsp;windows](#rings-and-sliding-windows)&nbsp;· [Moments](#moments-without-storage)&nbsp;· [Quantiles](#quantiles-without-samples)&nbsp;· [Anomaly&nbsp;detection](#anomaly-detection)&nbsp;· [Surprise](#surprise)&nbsp;· [Chapters](#chapters)&nbsp;· [Unwritten&nbsp;laws](#unwritten-laws)&nbsp;· [The&nbsp;atlas](#the-atlas)&nbsp;· [Several&nbsp;machines](#several-machines)&nbsp;· [Fuzzy&nbsp;search](#fuzzy-search)&nbsp;· [Braille&nbsp;charts](#braille-charts)&nbsp;· [Colour](#colour-oklab-gradients-and-256-colour-fallback)&nbsp;· [Rendering&nbsp;and&nbsp;SVG](#rendering-and-svg-export)&nbsp;· [Signals](#signals-that-guard-against-pid-reuse)&nbsp;· [Process&nbsp;table&nbsp;and&nbsp;tree](#the-process-table-and-tree)&nbsp;· [`--inspect`](#--inspect-a-recording-in-one-pass)&nbsp;· [Synthetic&nbsp;workstation](#the-synthetic-workstation)&nbsp;· [Square&nbsp;root&nbsp;without&nbsp;std](#a-correctly-rounded-square-root-without-std)</sub>
 
 ◆&nbsp;**Check it**<br>
 [Performance](#-performance)&nbsp;· [Quality&nbsp;and&nbsp;correctness](#-quality-and-correctness)&nbsp;· [Accessibility](#-accessibility)
@@ -123,7 +123,7 @@ _Every section, grouped by what you came for._
 
 ## ◆ At a glance
 
-_Sixteen parts turn a system monitor into something you can rewind, run ahead, record, read like a book, map, compare, judge and question, that works out by itself what the machine has always kept to, and that does so for several machines at once._
+_Seventeen parts turn a system monitor into something you can rewind, run ahead, record, read like a book, map, compare, judge and question, that works out by itself what the machine has always kept to, does your work while nobody else needs the machine, and watches several machines at once._
 
 | Part | What it does |
 |---|---|
@@ -141,6 +141,7 @@ _Sixteen parts turn a system monitor into something you can rewind, run ahead, r
 | **Draws the land** | Finds the programs whose work rises and falls together and lays them out as a map with contour lines, on which every program is a mountain as high as the CPU it uses ([The atlas](#the-atlas)).<br><sub>Source: [`accord.rs`](crates/omni-core/src/accord.rs), [`core/atlas.rs`](crates/omni-core/src/atlas.rs), [`app/atlas.rs`](crates/omni-tui/src/app/atlas.rs), [`ui/atlas.rs`](crates/omni-tui/src/ui/atlas.rs) · Tests: the first three files, [`ui/tests.rs`](crates/omni-tui/src/ui/tests.rs), [`cli.rs`](crates/omni-tui/tests/cli.rs)</sub> |
 | **Experiments** | Finds out what a program makes the others do: pauses it at moments that coins decide and counts what chance alone could have done ([Experiments](#experiments)).<br><sub>Source: [`trial.rs`](crates/omni-core/src/trial.rs), [`experiment.rs`](crates/omni-tui/src/app/experiment.rs), [`hold.rs`](crates/omni-collect/src/hold.rs) · Tests: the same three files, [`warden.rs`](crates/omni-tui/tests/warden.rs)</sub> |
 | **Thinks away** | Shows the same past without one program, as a range wherever nobody can know, and judges every law again ([Without a program](#without-a-program)).<br><sub>Source: [`without.rs`](crates/omni-tui/src/app/without.rs), [`ui/without.rs`](crates/omni-tui/src/ui/without.rs) · Tests: [`without.rs`](crates/omni-tui/src/app/without.rs), [`law.rs`](crates/omni-core/src/law.rs), [`cli.rs`](crates/omni-tui/tests/cli.rs)</sub> |
+| **Finds the gaps** | Does a job that can wait while others need little, pauses it while they need much, and has it done by the deadline all the same ([Lulls](#lulls)).<br><sub>Source: [`core/lull.rs`](crates/omni-core/src/lull.rs), [`app/lull.rs`](crates/omni-tui/src/app/lull.rs), [`job.rs`](crates/omni-tui/src/job.rs) · Tests: the same three files, [`job.rs`](crates/omni-tui/tests/job.rs)</sub> |
 | **Watches several** | Asks other machines over ssh in common rounds, says which event came first only where that is certain, and holds laws that span machines ([Several machines](#several-machines)).<br><sub>Source: [`fleet.rs`](crates/omni-collect/src/fleet.rs), [`constellation.rs`](crates/omni-tui/src/app/constellation.rs), [`clock.rs`](crates/omni-core/src/clock.rs) · Tests: the same three files, [`cli.rs`](crates/omni-tui/tests/cli.rs)</sub> |
 | **Acts safely** | Sends signals that guard against PID reuse, from the live view only ([Signals that guard against PID reuse](#signals-that-guard-against-pid-reuse)).<br><sub>Source: [`signal.rs`](crates/omni-collect/src/signal.rs) · Tests: [`signal.rs`](crates/omni-collect/src/signal.rs), [`app/mod.rs`](crates/omni-tui/src/app/mod.rs)</sub> |
 
@@ -537,6 +538,37 @@ omni --demo --without rustc \
   -l "cpu < 80"
 ```
 
+**Do it while nobody needs the machine.** Say how long a job takes and by when it has to be done. omni runs it in the lulls and pauses it whenever others need the machine, and when there is no time to spare it runs to the end whatever they do ([Lulls](#lulls)). In a script or a timer only the job writes to standard output, and its exit status is omni's:
+
+```sh
+omni --lull 20m --within 3h \
+  -- cargo test --workspace
+```
+
+Whether that is worth it on your machine, a recording can tell:
+
+```sh
+omni --rehearse hour.omni \
+  --lull 5m --within 20m
+```
+
+```text
+  5m 00s of work with 20m 00s for it, begun at 12 moments of 59m 59s
+
+                        others then used  interrupted   done after
+  at once                          30.1%         0.0×       5m 00s
+  at the last moment               30.1%         0.0×      19m 59s
+  whenever below 20%               11.7%         5.6×       6m 56s
+  omni                             11.4%         5.1×       7m 20s
+  the best there was               10.4%         5.0×      17m 43s
+```
+
+With `--demo` or `--replay` the job is only imagined, so this can be looked at without doing anything:
+
+```sh
+omni --demo --lull 20m --within 1h
+```
+
 **Judge a recording in a script.** `--check` exits with status 0 if every law was kept, 1 if one was broken and 2 if it could not tell, so a build can fail on it. `--laws` reads a file with one law per line. The synthetic hour again:
 
 ```sh
@@ -788,7 +820,7 @@ flowchart TB
 
 The input and events channels are bounded (the capacity is in each box), so input and snapshots cannot queue
 without bound. Only `SetInterval` and the `Shutdown` sent when the sampler is dropped use the
-unbounded control channel. The four threads (three on Windows, which has no such signals) and the channels between them:
+unbounded control channel. The four threads (three on Windows, which has no such signals) and the channels between them; a job of [`--lull`](#lulls) brings one more, which looks after it:
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
@@ -985,7 +1017,7 @@ half are new, so at the default about 270 more snapshots after a day at 1&nbsp;H
 
 ## ◆ Deep dives
 
-_Twenty-eight mechanisms behind omni, each opening with its key idea, its source, its tests and one figure._
+_Twenty-nine mechanisms behind omni, each opening with its key idea, its source, its tests and one figure._
 
 - [**The event loop**](#the-event-loop): one select!, one draw per batch
 - [**The sampler thread**](#the-sampler-thread): deadlines, backpressure, shutdown
@@ -997,6 +1029,7 @@ _Twenty-eight mechanisms behind omni, each opening with its key idea, its source
 - [**Laws over time**](#laws-over-time): temporal logic, judged on a stream
 - [**Experiments**](#experiments): cause, not coincidence, by coins and pauses
 - [**Without a program**](#without-a-program): the same past minus one, with bounds instead of guesses
+- [**Lulls**](#lulls): when to run what can wait, by dynamic programming, with a deadline that is kept
 - [**Rings and sliding windows**](#rings-and-sliding-windows): sequence numbers, monotonic deque
 - [**Moments without storage**](#moments-without-storage): Welford, Chan, West, EWMA
 - [**Quantiles without samples**](#quantiles-without-samples): P² with five markers
@@ -1737,6 +1770,112 @@ A law is then judged twice by the same machinery as ever. Negations already stan
 **Tests.** A property test draws random laws, random ranges and random readings inside them, and checks at every sample that what holds for certain holds, and that what holds is held possible. Others go through the ways to be wrong one by one: a compiler that is never listed, a worker that catches up, an orphan, a server whose load was caused, a machine that stays warm. Taking any one of these rules out makes a test fail.
 
 **Limits.** The bounds rest on the readings and on a few assumptions, such as that nobody else would have acted differently. A law that multiplies two readings, or divides by one, gets no answer ([Known limits](#limit-without)).
+
+</details>
+
+<p align="right"><a href="#-deep-dives">↑&nbsp;Deep&nbsp;dives</a> · <a href="#-contents">↑&nbsp;Contents</a> · <a href="#top">↑&nbsp;Back&nbsp;to&nbsp;top</a></p>
+
+### Lulls
+
+_A job that can wait is done while nobody else needs the machine, and is still done in time._
+
+**Source.** [`core/lull.rs`](crates/omni-core/src/lull.rs) · [`app/lull.rs`](crates/omni-tui/src/app/lull.rs) · [`job.rs`](crates/omni-tui/src/job.rs) · [`attend.rs`](crates/omni-tui/src/attend.rs) · [`rehearsal.rs`](crates/omni-tui/src/rehearsal.rs) · [`ui/lull.rs`](crates/omni-tui/src/ui/lull.rs)<br>
+**Tests.** all but the last two · [`tests/job.rs`](crates/omni-tui/tests/job.rs) · [`ui/tests.rs`](crates/omni-tui/src/ui/tests.rs) · [`state_machine.rs`](crates/omni-tui/tests/state_machine.rs)
+
+What the decision rests on, and what does not rest on the decision:
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"14px","primaryColor":"#252C4A","primaryTextColor":"#FFFFFF","primaryBorderColor":"#8B93B0","secondaryColor":"#4B5580","secondaryTextColor":"#FFFFFF","secondaryBorderColor":"#5B6482","tertiaryColor":"#2E3550","tertiaryTextColor":"#FFFFFF","tertiaryBorderColor":"#5B6482","mainBkg":"#252C4A","nodeBorder":"#8B93B0","nodeTextColor":"#FFFFFF","lineColor":"#8088A6","textColor":"#707893","titleColor":"#707893","clusterBkg":"#8B93B01F","clusterBorder":"#8088A6","edgeLabelBackground":"#5B6482","fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"},"themeCSS":".node *,.cluster *,.actor,.note,.labelBox{filter:none !important}.node rect,rect.actor,rect.note,.cluster rect{rx:8px;ry:8px}.cluster-label p{color:#FFFFFF !important;background:#4B5580 !important;margin:0 !important;border-radius:4px;padding:0 6px}.cluster-label span{color:#FFFFFF !important}.labelBkg{background:transparent !important}.edgeLabel p{padding:2px 8px !important;border-radius:10px !important;line-height:1.35 !important;font-size:13px !important;border:1px solid #8B93B0 !important}","flowchart":{"wrappingWidth":360,"nodeSpacing":28,"rankSpacing":36,"padding":10},"fontFamily":"JetBrains Mono, Menlo, Consolas, monospace"}}%%
+flowchart TB
+    accTitle: How a job finds the lulls
+    accDescr: The load of all others feeds two things: habits, which are how often each of twelve levels of load follows every other, and the forecast of the next 60 samples. From the habits a plan is solved backwards from the deadline, for every moment, every amount of work left and every level. Forecast and plan decide at every sample whether the job runs or rests. The keeper, a thread of its own, passes that on to the warden, which stops and wakes the job. If the time is up the keeper runs the job without asking, and if omni ends the warden wakes it.
+    o(["what all others use"]):::io --> h["habits<br/>how often each level of load<br/>follows every other"]
+    o --> f["forecast<br/>the next 60 samples"]
+    h --> p["plan, from the deadline backwards<br/>every moment · every amount<br/>of work left · every level"]
+    f --> d["run or rest?<br/>at every sample"]
+    p --> d
+    d --> k["keeper"]
+    k -- "the time is up:<br/>runs it, unasked" --> j
+    k -- "hold · free" --> w["warden<br/>SIGSTOP · SIGCONT"]
+    w -- "omni is gone:<br/>wakes it" --> j(["the job"]):::io
+    class h,p,f core
+    class d,k tui
+    class w collect
+    classDef tui fill:#1D4ED8,stroke:#5EE7FF,color:#FFFFFF
+    classDef collect fill:#0E7490,stroke:#5EE7FF,color:#FFFFFF
+    classDef core fill:#6D28D9,stroke:#8B5CF6,color:#FFFFFF
+    classDef io fill:#0F121F,stroke:#5EE7FF,color:#FFFFFF,stroke-width:2px
+```
+
+<sub>Violet is `omni-core`, blue `omni-tui` and teal `omni-collect`; the outlined boxes are the machine and the job.</sub>
+
+The panel is a map of time and load. On the left stands what was: a column wherever the job ran, as high as what the others used meanwhile, and a dotted line wherever it rested. On the right lies a sea: at every hour to come, the loads at which the job would run if none of its work were done until then. It is shallow at first, for there is time to be choosy, and rises until it covers everything. That is the last moment. This is the demo after ten minutes, with eight minutes of work and twenty-five for it:
+
+```text
+ ▶ runs: others use 10%                                       13m 10s to spare
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄      6m 29s of 8m 00s
+ others used 12% while it ran, 30% in all · 7 breaks
+```
+
+<kbd>r</kbd> shows and hides it, and the CPU chart has a green line over every stretch in which the job ran.
+
+<details>
+<summary><b>How it works</b></summary>
+
+<br>
+
+**Why.** Backups, test suites and indexing have to be done today, but not now. `nice` lets others go first, but the job still runs beside them; `at` waits for an hour that somebody guessed. Neither knows what the machine will be doing. omni has watched it.
+
+**Principle.** The job needs some steps of work, and there are more steps than that until the deadline. In each one it runs, and is in the way of what the others use, or it rests. Whether this lull is good enough depends on those to come. Under habits $`P`$, the chance that a load of level $`\ell'`$ follows one of level $`\ell`$, the question has an exact answer, worked out from the last step to the first:[^bellman]
+
+```math
+V_n(w, \ell) = \min \begin{cases}
+\sum_{\ell'} P(\ell' \mid \ell)\,\big[\,c(\ell') + V_{n-1}(w-1, \ell')\,\big] & \text{run} \\[4pt]
+\rho + \sum_{\ell'} P(\ell' \mid \ell)\, V_{n-1}(w, \ell') & \text{rest}
+\end{cases}
+```
+
+Here $`n`$ steps and $`w`$ of work are left, and $`c`$ is what the others use at that level. With $`w = n`$ there is no choice, so the deadline is kept whatever the habits say. Beginning and interrupting cost half a second of a whole machine each, which the formula leaves out. $`\rho`$ is the price of waiting: to put the job off to the last moment has to save at least two hundredths of the machine. Loads below 5% count as 5%, for nobody notices the job there.
+
+**Habits and the next minute.** Up to 256 steps, twelve levels, and before anything was seen the belief that things most likely stay as they are. The habits know how often a lull comes, but not that this one ends in ten seconds. The [forecast](#the-forecast) does. So omni weighs every way through its 60 samples, and values what is left at the end of them by the plan. The plan is solved anew after every thirty-second part of the time, with what was learned since. `--learn` begins with the habits of a recording.
+
+**What counts as others.** The job must not get in its own way: a build that takes the whole machine would pause itself. Its processes are followed from parent to child and taken out of the load. A build is mostly made of processes that live for less than a sample and are in no list. What they use shows in the total, though, as a part that no process accounts for. Whatever goes beyond the usual size of that part is shared out as the newly begun processes in the list are, between the job and the rest.
+
+**Who keeps the promise.** Not the screen. A terminal that nobody reads makes any program wait, and then nobody would decide any more. So with every decision to rest goes the time at which that has to end, to a thread that does nothing but look after the job. If it hears no more until then, it runs the job by itself. And should omni be killed, the [warden](#experiments) wakes whoever it holds.
+
+**The job.** In a script it is as if omni were not there: input, output and exit status are the job's own, and omni's remarks go to standard error. With a screen the job writes into files without a name, readable by nobody else, until <kbd>q</kbd> leaves the screen; from then on all of it goes to the terminal, and the job goes on finding its lulls. Ctrl-C there, or a signal, ends the job and everything it began, awake.
+
+**Accuracy.** `--rehearse` begins the job at twelve moments of a recording and asks what others used while it ran. Every line but the last decides without knowing what comes; the last one knew everything. In 80 made-up days of six hours, a job of ten minutes had an hour. In three groups of 20, others come and go at random, every 30&nbsp;s, 2 or 10 minutes on average; the fourth is the demo with 20 seeds:
+
+| Others then used | 30&nbsp;s | 2&nbsp;min | 10&nbsp;min | demo |
+|---|---:|---:|---:|---:|
+| At once | 39.3% | 38.3% | 41.3% | 30.1% |
+| At the last moment | 39.5% | 39.0% | 39.9% | 30.1% |
+| Whenever below 20% | 12.0% | 10.3% | 12.8% | 11.6% |
+| **omni** | 11.9% | 9.1% | 13.3% | 11.5% |
+| The best there was | 5.8% | 5.4% | 9.4% | 10.0% |
+| Interruptions, 20% rule | 39.7 | 25.1 | 18.2 | 11.8 |
+| Interruptions, omni | 20.2 | 7.4 | 8.5 | 10.8 |
+
+So the simple rule is hard to beat where 20% happens to be the right number: omni meets about the same load, a little less in three groups and a little more in one, with fewer interruptions. On seven recordings of a Mac at work it was like this:
+
+| Work, time for it | At once | Below 20% | omni | The best |
+|---|---:|---:|---:|---:|
+| 10&nbsp;min in 1&nbsp;h | 60.7% | 61.8% | **54.4%** | 46.8% |
+| 5&nbsp;min in 30&nbsp;min | **53.1%** | 63.1% | 61.8% | 42.1% |
+| 10&nbsp;min in 45&nbsp;min | 74.1% | 60.9% | **52.1%** | 43.5% |
+| 1&nbsp;min in 5&nbsp;min | 41.3% | **21.1%** | 24.3% | 18.1% |
+| 1&nbsp;min in 5&nbsp;min | 32.3% | **21.5%** | 23.0% | 18.6% |
+| 1&nbsp;min in 5&nbsp;min | 49.6% | **16.6%** | 20.4% | 15.2% |
+| 1&nbsp;min in 4&nbsp;min | 33.7% | **15.5%** | 18.1% | 15.1% |
+
+Where the machine is seldom below 20% the rule finds nothing and ends at the last moment, and omni wins by 7 and 9 points. On the four short recordings the rule wins by 2 to 4, with two to ten times as many interruptions. On the second one everybody who waited lost: it got busier. The recordings were looked at while the prices above were chosen; the 80 days were not.
+
+**Cost.** The largest plan, 256 steps of which half are work, took 11–20&nbsp;ms and is made 32 times at most; one decision takes 13–27&nbsp;µs. A frame of 200&nbsp;×&nbsp;60 with the panel took 2.0&nbsp;ms, and 1.4&nbsp;ms without, on a Mac under a load average of 20–50. Without `--lull` none of this runs.
+
+**Tests.** In small problems the plan is worth exactly what it says, and no rule drawn at random does better. No deadline is missed, whatever the load does, whatever the habits say and however unevenly the samples come. Real processes are paused, woken, killed and left alone, with `ps` as the witness: a job sleeps while it is told to, wakes when omni goes, runs on its own when nobody says anything, and takes its children along when it ends.
+
+**Limits.** The promise is about starting in time: if the job takes longer than you said, it ends later than you wanted ([Known limits](#limit-lull)).
 
 </details>
 
@@ -3557,7 +3696,7 @@ Flags are defined in [`src/cli.rs`](crates/omni-tui/src/cli.rs) and listed by th
 Seven flags cover most sessions: `--demo`, `--record`, `--replay`, `--law`, `--check`, `--inspect` and `--export-svg`.
 
 <details>
-<summary><b>All 35 flags, with defaults</b></summary>
+<summary><b>All 40 flags, with defaults</b></summary>
 
 <br>
 
@@ -3593,6 +3732,11 @@ Seven flags cover most sessions: `--demo`, `--record`, `--replay`, `--law`, `--c
 | `--inspect <file>` | none | Print a statistical summary of a recording and exit. Conflicts with `--replay`, `--record` and `--export-svg`. |
 | `--contents <file>` | none | Print the [table of contents](#table-of-contents) of a recording and exit. Conflicts with the same flags, and with `--inspect`, `--backtest` and `--check`. |
 | `--atlas <file>` | none | Print which programs of a recording [move together](#the-atlas) and exit. Conflicts with the same flags as `--contents`, with that, and with `--mine`, `--machine`, `--pipe` and `--without`. |
+| `--lull <takes>` | none | Do a job in the [lulls](#lulls) of the machine: the command after `--`, which takes so long (`90s`, `20m`, `1h30m`). With `--demo`, `--replay` or `--export-svg` there is no command and the job is only imagined. Needs `--within`; conflicts with every flag that prints something and exits, but `--rehearse`, and with `--try`, `--machine` and `--pipe`. |
+| `--within <time>` | none | For `--lull`: it has to be done after so long at the latest. |
+| `--whole` | off | For `--lull`: wait for the right moment, but do not pause the job once it has begun. |
+| `--learn <file>` | none | For `--lull`: learn the habits of the machine from this recording first. |
+| `--rehearse <file>` | none | For `--lull`: print what would have become of such a job in this recording, beside simpler ways and the best there was, and exit. |
 | `--backtest <file>` | none | Score the forecasts on a recording beside simpler methods and exit. Conflicts with the same flags and `--inspect`. |
 | `--check <file>` | none | Judge a recording by the laws given and exit: status 0 if all were kept, 1 if one was broken, 2 if it could not tell. Conflicts with the same flags as `--backtest`, and with that. |
 | `--mine <file>` | none | Print the [laws a recording has kept](#unwritten-laws) without being told, for `--laws`, or fill in the `?` of those given with `-l`, and exit. Conflicts with `--laws`, `--without` and the same flags as `--check`, and with that. |
@@ -3644,6 +3788,8 @@ Every action has a key, and <kbd>?</kbd> shows the main ones. With the mouse, cl
 | <kbd>Shift</kbd>+<kbd>E</kbd> | show or hide the experiment; while one is being made and in front, end it |
 | **The atlas** | |
 | <kbd>a</kbd> | show or hide the map of the programs; there the keys that select, the wheel and a click choose a program, and <kbd>w</kbd>, <kbd>e</kbd> and <kbd>x</kbd> are about the one chosen |
+| **Lulls** | |
+| <kbd>r</kbd> | show or hide the job of [`--lull`](#lulls); after <kbd>q</kbd> it goes on without the screen |
 | **Without a program** | |
 | <kbd>w</kbd> | the past without the selected program; again, with every one |
 | **Time travel** | |
@@ -3919,6 +4065,7 @@ A line gives the module, its properties and, after the arrow, the oracle or the 
 - [`chapters`](crates/omni-core/src/chapters.rs): `no_division_is_better` → [Chapters](#chapters)
 - [`mine`](crates/omni-core/src/mine.rs): `no_level_parts_a_series_better` · `luck_counts_the_shifts_that_would_do` → [Unwritten laws](#unwritten-laws)
 - [`blank`](crates/omni-core/src/law/blank.rs): `no_tighter_value_is_kept` → [Unwritten laws](#unwritten-laws)
+- [`lull`](crates/omni-core/src/lull.rs): `nobody_plans_better`, `the_deadline_is_kept`, `the_deadline_is_kept_in_moments`, and in [`app/lull.rs`](crates/omni-tui/src/app/lull.rs) `no_deadline_is_missed` → [Lulls](#lulls)
 - [`accord`](crates/omni-core/src/accord.rs): `every_shift_is_what_the_definition_says`, and in [`atlas`](crates/omni-core/src/atlas.rs) `no_step_makes_it_worse_and_none_leads_out_of_the_frame` → [The atlas](#the-atlas)
 - [`clock`](crates/omni-core/src/clock.rs): `the_true_difference_is_never_ruled_out` · `nothing_false_is_said_about_a_clock_that_somebody_sets`, in [`fleet`](crates/omni-collect/src/fleet.rs) `the_clock_of_a_story_is_found_out`, in [`constellation`](crates/omni-tui/src/app/constellation.rs) `no_order_is_claimed_that_is_not_true` · `what_is_claimed_holds_for_the_work_and_not_only_for_its_samples`, and in [`law`](crates/omni-core/src/law.rs) `whose_a_reading_is_survives_being_written_out` → [Several machines](#several-machines)
 - [`trial`](crates/omni-core/src/trial.rs): `false_discoveries_are_as_rare_as_promised` · `intervals_miss_as_rarely_as_promised` → [Experiments](#experiments)
@@ -4105,7 +4252,7 @@ _Colour is never the only sign of an event, every action has a key, and a record
 |---|---|
 | Colour-independent meaning | Event severity has a glyph as well as a colour (`•` info, `▲` warning, `◆` critical), CPU surges a `▾` on the chart, the selected row a bar and the sort order an arrow. A chapter has a line where it begins, a letter and, where there is room, its name. |
 | No mouse | Every action has a [key](#keyboard-and-mouse); the mouse is optional. |
-| Plain text | `omni --inspect` summarises a recording without drawing a screen, and `omni --contents` tells what went on in it, line by line. |
+| Plain text | `omni --inspect` summarises a recording without drawing a screen, and `omni --contents` tells what went on in it, line by line. A job of `--lull` without a terminal is told of in lines, too. |
 | Light backgrounds | The `paper` theme is made for light terminals; <kbd>Shift</kbd>+<kbd>T</kbd> switches live. |
 | Limited colour | A [256-colour mode](#colour-oklab-gradients-and-256-colour-fallback) maps every colour in one pass; with [`NO_COLOR`](#environment) set there is none, and glyphs, bold and reverse video carry the meaning. |
 | Small terminals | A [compact layout](#compact-layout) takes over below 120&nbsp;×&nbsp;34; below 60&nbsp;×&nbsp;16 a message gives the minimum size. |
@@ -4186,6 +4333,7 @@ The module documentation of most algorithms names its source; this table names a
 |---|---|
 | **1935** · Fisher, _The Design of Experiments_[^fisher] | Coins that decide, and a test that rests on nothing else<br>`trial::judge` |
 | **1948** · Shannon, the mathematical theory of communication[^shannon] | Information as −log₂ of a probability<br>`Scale`, `Surprise` |
+| **1957** · Bellman, _Dynamic Programming_[^bellman] | What is best now, from what is best later<br>`lull::Plan` |
 | **1962** · Welford, corrected sums of squares[^welford] | One-pass mean and variance<br>`Welford` |
 | **1965** · Bresenham, control of a digital plotter[^bresenham] | Integer line rasterisation<br>`braille` lines |
 | **1965** · Cooley and Tukey, the fast Fourier transform[^fft] | The correlation at every shift at the price of one<br>`Accords` |
@@ -4482,6 +4630,26 @@ The full list names the file each limit lives in, where there is one. A limit wi
 
 </details>
 
+<a name="limit-lull"></a>
+
+<details>
+<summary><b>Lulls: 10 limits</b></summary>
+
+<br>
+
+- **You say how long it takes.** omni does not guess. If the job needs longer it is let run to the end, but that end is late. While it rests its caches cool down, and what that costs is not measured. Source: [`app/lull.rs`](crates/omni-tui/src/app/lull.rs).
+- **CPU only.** A job that fills the disk or the line is in the way of others at any load, and omni does not see it. Source: the same file.
+- **Paused is not gone.** A stopped job keeps its memory, its files and its locks, and a connection it holds may time out. Whatever must not stand still needs `--whole`. Source: [`job.rs`](crates/omni-tui/src/job.rs).
+- **Nobody can tell who began a process that lived for a moment.** If another build begins while the job is one too, part of its load is taken for the job's, until the job rests the next time. The other way round, a job of one process beside a busy build is charged with nothing. Source: [`app/lull.rs`](crates/omni-tui/src/app/lull.rs).
+- **A rule may be better.** Where a machine is either quiet or busy and nothing between, "below 20%" finds the same lulls, and in the short recordings above it found them sooner. Source: [`rehearsal.rs`](crates/omni-tui/src/rehearsal.rs).
+- **Habits are short.** How each level of load follows the one before is all that is remembered, not the time of day. That the nights are quiet it learns from a recording only as "there are long lulls". Source: [`core/lull.rs`](crates/omni-core/src/lull.rs).
+- **A job that asks waits for ever.** While omni draws, the keys are omni's, and one that reads the terminal is stopped by the system; the panel says so. Without a screen it can ask. Source: [`job.rs`](crates/omni-tui/src/job.rs).
+- **The two streams meet out of order.** What a job writes to standard output and to standard error behind the screen is passed on one after the other. What it leaves behind in the background is no longer heard after its end. Source: the same file.
+- **Sleep counts.** Nobody works while the machine sleeps, and the deadline comes nearer. Wake it in time. Source: [`app/lull.rs`](crates/omni-tui/src/app/lull.rs).
+- **Not on Windows.** There the job runs, but nothing can pause it, so it begins at a good moment and goes on to the end. That was not tried. Source: [`hold.rs`](crates/omni-collect/src/hold.rs).
+
+</details>
+
 <a name="limit-machines"></a>
 
 <details>
@@ -4723,6 +4891,7 @@ _The terms this page uses, in the sense the code uses them._
 | **Key frame** | a sample in a recording that needs no other before it; every 600th |
 | **Law** | one line of temporal logic that the machine has to keep ([the language](#the-language)) |
 | **LEB128 varint** | 7 bits per byte, high bit set on every byte but the last |
+| **Lull** | a stretch of time in which others use little of the machine ([more](#lulls)) |
 | **Margin** | how far the reading that decided a law was from its limit, as a share of the larger of the two |
 | **MSRV** | minimum supported Rust version: 1.87, checked by a CI job |
 | **Nearest-rank** | the percentile that is the ⌈p·n⌉-th smallest of n samples, with no interpolation |
@@ -4750,7 +4919,7 @@ _The terms this page uses, in the sense the code uses them._
 | **ulp** | unit in the last place: the gap between a float and the next one |
 | **Unwritten law** | a law the past has kept without being told, with its numbers taken from there ([more](#unwritten-laws)) |
 | **Warm-up** | samples a detector must see before it may alert |
-| **Warden** | the second, small omni that pauses a program during an experiment and lets it go, whatever happens to omni |
+| **Warden** | the second, small omni that pauses a program during an experiment, or a job until the next lull, and lets it go, whatever happens to omni |
 | **z-score** | distance from the baseline in standard deviations |
 | **Zig-zag** | maps signed to unsigned so small negatives stay small: 0, −1, 1, −2 → 0, 1, 2, 3 |
 
@@ -4831,6 +5000,7 @@ Released under the [MIT License](LICENSE), © 2025 [Hwan](https://github.com/667
 [^hartigan]: J. A. Hartigan, "Using Subsample Values as Typical Values", _Journal of the American Statistical Association_ 64(328), 1969.
 [^maxt]: P. H. Westfall and S. S. Young, _Resampling-Based Multiple Testing: Examples and Methods for p-Value Adjustment_, Wiley, 1993.
 [^manski]: C. F. Manski, "Nonparametric Bounds on Treatment Effects", _American Economic Review_ 80(2), 1990.
+[^bellman]: R. Bellman, _Dynamic Programming_, Princeton University Press, 1957.
 [^moore]: R. E. Moore, _Interval Analysis_, Prentice-Hall, 1966.
 [^marzullo]: K. Marzullo, _Maintaining the Time in a Distributed System_, PhD thesis, Stanford University, 1984.
 [^mtl]: R. Koymans, "Specifying Real-Time Properties with Metric Temporal Logic", _Real-Time Systems_ 2(4), 1990.

@@ -40,6 +40,7 @@ use events::{EventLog, Severity};
 use experiment::{Experiment, Hold, SLOWEST, State, Subject, usual};
 use history::History;
 use laws::{Laws, Watched};
+use lull::{Lull, News};
 use omni_collect::hold::HoldError;
 use omni_collect::signal::{Outcome, Termination};
 use omni_collect::{HostInfo, ProcessKey, RecordingStats, Snapshot, SourceKind};
@@ -107,6 +108,8 @@ pub enum Side {
     Chapters,
     /// The laws that the machine keeps without being told.
     Customs,
+    /// The job that is done in the lulls.
+    Lull,
 }
 
 /// A law while it is being written.
@@ -236,6 +239,8 @@ pub enum Msg {
     Signalled(KillTarget, Termination, Outcome),
     /// The sampler's answer to an [`Effect::Hold`].
     Held(Result<usize, HoldError>),
+    /// What became of the job that is done in the lulls, and when, in milliseconds since the Unix epoch.
+    Job(News, u64),
     /// The user clicked a process row.
     SelectRow(usize),
     /// The user clicked a program on the map.
@@ -337,6 +342,8 @@ pub struct Config {
     pub released: usize,
     /// Decides which half of a pair comes first in experiments.
     pub coin: u64,
+    /// A job to be done in the lulls of the machine.
+    pub lull: Option<Lull>,
 }
 
 impl Default for Config {
@@ -359,6 +366,7 @@ impl Default for Config {
             without: None,
             released: 0,
             coin: 0,
+            lull: None,
         }
     }
 }
@@ -411,6 +419,8 @@ pub struct Model {
     pub laws: Laws,
     /// The experiment that is being made, or the last one.
     pub experiment: Option<Experiment>,
+    /// The job that is done in the lulls of the machine.
+    pub lull: Option<Lull>,
     /// The same past without one program, if that is asked for.
     pub without: Option<Without>,
     /// What experiments have shown programs to cause.
@@ -479,6 +489,7 @@ impl Model {
             sides: [
                 config.reference.is_some().then_some((Side::Versus, false)),
                 config.without.is_some().then_some((Side::Without, true)),
+                config.lull.is_some().then_some((Side::Lull, true)),
             ]
             .into_iter()
             .flatten()
@@ -495,6 +506,7 @@ impl Model {
             zoom: config.zoom,
             edge: 0,
             experiment: None,
+            lull: config.lull.clone(),
             attempt: config.attempt.clone(),
             released: config.released,
             coin: Pcg32::new(config.coin, 0xC014),
@@ -805,6 +817,11 @@ impl Model {
         let (Some(key), Some(shot)) = (self.procs.selected(), self.shown()) else {
             return Err("select a process first".into());
         };
+        // Who is paused with it could not keep its time.
+        if self.lull.as_ref().is_some_and(|lull| without::family(shot, [key]).iter().any(|k| lull.family().contains(k)))
+        {
+            return Err("that is the job of --lull, which is paused already whenever others need the machine".into());
+        }
         Subject::choose(shot, key, self.host.observer_pid)
     }
 
@@ -908,6 +925,9 @@ impl Model {
                     self.events.push(seq, snapshot.timestamp_ms, severity, title, detail);
                 }
                 self.ledger.observe(&snapshot);
+                if let Some(lull) = &mut self.lull {
+                    lull.observe(seq, &snapshot, self.interval);
+                }
                 // Nobody changes the numbers under the hands of somebody who is typing one.
                 let pause = LOOK_AGAIN.max(self.ledger.len() as u64 / LOOK_AGAIN);
                 let due = self.ledger.seen() % pause == 0 && !matches!(self.mode, Mode::Law(_));
@@ -1010,6 +1030,10 @@ impl Model {
             Msg::Held(answer) => {
                 let hold = self.experiment.as_mut()?.held(&answer)?;
                 self.conclude(Some(hold))
+            }
+            Msg::Job(news, now_ms) => {
+                self.hear(news, now_ms);
+                None
             }
             Msg::SelectRow(i) => {
                 if let Some(s) = self.shown().cloned() {
@@ -1306,6 +1330,28 @@ impl Model {
         Some(Effect::Signal(target, how))
     }
 
+    /// Passes on what became of the job, and tells it to whoever looks elsewhere.
+    fn hear(&mut self, news: News, now_ms: u64) {
+        let Some(lull) = &mut self.lull else { return };
+        let (severity, title) = match &news {
+            News::Said(_) | News::Halted(false) => {
+                lull.hear(news, now_ms);
+                return;
+            }
+            News::Began(_) => (Severity::Info, "Job begun".to_owned()),
+            News::Halted(true) => (Severity::Warn, "Job is stopped: perhaps it asks something".to_owned()),
+            News::Hurried => (Severity::Warn, "Job runs: no time to spare".to_owned()),
+            News::Ended(0) => (Severity::Info, "Job done".to_owned()),
+            News::Ended(status) => (Severity::Warn, format!("Job ended with status {status}")),
+            News::Killed(signal) => (Severity::Warn, format!("Job ended by signal {signal}")),
+            News::Unstoppable(why) => (Severity::Warn, format!("Job cannot be paused: {why}")),
+            News::Failed(why) => (Severity::Crit, format!("Job not begun: {why}")),
+        };
+        lull.hear(news, now_ms);
+        let name = lull.name.clone();
+        self.note(severity, &title, name);
+    }
+
     /// Puts the map away if `key` is about what lies under it. Returns whether there is something left to do for it.
     fn look_under(&mut self, key: KeyCode) -> bool {
         let side = match key {
@@ -1323,6 +1369,7 @@ impl Model {
             KeyCode::Char('C') => Side::Chapters,
             KeyCode::Char('v') => Side::Versus,
             KeyCode::Char('E') => Side::Experiment,
+            KeyCode::Char('r') if self.lull.is_some() => Side::Lull,
             KeyCode::Char('w') if self.without.is_some() => Side::Without,
             _ => return true,
         };
@@ -1359,6 +1406,11 @@ impl Model {
                 prompt.consider(&self.history, &self.laws, self.customs());
                 self.mode = Mode::Law(prompt);
             }
+            KeyCode::Char('r') if self.lull.is_none() => {
+                self.flash(Severity::Info, "no job — omni --lull 20m --within 2h -- COMMAND does one in the lulls");
+            }
+            KeyCode::Char('r') if self.side() == Side::Lull => self.put_away(Side::Lull),
+            KeyCode::Char('r') => self.call_up(Side::Lull),
             KeyCode::Char('u') if self.side() == Side::Customs => self.put_away(Side::Customs),
             KeyCode::Char('u') => {
                 if self.ahead() > 0 {
@@ -1650,6 +1702,29 @@ mod tests {
         key(&mut m, KeyCode::Char('x'));
         assert!(matches!(&m.mode, Mode::Confirm(target) if &*target.name == "postgres"), "{:?}", m.mode);
         assert_eq!(selected_pid(&m), Some(6), "and what is asked about can be seen");
+    }
+
+    #[test]
+    fn nobody_experiments_on_the_job_or_on_whoever_began_it() {
+        let mut m = on_the_map();
+        let errand = lull::Errand { takes_ms: 60_000, within_ms: 600_000, whole: false };
+        m.lull = Some(Lull::new(errand, lull::Habits::new(&errand), Some("cc".into())));
+        let key_of = |m: &Model, pid: u32| m.shown().unwrap().processes.iter().find(|p| p.pid == pid).unwrap().key();
+        let job = key_of(&m, 5);
+        m.update(Msg::Job(News::Began(job), 0));
+        for (pid, able) in [(5, false), (6, true)] {
+            m.procs.select(key_of(&m, pid));
+            m.rebuild_rows();
+            key(&mut m, KeyCode::Char('e'));
+            assert_eq!(matches!(m.mode, Mode::Try(_)), able, "{pid}");
+            assert_eq!(m.flash.as_ref().is_some_and(|f| f.text.contains("--lull")), !able);
+            key(&mut m, KeyCode::Esc);
+            m.flash = None;
+        }
+        // It is said when the job had to run without being asked.
+        m.update(Msg::Job(News::Hurried, 0));
+        assert!(m.lull.as_ref().unwrap().pilot.running);
+        assert_eq!(&*m.events.events().latest().unwrap().title, "Job runs: no time to spare");
     }
 
     #[test]

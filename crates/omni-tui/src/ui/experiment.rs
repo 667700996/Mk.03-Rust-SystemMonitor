@@ -16,13 +16,33 @@ use ratatui::widgets::{Clear, Widget};
 
 /// Marks the stretches in which the program was paused, over a chart.
 pub(super) fn draw_pauses(buf: &mut Buffer, chart: Rect, model: &Model, ax: TimeAxis, theme: &Theme) {
-    let Some(experiment) = &model.experiment else { return };
-    let (first, last) = experiment.span();
+    if let Some(experiment) = &model.experiment {
+        mark(buf, chart, ax, experiment.span(), |seq| experiment.paused_at(seq), theme.accent, theme);
+    }
+}
+
+/// Marks those in which the job of `--lull` ran.
+pub(super) fn draw_runs(buf: &mut Buffer, chart: Rect, model: &Model, ax: TimeAxis, theme: &Theme) {
+    if let Some(lull) = &model.lull {
+        mark(buf, chart, ax, (0, u64::MAX), |seq| lull.ran_at(seq), theme.ok, theme);
+    }
+}
+
+/// Marks the samples between `first` and `last` that are `meant`.
+fn mark(
+    buf: &mut Buffer,
+    chart: Rect,
+    ax: TimeAxis,
+    (first, last): (u64, u64),
+    meant: impl Fn(u64) -> bool,
+    tone: Rgb,
+    theme: &Theme,
+) {
     let w = usize::from(chart.width) * 2;
     let paused = |px: usize| {
         let Some(dot) = ax.dot_at(px, w) else { return false };
         let samples = (dot << ax.zoom).max(first)..=((dot + 1) << ax.zoom).saturating_sub(1).min(last).min(ax.latest);
-        samples.into_iter().any(|seq| experiment.paused_at(seq))
+        samples.into_iter().any(&meant)
     };
     let cursor = ax.cursor.and_then(|c| ax.px_of(c, w)).map(|px| px / 2);
     for c in 0..usize::from(chart.width) {
@@ -34,14 +54,14 @@ pub(super) fn draw_pauses(buf: &mut Buffer, chart: Rect, model: &Model, ax: Time
         };
         let x = chart.x + c as u16;
         if cursor != Some(c) {
-            let tint = theme.surface.mix(theme.accent, share).color();
+            let tint = theme.surface.mix(tone, share).color();
             for y in chart.top()..chart.bottom() {
                 buf[(x, y)].set_bg(tint);
             }
         }
         let cell = &mut buf[(x, chart.y)];
         if cell.symbol() != "▾" {
-            cell.set_char(line).set_fg(theme.accent.color());
+            cell.set_char(line).set_fg(tone.color());
         }
     }
 }

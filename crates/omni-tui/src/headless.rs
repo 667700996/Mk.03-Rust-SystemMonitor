@@ -211,7 +211,7 @@ fn keep_apart(moments: &mut Vec<(f64, u64, String)>, new: (f64, u64, String)) {
 }
 
 /// The recording at `path`, to be read from beginning to end, and its size.
-pub(crate) fn open(path: &Path) -> Result<(RecordingReader, u64)> {
+pub fn open(path: &Path) -> Result<(RecordingReader, u64)> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let size = bytes.len() as u64;
     let reader = RecordingReader::new(bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;

@@ -373,6 +373,34 @@ fn renders_the_future_deterministically() {
 }
 
 #[test]
+fn a_recording_tells_what_would_have_become_of_a_job() {
+    let dir = scratch("rehearse");
+    let path = dir.join("hour.omni");
+    let mut source = SyntheticSource::new(3);
+    let frames: Vec<_> = (0..1_500).map(|_| source.sample().unwrap()).collect();
+    std::fs::write(&path, encode_all(source.host(), &frames)).unwrap();
+    let rehearse = |takes: &str, within: &str| {
+        omni().arg("--rehearse").arg(&path).args(["--lull", takes, "--within", within]).output().unwrap()
+    };
+    let out = rehearse("3m", "15m");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && text.contains("begun at 10 moments of 24m 59s"), "{text}");
+    // The builds of the demo take a quarter of the time, and whoever waits goes between them.
+    let met = |way: &str| {
+        let line = text.lines().find(|line| line.trim_start().starts_with(way)).unwrap();
+        line[way.len() + 2..].split_whitespace().next().unwrap().trim_end_matches('%').parse::<f64>().unwrap()
+    };
+    let [once, omni_does, best] = ["at once", "omni", "the best there was"].map(met);
+    assert!(best <= omni_does && omni_does < 0.6 * once, "{text}");
+    // One that needs more time than there is, and one that needs more than it has.
+    for (takes, within, why) in [("3m", "2h", "not enough"), ("3m", "2m", "cannot be done in time")] {
+        let out = rehearse(takes, within);
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(why));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn finds_out_what_a_program_causes() {
     let dir = scratch("try");
     let out = dir.join("try.svg");

@@ -7,12 +7,14 @@ use omni_core::Law;
 use omni_tui::app::constellation::Constellation;
 use omni_tui::app::experiment::SLOWEST;
 use omni_tui::app::laws::{self, Report};
-use omni_tui::app::lull::Errand;
+use omni_tui::app::lull::{Errand, Habits, Lull};
 use omni_tui::app::procs::SortKey;
 use omni_tui::app::reference::Reference;
 use omni_tui::app::without::Program;
 use omni_tui::app::{Config, Model};
+use omni_tui::attend::{self, attend};
 use omni_tui::cli::{Cli, ColorMode};
+use omni_tui::job::Job;
 use omni_tui::runtime::{self, Exit};
 use omni_tui::signals::{self, ExitSignals};
 use omni_tui::ui::theme::{ColorDepth, Theme};
@@ -88,6 +90,28 @@ fn errand(cli: &Cli) -> Result<Option<Errand>> {
     Ok(Some(Errand { takes_ms, within_ms, whole: cli.whole }))
 }
 
+/// The job that `--lull` asks for, and what is known of the machine already.
+fn lull(cli: &Cli) -> Result<Option<Lull>> {
+    let Some(errand) = errand(cli)? else { return Ok(None) };
+    let imagined = cli.demo || cli.replay.is_some() || cli.export_svg.is_some();
+    ensure!(
+        cli.command.is_empty() || !imagined,
+        "with --demo, --replay or --export-svg a job is only imagined: leave out the command"
+    );
+    ensure!(!cli.command.is_empty() || imagined, "--lull needs a job: put -- and the command at the end");
+    let mut habits = Habits::new(&errand);
+    if let Some(path) = &cli.learn {
+        let mut before = None;
+        for shot in headless::open(path)?.0 {
+            let ms = before.map_or(0, |before| shot.timestamp_ms.saturating_sub(before));
+            before = Some(shot.timestamp_ms);
+            habits.learn(ms, f64::from(shot.cpu.total) / 100.0);
+        }
+        habits.pause();
+    }
+    Ok(Some(Lull::new(errand, habits, (!imagined).then(|| cli.command.join(" ")))))
+}
+
 /// The status `--check` reports trouble with: 1 is taken, it means "broken".
 const TROUBLE: u8 = 2;
 
@@ -116,7 +140,7 @@ fn main() -> ExitCode {
             })
         })
     } else {
-        run(&cli).map(|()| ExitCode::SUCCESS)
+        run(&cli).map(ExitCode::from)
     };
     outcome.unwrap_or_else(|e| {
         eprintln!("Error: {e:?}");
@@ -124,44 +148,45 @@ fn main() -> ExitCode {
     })
 }
 
-fn run(cli: &Cli) -> Result<()> {
+/// Does what is asked for. Returns the status to end with, which is that of a job, if there is one.
+fn run(cli: &Cli) -> Result<u8> {
     if cli.pipe {
-        return pipe(cli);
+        return pipe(cli).map(|()| 0);
     }
 
     if let Some(path) = &cli.inspect {
         print!("{}", headless::plain(&headless::inspect(path)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let Some(path) = &cli.contents {
         print!("{}", headless::plain(&headless::contents(path)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let Some(path) = &cli.atlas {
         print!("{}", headless::plain(&headless::atlas(path)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let Some(path) = &cli.mine {
         print!("{}", headless::plain(&headless::mine(path, &cli.law)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let (Some(path), Some(errand)) = (&cli.rehearse, errand(cli)?) {
         print!("{}", headless::plain(&rehearsal::report(path, errand)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let (Some(old), Some(new)) = (&cli.repack, &cli.record) {
         print!("{}", headless::plain(&headless::repack(old, new)?));
-        return Ok(());
+        return Ok(0);
     }
 
     if let Some(path) = &cli.backtest {
         print!("{}", headless::plain(&backtest::backtest(path)?));
-        return Ok(());
+        return Ok(0);
     }
 
     let themes = Theme::all();
@@ -200,11 +225,12 @@ fn run(cli: &Cli) -> Result<()> {
         released: 0,
         // The demo is the same every time. Elsewhere nobody can foresee the coins: the standard library
         // keys its hash maps with numbers from the operating system.
+        lull: lull(cli)?,
         coin: if cli.demo || cli.export_svg.is_some() { cli.seed } else { RandomState::new().build_hasher().finish() },
     };
 
     if !cli.machine.is_empty() {
-        return watch_all(cli, config, &themes, depth);
+        return watch_all(cli, config, &themes, depth).map(|()| 0);
     }
 
     let mut frames = cli.frames;
@@ -229,15 +255,22 @@ fn run(cli: &Cli) -> Result<()> {
     if let Some(path) = &cli.export_svg {
         config.recording_to = None;
         let shot = headless::Shot { frames, rewind: cli.rewind, size: cli.size };
-        return headless::export_svg(source, shot, &themes[theme], &config, path);
+        return headless::export_svg(source, shot, &themes[theme], &config, path).map(|()| 0);
     }
 
-    let model = Model::new(source.host().clone(), source.kind(), &config);
+    let mut model = Model::new(source.host().clone(), source.kind(), &config);
+    let real = model.lull.as_ref().is_some_and(Lull::is_real);
+    // Whoever looks for lulls in a script, or in the background, has no use for a screen, and what is piped in is meant
+    // for the job.
+    let seen = !real || (std::io::stdout().is_terminal() && std::io::stdin().is_terminal());
+    let omni = || std::env::current_exe().ok();
+    let mut job =
+        if real { Some(Job::new(&cli.command, seen, omni()).context("making ready for the job")?) } else { None };
     // crossterm drops colours by itself when NO_COLOR is set; `depth` has already
     // taken that into account, and an explicit --color outranks it.
     force_color_output(depth != ColorDepth::Monochrome);
-    let exit_signals = ExitSignals::install()?;
-    let mut guard = TerminalGuard::enter()?;
+    let exit_signals = if real { ExitSignals::install_politely()? } else { ExitSignals::install()? };
+    let mut guard = if seen { Some(TerminalGuard::enter()?) } else { None };
     // Last of all, when nothing else can go wrong: whoever cannot begin leaves the files as they are.
     let (recorder, aside) = match &cli.record {
         Some(path) => {
@@ -247,8 +280,29 @@ fn run(cli: &Cli) -> Result<()> {
         None => (None, None),
     };
     let sampler = Sampler::spawn(source, interval, recorder);
-    let result = runtime::run(guard.terminal(), &sampler, &exit_signals, model, &themes, depth);
+    let mut result = match &mut guard {
+        Some(guard) => {
+            runtime::run(guard.terminal(), &sampler, &exit_signals, &mut model, &themes, depth, job.as_mut())
+        }
+        None => Ok(Exit::Quit),
+    };
     drop(guard);
+    let mut status = 0;
+    if let (Some(job), Some(lull)) = (&mut job, &mut model.lull) {
+        job.uncover();
+        if matches!(result, Ok(Exit::Quit)) {
+            if seen && !lull.ended() {
+                eprintln!("omni: {} is not done yet and goes on here; Ctrl-C ends it", lull.name);
+            }
+            result = attend(&sampler, &exit_signals, lull, job, model.interval);
+        }
+        if matches!(result, Ok(Exit::Signal(_))) {
+            job.end();
+            attend::farewell(&exit_signals, lull, job);
+        }
+        status = attend::status(lull);
+    }
+    drop(job);
     drop(sampler);
     if let Some(old) = aside {
         eprintln!("omni: the recording that was there before is now {}", old.display());
@@ -256,5 +310,5 @@ fn run(cli: &Cli) -> Result<()> {
     if let Exit::Signal(signal) = result? {
         signals::terminate(signal)?;
     }
-    Ok(())
+    Ok(status)
 }

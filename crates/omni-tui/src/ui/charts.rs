@@ -1,7 +1,7 @@
 //! The panels that show the machine over time and at a glance: CPU, cores, memory, network, storage.
 
 use super::chapters::draw_ribbon;
-use super::experiment::draw_pauses;
+use super::experiment::{draw_pauses, draw_runs};
 use super::theme::{ColorDepth, Gradient, Theme};
 use super::widgets::{
     ChartStyle, CloudAxis, TimeAxis, area_chart, cloud, heatmap, put, put_right, shade, slim_gauge, trace,
@@ -144,6 +144,7 @@ pub(super) fn draw_cpu(
     area_chart(buf, chart, |i| h.cpu.dot(ax.zoom, i, ax.latest + 1), cs, ax, marks, theme, &mut state.scratch);
     draw_absence(buf, chart, model, ax, |m| m.cpu, theme);
     draw_pauses(buf, chart, model, ax, theme);
+    draw_runs(buf, chart, model, ax, theme);
     state.hit.charts.push((chart, ax));
     draw_future(buf, split, model, h.cpu.values(), fan, &theme.cpu, theme, state);
     draw_reference(buf, chart, model, ax, |(cpu, _)| cpu, theme, state);

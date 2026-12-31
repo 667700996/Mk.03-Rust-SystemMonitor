@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 64f57b507de07a16f34f7d800b23fdab5baf7e60a58b9d8cc388f93b375479b5 # shrinks to ahead = 0, drift = 835, exchanges = [(22938138, 250318, 139985), (4533665, 116788, 19186), (50683850, 839413, 216646), (21065852, 698183, 525164), (16492161, 760394, 382858), (25172342, 893253, 489493), (16018422, 349582, 190213), (9962351, 209496, 724141), (21528484, 564111, 238930), (17460625, 638762, 596466), (24019697, 578143, 564574), (3137562, 424135, 542592), (46292753, 78151, 544302), (9811123, 778373, 645127), (24088824, 322080, 829259), (55013122, 754483, 46873), (7873276, 71385, 821598), (3646621, 444419, 678643), (30406371, 183507, 739243), (23132480, 536043, 303428), (34780919, 55, 641182)]

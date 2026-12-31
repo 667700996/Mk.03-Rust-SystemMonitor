@@ -92,9 +92,11 @@ impl Clock {
     pub fn observe(&mut self, asked: u64, said: u64, answered: u64) -> bool {
         let far = |a: u64, b: u64| (i128::from(a) - i128::from(b)).clamp(-(1 << 50), 1 << 50) as i64 * 1_000;
         // A clock that says 5 may mean anything up to 6.
-        let new = Known { from: far(said, answered) - 1_000, to: far(said, asked) + 1_000, at: answered };
+        // It was asked some time in between; for how far the clocks may have drifted apart until the next answer the
+        // earliest moment counts.
+        let new = Known { from: far(said, answered) - 1_000, to: far(said, asked) + 1_000, at: asked };
         let old = self.known.map(|known| known.at(answered));
-        let both = old.map(|old| Known { from: old.from.max(new.from), to: old.to.min(new.to), at: answered });
+        let both = old.map(|old| Known { from: old.from.max(new.from), to: old.to.min(new.to), at: asked });
         let contradiction = both.is_some_and(|both| both.from > both.to);
         self.steps += u32::from(contradiction);
         self.last = Some(new);
@@ -102,7 +104,8 @@ impl Clock {
         contradiction
     }
 
-    /// How many milliseconds it was ahead of ours when it was last asked, whatever was done to it before or since.
+    /// How many milliseconds it was ahead of ours at the moment at which it last said the time, whatever was done to it
+    /// before or since.
     /// `None` before the first exchange.
     #[must_use]
     pub fn ahead(&self) -> Option<Range> {
@@ -138,10 +141,11 @@ mod tests {
             for (pause, there, back) in exchanges {
                 let asked = now + pause;
                 let said = theirs(asked + there);
+                // How far it is ahead when it says so. Until the answer is here it can be a little more or less.
+                let truth = said as i64 - (asked + there) as i64;
                 now = asked + there + back;
                 prop_assert!(!clock.observe(asked / 1_000, said / 1_000, now / 1_000));
                 let range = clock.ahead().unwrap();
-                let truth = theirs(now) as i64 - now as i64;
                 prop_assert!(range.from * 1_000 <= truth && truth <= range.to * 1_000, "{range:?} for {truth}");
                 prop_assert!(range.width() as u64 <= (there + back) / 1_000 + 4, "{range:?} after {there} and {back}");
             }

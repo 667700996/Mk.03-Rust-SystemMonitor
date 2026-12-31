@@ -5,6 +5,7 @@ use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use omni_collect::{Machine, Source, SyntheticSource};
 use omni_core::Law;
 use omni_tui::app::constellation::Constellation;
+use omni_tui::app::lull::{Errand, Habits, Lull};
 use omni_tui::app::without::{Program, Without};
 use omni_tui::app::{Config, Model, Msg};
 use omni_tui::headless::Story;
@@ -80,6 +81,23 @@ fn frame(c: &mut Criterion) {
             terminal.draw(|f| view(f, black_box(&model), &theme, ColorDepth::TrueColor, &mut state)).unwrap();
         });
     });
+    // A job that waits for lulls, in the middle of its time: the screen, and a sample with a decision.
+    let errand = Errand { takes_ms: 480_000, within_ms: 1_500_000, whole: false };
+    let lull = Some(Lull::new(errand, Habits::new(&errand), None));
+    let mut source = SyntheticSource::new(42);
+    let mut model = Model::new(source.host().clone(), source.kind(), &Config { lull, ..Config::default() });
+    for _ in 0..600 {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+    }
+    for (w, h) in [(120u16, 36u16), (200, 60)] {
+        g.bench_function(format!("view_{w}x{h}_lull"), |b| {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut state = ViewState::default();
+            b.iter(|| {
+                terminal.draw(|f| view(f, black_box(&model), &theme, ColorDepth::TrueColor, &mut state)).unwrap();
+            });
+        });
+    }
     // Sixteen machines, a line each, and four with charts.
     for (name, count, size) in
         [("view_120x36_of_16_machines", 16, (120, 36)), ("view_160x48_of_4_machines", 4, (160, 48))]

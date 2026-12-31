@@ -12,11 +12,12 @@
 
 use crate::app::constellation::{Constellation, Signal};
 use crate::app::{Effect, Model, Msg};
+use crate::job::{Job, now_ms};
 use crate::signals::ExitSignals;
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState};
 use anyhow::{Result, bail};
-use crossbeam_channel::{Receiver, RecvError, bounded, select, tick};
+use crossbeam_channel::{Receiver, RecvError, bounded, never, select, tick};
 use omni_collect::signal;
 use omni_collect::{Fleet, Sampler, SamplerEvent};
 use ratatui::DefaultTerminal;
@@ -76,11 +77,13 @@ pub fn run(
     terminal: &mut DefaultTerminal,
     sampler: &Sampler,
     signals: &ExitSignals,
-    mut model: Model,
+    model: &mut Model,
     themes: &[Theme],
     depth: ColorDepth,
+    mut job: Option<&mut Job>,
 ) -> Result<Exit> {
     let input = spawn_input_reader();
+    let mut news = job.as_ref().map_or_else(never, |job| job.news().clone());
     let ticker = tick(Duration::from_millis(500));
     let mut view = ViewState::default();
     let mut dirty = true;
@@ -89,7 +92,7 @@ pub fn run(
         if dirty {
             let started = Instant::now();
             let theme = &themes[model.theme % themes.len()];
-            terminal.draw(|f| ui::view(f, &model, theme, depth, &mut view))?;
+            terminal.draw(|f| ui::view(f, model, theme, depth, &mut view))?;
             model.update(Msg::Rendered(started.elapsed()));
             dirty = false;
         }
@@ -100,6 +103,20 @@ pub fn run(
                 Ok(ev) => Wake::News(ev),
                 Err(RecvError) => bail!("the sampler thread stopped unexpectedly"),
             },
+            recv(news) -> heard => {
+                match heard {
+                    // It may have a lot to say.
+                    Ok(first) => {
+                        for heard in iter::once(first).chain(news.try_iter()).take(MAX_BATCH) {
+                            model.update(Msg::Job(heard, now_ms()));
+                        }
+                    }
+                    // It has said its last.
+                    Err(RecvError) => news = never(),
+                }
+                dirty = true;
+                continue;
+            }
             recv(signals.received()) -> signal => return Ok(Exit::Signal(signal?)),
             recv(ticker) -> _ => Wake::Tick,
         };
@@ -137,6 +154,9 @@ pub fn run(
                     None => {}
                 }
             }
+        }
+        if let (Some(job), Some(lull)) = (&mut job, &model.lull) {
+            job.wish(lull.pilot.running, lull.family(), lull.spare(now_ms()));
         }
     }
 }

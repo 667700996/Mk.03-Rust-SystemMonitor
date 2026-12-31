@@ -15,6 +15,7 @@ use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
 use omni_core::Law;
 use omni_tui::app::constellation::{Constellation, Signal};
 use omni_tui::app::laws::{Standing, read_among};
+use omni_tui::app::lull::{Errand, Habits, Lull};
 use omni_tui::app::reference::Reference;
 use omni_tui::app::{Config, Effect, Mode, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
@@ -68,6 +69,11 @@ fn mouse(kind: MouseEventKind, x: u16, y: u16) -> MouseEvent {
 }
 
 fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Result<(), TestCaseError> {
+    if let Some(lull) = &m.lull {
+        let pilot = &lull.pilot;
+        prop_assert!(pilot.worked_ms <= pilot.passed_ms && !(lull.ended() && pilot.running));
+        prop_assert!(lull.ended() || pilot.passed_ms <= pilot.errand.within_ms + 2_000, "it is late");
+    }
     // The cursor, if any, points into the retained history.
     if let Some(seq) = m.cursor {
         prop_assert!(m.history.snapshot(seq).is_some(), "dangling cursor {seq}");
@@ -149,7 +155,11 @@ fn session(seed: u64, history: usize, primed: usize, against: bool, actions: Vec
     // Whoever compares is under the law, too: one is broken often, one looks far ahead.
     let laws = if against { vec!["cpu < 50", "cpu > 40 -> temp < 60 within 30s"] } else { Vec::new() };
     let laws = laws.into_iter().map(|text| Law::parse(text).unwrap()).collect();
-    let config = Config { history, theme_count: 4, reference, laws, ..Config::default() };
+    // Every other one has a job to do.
+    let takes_ms = 1_000 + seed % 50_000;
+    let errand = Errand { takes_ms, within_ms: takes_ms + seed / 7 % 300_000, whole: seed % 3 == 0 };
+    let lull = (seed % 2 == 0).then(|| Lull::new(errand, Habits::new(&errand), None));
+    let config = Config { history, theme_count: 4, reference, laws, lull, ..Config::default() };
     let mut model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
     let themes = Theme::all();
     let mut terminal = Terminal::new(TestBackend::new(164, 50)).unwrap();

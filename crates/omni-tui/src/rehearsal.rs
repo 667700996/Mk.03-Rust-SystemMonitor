@@ -1,7 +1,7 @@
 //! `omni --rehearse`: what would have become of a job that waits for lulls, had it been given to omni at some moments
 //! of a recording, and what of the simpler ways to go about it.
 
-use crate::app::lull::{Errand, Habits, Pilot};
+use crate::app::lull::{ASLEEP, Errand, Habits, Pilot};
 use crate::headless;
 use anyhow::{Result, ensure};
 use omni_core::Forecaster;
@@ -16,7 +16,7 @@ const QUIET: f64 = 0.2;
 /// The pieces of time, in milliseconds, in which the best that could have been done is looked for.
 const PIECE: u64 = 5_000;
 /// What an interruption costs then, in pieces of a machine that is all in use, as it does the [`Pilot`].
-const SWITCH: f64 = 0.5;
+const SWITCH: f64 = 0.1;
 const MEMORY: usize = 600;
 
 /// How a way of doing it turned out.
@@ -37,11 +37,13 @@ struct Way {
     met: f64,
     starts: usize,
     done: u64,
+    /// Whether there was no more time to spare once.
+    hurried: bool,
 }
 
 impl Way {
     const fn new() -> Self {
-        Self { running: false, worked: 0, met: 0.0, starts: 0, done: 0 }
+        Self { running: false, worked: 0, met: 0.0, starts: 0, done: 0, hurried: false }
     }
 
     fn pass(&mut self, errand: &Errand, passed: u64, ms: u64, share: f64) {
@@ -53,16 +55,20 @@ impl Way {
         }
     }
 
-    fn set(&mut self, run: bool) {
+    /// Does as the rule says, unless the job is `whole` and has begun.
+    fn set(&mut self, run: bool, whole: bool) {
+        let run = run || (whole && self.running);
         self.starts += usize::from(run && !self.running);
         self.running = run;
     }
 
-    fn score(&self) -> Score {
+    fn score(&self, errand: &Errand) -> Score {
+        // What was not done in time, for the machine slept, counts as if everything had been in use meanwhile.
+        let undone = errand.takes_ms.saturating_sub(self.worked) as f64;
         Score {
-            met: self.met / self.worked.max(1) as f64,
+            met: (self.met + undone) / (self.worked as f64 + undone).max(1.0),
             breaks: self.starts.saturating_sub(1) as f64,
-            done: self.done as f64,
+            done: if self.done > 0 { self.done } else { errand.within_ms } as f64,
         }
     }
 }
@@ -77,17 +83,29 @@ struct Rehearsal {
 }
 
 impl Rehearsal {
+    /// The machine slept, and nobody did anything.
+    fn sleep(&mut self, ms: u64) {
+        self.pilot.sleep(ms);
+        // Nor could the best have: to them it is as if everything had been in use.
+        self.pieces.extend((0..ms / PIECE).map(|_| (PIECE as f64, PIECE)));
+    }
+
     fn pass(&mut self, ms: u64, share: f64) {
         let errand = self.pilot.errand;
         self.pilot.pass(ms, share);
         for way in &mut self.ways {
             way.pass(&errand, self.pilot.passed_ms, ms, share);
         }
-        if self.pieces.last().is_none_or(|(_, long)| *long >= PIECE) {
-            self.pieces.push((0.0, 0));
-        }
-        if let Some((load, long)) = self.pieces.last_mut() {
-            (*load, *long) = (*load + share * ms as f64, *long + ms);
+        let mut rest = ms;
+        while rest > 0 {
+            if self.pieces.last().is_none_or(|(_, long)| *long >= PIECE) {
+                self.pieces.push((0.0, 0));
+            }
+            if let Some((load, long)) = self.pieces.last_mut() {
+                let ms = rest.min(PIECE - *long);
+                (*load, *long) = (*load + share * ms as f64, *long + ms);
+                rest -= ms;
+            }
         }
     }
 
@@ -98,7 +116,8 @@ impl Rehearsal {
         let rules = [true, false, share < QUIET, omni];
         for (way, rule) in self.ways.iter_mut().zip(rules) {
             let work = errand.takes_ms.saturating_sub(way.worked);
-            way.set(work > 0 && (rule || work + sample > left));
+            way.hurried |= work + 2 * sample > left;
+            way.set(work > 0 && (rule || way.hurried), errand.whole);
         }
     }
 
@@ -114,7 +133,12 @@ impl Rehearsal {
             for done in (0..=work).rev() {
                 let better = |a: (f64, Score), b: (f64, Score)| if b.0 < a.0 { b } else { a };
                 let [rest, run] = all[done];
-                let resting = better(rest, (run.0 + if done < work { SWITCH } else { 0.0 }, run.1));
+                let pause = match (done < work, self.pilot.errand.whole) {
+                    (false, _) => 0.0,
+                    (true, false) => SWITCH,
+                    (true, true) => f64::INFINITY,
+                };
+                let resting = better(rest, (run.0 + pause, run.1));
                 let running = done.checked_sub(1).map_or(nobody, |before| {
                     let [mut fresh, going] = all[before];
                     fresh.0 += SWITCH;
@@ -142,30 +166,42 @@ pub fn rehearse(samples: &[(u64, f64)], errand: Errand) -> Option<([Score; 5], u
     let room = last.checked_sub(first)?.checked_sub(errand.within_ms)?;
     // Not all of them fit in, if they would be less than a minute apart.
     let count = BEGINNINGS.min(1 + (room / 60_000) as usize);
-    let begin = |i: usize| first + room * i as u64 / (count.max(2) - 1) as u64;
+    // Half a second of grace: the last one has to be done before the recording ends.
+    let begin = |i: usize| first + room.saturating_sub(500) * i as u64 / (count.max(2) - 1) as u64;
     let mut waiting = (0..count).map(begin).peekable();
     let (mut oracle, mut habits) = (Forecaster::new(MEMORY), Habits::new(&errand));
     let mut open: Vec<Rehearsal> = Vec::new();
     let mut totals = [Score::default(); 5];
     let mut close = |r: &Rehearsal| {
-        let scores = [r.ways[0].score(), r.ways[1].score(), r.ways[2].score(), r.ways[3].score(), r.best()];
+        let [once, last, rule, omni] = r.ways.each_ref().map(|way| way.score(&errand));
+        let scores = [once, last, rule, omni, r.best()];
         for (total, score) in totals.iter_mut().zip(scores) {
             total.met += score.met / count as f64;
             total.breaks += score.breaks / count as f64;
             total.done += score.done / count as f64;
         }
     };
-    let mut before = first;
+    let (mut before, mut usual) = (first, 1_000);
     for &(at, share) in samples {
-        let ms = at.saturating_sub(before);
+        let mut ms = at.saturating_sub(before);
         before = at.max(before);
+        // As the job itself has it: a long gap is sleep, unless the one before was as long.
+        let asleep = if ms > ASLEEP * usual { ms - usual } else { 0 };
+        usual = ms.max(1_000);
+        ms -= asleep;
+        if asleep > 0 {
+            habits.pause();
+            open.iter_mut().for_each(|r| r.sleep(asleep));
+        }
         oracle.push((share.clamp(0.0, 1.0) * 10_000.0).round() as u16);
         habits.learn(ms, share);
         for rehearsal in &mut open {
             rehearsal.pass(ms, share);
         }
         open.retain(|r| {
-            let over = r.pilot.passed_ms >= errand.within_ms;
+            let done = r.ways.iter().all(|way| way.worked >= errand.takes_ms);
+            // The last sample may end a little after the deadline.
+            let over = r.pilot.passed_ms >= errand.within_ms + if done { 0 } else { usual };
             if over {
                 close(r);
             }
@@ -208,4 +244,133 @@ pub fn report(path: &Path, errand: Errand) -> Result<String> {
         let _ = writeln!(out, "\n  warning: the recording is {damage}");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omni_collect::{Snapshot, Source, SyntheticSource};
+    use omni_core::Pcg32;
+
+    /// A machine without any rhythm: others come and go when they like, for as long as they like, and take what they
+    /// like. `usual` is how long they stay or are away on average, in seconds.
+    fn world(seed: u64, hours: usize, usual: f64) -> Vec<(u64, f64)> {
+        let mut rng = Pcg32::new(seed, 7);
+        let (mut left, mut load, mut busy) = (0.0, 0.0, false);
+        let one = |t: usize| {
+            if left <= 0.0 {
+                left = -usual * (1.0 - rng.next_f64()).ln();
+                busy = !busy;
+                load = if busy { 0.3 + 0.7 * rng.next_f64() } else { 0.25 * rng.next_f64() };
+            }
+            left -= 1.0;
+            (t as u64 * 1_000, (load + 0.04 * (rng.next_f64() - 0.5)).clamp(0.0, 1.0))
+        };
+        (0..hours * 3_600).map(one).collect()
+    }
+
+    fn errand(takes: u64, within: u64) -> Errand {
+        Errand { takes_ms: takes * 1_000, within_ms: within * 1_000, whole: false }
+    }
+
+    #[test]
+    fn waiting_pays_and_nobody_is_better_than_the_best() {
+        let (scores, count) = rehearse(&world(1, 2, 120.0), errand(300, 1_800)).unwrap();
+        let [once, last, rule, omni, best] = scores;
+        assert_eq!((count, once.done, once.breaks), (BEGINNINGS, 300_000.0, 0.0));
+        assert!((last.done - 1_800_000.0).abs() <= 1_000.0);
+        assert!(omni.met < 0.6 * once.met.min(last.met), "{omni:?} {once:?} {last:?}");
+        for way in [once, last, rule, omni] {
+            // The best counts the breaks as well, and can only choose whole pieces of time.
+            assert!(best.met + 0.002 * best.breaks < way.met + 0.002 * way.breaks + 0.01, "{way:?} {best:?}");
+            assert!(way.done <= 1_801_000.0);
+        }
+    }
+
+    #[test]
+    fn where_it_is_never_quiet_the_rule_waits_in_vain() {
+        let steady: Vec<(u64, f64)> = (0..7_200).map(|t| (t * 1_000, 0.5)).collect();
+        let ([once, _, rule, omni, _], _) = rehearse(&steady, errand(60, 300)).unwrap();
+        // omni gives up hoping, but only after it has seen this for a while.
+        assert!(rule.done > 298_000.0 && omni.done < 0.5 * rule.done, "{once:?} {rule:?} {omni:?}");
+        for way in [once, rule, omni] {
+            assert!((way.met - 0.5).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_whole_job_is_interrupted_by_nobody_and_never_better_off() {
+        let (world, some) = (world(5, 2, 120.0), errand(200, 1_800));
+        let (scores, _) = rehearse(&world, Errand { whole: true, ..some }).unwrap();
+        let (parted, _) = rehearse(&world, some).unwrap();
+        assert!(scores.iter().all(|way| way.breaks == 0.0), "{scores:?}");
+        assert!(scores[4].met > parted[4].met && scores[4].met < scores[0].met, "{scores:?} {parted:?}");
+    }
+
+    #[test]
+    fn the_best_is_the_best_at_every_pace() {
+        let fast = world(7, 3, 120.0);
+        for pace in [1, 30, 60] {
+            let slow: Vec<(u64, f64)> = fast.iter().step_by(pace).copied().collect();
+            let (scores, _) = rehearse(&slow, errand(300, 1_800)).unwrap();
+            let least = scores[..4].iter().map(|way| way.met).fold(1.0, f64::min);
+            assert!(scores[4].met <= least + 0.01 && scores[4].done >= 300_000.0, "{pace}: {scores:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_works_while_the_machine_sleeps() {
+        // Ten minutes of quiet, an hour of sleep, and quiet again.
+        let awake = (0..600).chain(4_200..9_000).map(|t: u64| (t * 1_000, 0.1)).collect::<Vec<_>>();
+        let (scores, count) = rehearse(&awake, errand(700, 7_200)).unwrap();
+        assert_eq!(count, BEGINNINGS);
+        // Four of the twelve beginnings lie before the sleep: there it takes an hour longer.
+        let once = scores[0].done / 1_000.0;
+        assert!((once - 700.0 - 3_600.0 / 3.0).abs() < 30.0, "{once}");
+        assert!([0, 2, 3, 4].iter().all(|way| (scores[*way].met - 0.1).abs() < 1e-6), "{scores:?}");
+        // Whoever puts it off to the last moment may sleep through it.
+        assert!(scores[1].met > 0.5, "{scores:?}");
+    }
+
+    #[test]
+    fn a_recording_that_is_too_short_is_said_to_be() {
+        assert_eq!(rehearse(&world(1, 1, 60.0), errand(60, 3_601)), None);
+        assert_eq!(rehearse(&[], errand(60, 100)), None);
+        assert_eq!(rehearse(&world(1, 1, 60.0), errand(60, 3_590)).unwrap().1, 1);
+    }
+
+    /// `OMNI_WORLDS=1 cargo test --release -p omni-tui --lib -- lulls_of_many --nocapture`: the figures of the README, for
+    /// a job of ten minutes that has an hour.
+    #[test]
+    fn lulls_of_many_worlds() {
+        let many = std::env::var_os("OMNI_WORLDS").is_some();
+        // Six hours each, or two that do not keep anybody waiting.
+        let (count, hours) = if many { (20, 6) } else { (1, 2) };
+        let demo = |seed| -> Vec<(u64, f64)> {
+            let mut source = SyntheticSource::new(seed);
+            let one = |shot: Snapshot| (shot.timestamp_ms, f64::from(shot.cpu.total) / 100.0);
+            (0..hours * 3_600).map(|_| one(source.sample().unwrap())).collect()
+        };
+        for usual in if many { &[30.0, 120.0, 600.0, 0.0][..] } else { &[120.0] } {
+            let one = |seed| {
+                let samples = if *usual > 0.0 { world(seed, hours, *usual) } else { demo(seed) };
+                rehearse(&samples, errand(600, 3_600)).unwrap().0
+            };
+            let scores: Vec<[Score; 5]> = std::thread::scope(|scope| {
+                let all: Vec<_> = (400..400 + count).map(|seed| scope.spawn(move || one(seed))).collect();
+                all.into_iter().map(|one| one.join().unwrap()).collect()
+            });
+            let mean =
+                |way: usize, of: fn(&Score) -> f64| scores.iter().map(|s| of(&s[way])).sum::<f64>() / count as f64;
+            assert!(mean(3, |s| s.met) < 0.6 * mean(0, |s| s.met), "{scores:?}");
+            let line: Vec<String> = (0..5)
+                .map(|w| {
+                    let (met, breaks, done) = (mean(w, |s| s.met), mean(w, |s| s.breaks), mean(w, |s| s.done));
+                    format!("{:.1}% {breaks:.1}× {:.0}m", met * 100.0, done / 60_000.0)
+                })
+                .collect();
+            let beaten = scores.iter().filter(|s| s[3].met < s[2].met).count();
+            println!("others come and go every {usual} s: {} | better than the rule in {beaten}", line.join(" | "));
+        }
+    }
 }

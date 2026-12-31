@@ -3,7 +3,8 @@
 use super::chapters::{chapters_height, draw_chapters};
 use super::customs::{customs_height, draw_customs};
 use super::experiment::draw_experiment;
-use super::theme::{Rgb, Theme};
+use super::lull::{HEIGHT, draw_lull};
+use super::theme::{ColorDepth, Rgb, Theme};
 use super::widgets::{put, put_bold, put_right, slim_gauge, sparkline};
 use super::without::draw_without;
 use super::{ahead_label, panel, span, style, title};
@@ -104,14 +105,25 @@ pub(super) fn side_height(model: &Model) -> u16 {
         (Side::Experiment, _) => 24,
         (Side::Chapters, _) => chapters_height(model),
         (Side::Customs, _) => customs_height(model),
+        (Side::Lull, _) => HEIGHT,
         _ => 9,
     }
 }
 
 /// Whatever was called up beside the table; in the future, what that is based on.
-pub(super) fn draw_side(buf: &mut Buffer, area: Rect, model: &Model, shown: &Snapshot, theme: &Theme) {
+pub(super) fn draw_side(
+    buf: &mut Buffer,
+    area: Rect,
+    model: &Model,
+    shown: &Snapshot,
+    theme: &Theme,
+    depth: ColorDepth,
+) {
     if model.ahead() > 0 {
         return draw_twins(buf, area, model, theme);
+    }
+    if let (Side::Lull, Some(lull)) = (model.side(), &model.lull) {
+        return draw_lull(buf, area, model, lull, theme, depth);
     }
     match (model.side(), &model.experiment, &model.without, &model.reference) {
         (Side::Experiment, Some(experiment), ..) => draw_experiment(buf, area, model, experiment, theme),

@@ -23,6 +23,7 @@ crates/
 │   ├── src/mine.rs        302  two groups, waits, luck, discoveries, room: what laws need
 │   ├── src/accord.rs     469  Accords: every pair at every shift by FFT, and the chance of luck
 │   ├── src/atlas.rs      222  Layout: a map with the least stress, by majorisation
+│   ├── src/lull.rs       495  Chain, Plan: when to run what can wait, by dynamic programming
 │   ├── src/trial.rs       193  judge: exact tests and intervals for paired experiments
 │   ├── src/fuzzy.rs       313  FuzzyMatcher (fzy)
 │   ├── src/braille.rs     225  BrailleCanvas, Bresenham
@@ -57,6 +58,9 @@ crates/
     ├── src/terminal.rs     53  TerminalGuard (RAII, panic hook)
     ├── src/headless.rs    220  --export-svg, --inspect, --contents, --atlas, --mine, --check, --repack
     ├── src/backtest.rs   291  --backtest
+    ├── src/job.rs        467  Job: a real process begun, paused and let go on, and its output
+    ├── src/attend.rs     133  the job of --lull without a screen
+    ├── src/rehearsal.rs  376  --rehearse
     ├── src/app/mod.rs    1109  Model, Msg, Effect, reducer
     ├── src/app/history.rs 366  History, Series, process traces
     ├── src/app/procs.rs   495  ProcessView, rows, tree guides
@@ -72,6 +76,7 @@ crates/
     ├── src/app/customs.rs 1024  Ledger: the laws the past has kept without being told
     ├── src/app/atlas.rs   559  Atlas: which programs move together, and where they lie
     ├── src/app/constellation.rs 1441  Constellation: a Model per machine, certain order, laws between them
+    ├── src/app/lull.rs   910  Habits, Pilot, Lull: when the job runs, and what others used meanwhile
     ├── src/app/pace.rs     71  Pace: late samples told from silences
     ├── src/ui/mod.rs     1805  view, layout, header, footer, hit map
     ├── src/ui/charts.rs   490  CPU, cores, memory, network, storage, the forecast on them
@@ -86,12 +91,14 @@ crates/
     ├── src/ui/chapters.rs 181  the ribbon under the chart, the panel of activities
     ├── src/ui/customs.rs  113  the panel of unwritten laws
     ├── src/ui/atlas.rs    443  the map: land, contour lines, summits, legend
+    ├── src/ui/lull.rs    164  the panel of the job: past, sea and deadline
     ├── src/ui/constellation.rs 696  cards or a list of machines, the common journal
     ├── src/ui/theme.rs    482  OKLab, gradients, themes, ColorDepth
     ├── src/ui/svg.rs      240  Buffer → SVG
     ├── tests/cli.rs       192  the built binary
     ├── tests/replay_equivalence.rs 107
     ├── tests/state_machine.rs      205
+    ├── tests/job.rs               224  the job of --lull with real processes
     ├── tests/warden.rs             130  pausing real processes
     ├── tests/state_machine.proptest-regressions
     └── benches/frame.rs    40

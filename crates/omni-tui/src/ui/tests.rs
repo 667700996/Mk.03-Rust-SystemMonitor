@@ -4,6 +4,7 @@ use super::*;
 use crate::app::LawPrompt;
 use crate::app::chapters::Book;
 use crate::app::laws::Standing;
+use crate::app::lull::{Errand, Habits, Lull, News};
 use crate::app::reference::Reference;
 use crate::app::reference::tests::two_runs;
 use crate::app::without::{Program, Without};
@@ -1612,4 +1613,79 @@ fn the_ground_never_swallows_what_is_written_on_it() {
             }
         }
     }
+}
+
+/// The demo with a job of eight minutes that has twenty-five for it.
+fn with_errand(samples: usize) -> Model {
+    let errand = Errand { takes_ms: 480_000, within_ms: 1_500_000, whole: false };
+    let lull = Lull::new(errand, Habits::new(&errand), None);
+    let config = Config { theme_count: 4, lull: Some(lull), ..Config::default() };
+    let mut source = SyntheticSource::new(42);
+    let mut model = Model::new(source.host().clone(), source.kind(), &config);
+    for _ in 0..samples {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+    }
+    model
+}
+
+#[test]
+fn the_sea_rises_until_the_deadline() {
+    let model = with_errand(320);
+    let screen = render(&model, 164, 50, &mut ViewState::default());
+    // Without the quotation mark that the backend puts before every line.
+    let rows: Vec<Vec<char>> = screen.lines().map(|l| l.chars().skip(1).collect()).collect();
+    let top = screen.lines().position(|l| l.contains("LULL")).unwrap() + 3;
+    let left = rows[top - 3].iter().position(|c| *c == 'L').unwrap() + 3;
+    let bottom = screen.lines().position(|l| l.contains("09:25:00")).unwrap();
+    let depth = |x: usize| (top..bottom).filter(|y| rows[*y][x] == '░').count();
+    let sea: Vec<usize> = (left..162).map(depth).skip_while(|deep| *deep == 0).collect();
+    let end = sea.iter().rposition(|deep| *deep > 0).unwrap();
+    // It begins low, never falls much on the way, and covers everything at the end.
+    assert!(end > 25 && sea[0] <= (bottom - top) / 2 && sea[end] == bottom - top, "{sea:?}\n{screen}");
+    assert!(sea[..=end].windows(2).all(|w| w[1] + 2 >= w[0]), "{sea:?}");
+    // What was: columns where it ran, and hatching where it rested.
+    let past: String = rows[bottom - 1][left..].iter().collect();
+    assert!(past.contains('█') && past.contains('┊'), "{screen}");
+    assert!(screen.contains("while it ran") && screen.contains("to spare"));
+}
+
+#[test]
+fn a_job_has_its_panel_at_every_size_and_r_puts_it_away() {
+    let mut model = with_errand(200);
+    for (width, height) in [(60, 16), (80, 24), (120, 36), (164, 50), (200, 60)] {
+        let screen = render(&model, width, height, &mut ViewState::default());
+        assert!(screen.contains("LULL") && screen.contains("of 8m 00s"), "{width}x{height}\n{screen}");
+    }
+    model.update(Msg::Key(KeyCode::Char('r').into()));
+    assert!(!render(&model, 164, 50, &mut ViewState::default()).contains("LULL"));
+    model.update(Msg::Key(KeyCode::Char('a').into()));
+    model.update(Msg::Key(KeyCode::Char('r').into()));
+    assert!(model.atlas().is_none() && render(&model, 164, 50, &mut ViewState::default()).contains("LULL"));
+    // Without a job the key says how to give omni one.
+    let mut model = demo_model(3);
+    model.update(Msg::Key(KeyCode::Char('r').into()));
+    assert!(model.flash.is_some_and(|f| f.text.contains("--lull")));
+}
+
+#[test]
+fn what_becomes_of_a_job_is_told_on_the_screen() {
+    let errand = Errand { takes_ms: 60_000, within_ms: 60_000, whole: false };
+    let lull = Lull::new(errand, Habits::new(&errand), Some("backup --all".into()));
+    let config = Config { theme_count: 4, lull: Some(lull), ..Config::default() };
+    let mut source = SyntheticSource::new(42);
+    let mut model = Model::new(source.host().clone(), source.kind(), &config);
+    let mut step = |news: Option<News>| {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+        if let Some(news) = news {
+            model.update(Msg::Job(news, 0));
+        }
+        render(&model, 164, 50, &mut ViewState::default())
+    };
+    assert!(step(None).contains("begins"));
+    assert!(step(Some(News::Began(ProcessKey { pid: 9, start_time: 9 }))).contains("Job begun"));
+    let screen = step(Some(News::Said("41 of 99 files".into())));
+    assert!(screen.contains("41 of 99 files") && screen.contains("no time to spare"), "{screen}");
+    assert!(screen.contains("backup --all"));
+    let screen = step(Some(News::Ended(2)));
+    assert!(screen.contains("✗ done after") && screen.contains("Job ended with status 2"), "{screen}");
 }

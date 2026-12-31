@@ -7,7 +7,7 @@
 //! start time — and re-verify the pair immediately before signalling.
 
 use crate::model::ProcessKey;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, System};
 
 /// Which signal to deliver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,44 @@ pub enum Outcome {
     Gone,
     /// The OS refused (usually: not our process).
     Denied,
+}
+
+/// The process with this PID, if there is one.
+#[must_use]
+pub fn key_of(pid: u32) -> Option<ProcessKey> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(Pid::from_u32(pid)).map(|p| ProcessKey { pid, start_time: p.start_time() })
+}
+
+/// Whether this process is stopped, by a signal or by the terminal.
+#[must_use]
+pub fn is_stopped(key: ProcessKey) -> bool {
+    let (pid, mut sys) = (Pid::from_u32(key.pid), System::new());
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+    sys.process(pid).is_some_and(|p| p.start_time() == key.start_time && p.status() == ProcessStatus::Stop)
+}
+
+/// These processes, as far as they still run, and all their descendants, parents first.
+#[must_use]
+pub fn with_descendants(mut keys: Vec<ProcessKey>) -> Vec<ProcessKey> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let key = |p: &sysinfo::Process| ProcessKey { pid: p.pid().as_u32(), start_time: p.start_time() };
+    keys.retain(|wanted| sys.process(Pid::from_u32(wanted.pid)).is_some_and(|p| key(p) == *wanted));
+    let mut next = 0;
+    while let Some(parent) = keys.get(next).map(|key| Pid::from_u32(key.pid)) {
+        // On Linux threads are listed as well.
+        let children = sys.processes().values().filter(|p| p.parent() == Some(parent) && p.thread_kind().is_none());
+        let new: Vec<ProcessKey> = children.map(key).filter(|key| !keys.contains(key)).collect();
+        keys.extend(new);
+        next += 1;
+    }
+    keys
 }
 
 /// Signals the process identified by `key`, unless it is no longer the same process.

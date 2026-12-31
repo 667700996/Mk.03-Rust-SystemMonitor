@@ -117,6 +117,21 @@ fn trial(c: &mut Criterion) {
     g.finish();
 }
 
+fn lull(c: &mut Criterion) {
+    use omni_core::lull::{Chain, Plan};
+    let mut chain = Chain::new();
+    (0..5_000).for_each(|t| chain.learn(if t / 9 % 3 == 0 { 0.9 } else { 0.04 + f64::from(t % 7) / 20.0 }));
+    let mut g = c.benchmark_group("lull");
+    // The most there can be: half of all the time is work.
+    g.bench_function("plan_256_steps_128_work", |b| b.iter(|| Plan::solve(black_box(&chain), 256, 128, 0.1, false)));
+    let plan = Plan::solve(&chain, 256, 128, 0.1, false);
+    let near: Vec<f64> = (0..60).map(|t| f64::from(t % 13) / 13.0).collect();
+    g.bench_function("decide", |b| {
+        b.iter(|| plan.decide(black_box(200.3), 57.7, 0.05, &near, &[0.05, 0.2, 0.7], true));
+    });
+    g.finish();
+}
+
 fn fuzzy(c: &mut Criterion) {
     let mut g = c.benchmark_group("fuzzy");
     let corpus: Vec<String> = (0..1000).map(|i| format!("{}-{i}", NAMES[i % NAMES.len()])).collect();
@@ -156,5 +171,5 @@ fn braille(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, stream, forecast, law, trial, fuzzy, braille);
+criterion_group!(benches, stream, forecast, law, trial, lull, fuzzy, braille);
 criterion_main!(benches);

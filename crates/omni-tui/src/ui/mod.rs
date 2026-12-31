@@ -12,6 +12,7 @@ mod constellation;
 mod customs;
 mod experiment;
 mod laws;
+pub mod lull;
 mod overlay;
 mod side;
 pub mod svg;
@@ -252,7 +253,7 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
             };
             let [side, procs] = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(bottom);
             if height > 0 {
-                draw_side(buf, side, model, &shown, theme);
+                draw_side(buf, side, model, &shown, theme, depth);
             }
             if procs.height > 0 {
                 draw_processes(buf, procs, model, &shown, theme, depth, state);
@@ -279,7 +280,7 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
             let whole = model.ahead() == 0 && model.side() == Side::Experiment && model.experiment.is_some();
             let tall = if whole { side.height } else { side_height(model).min(side.height.saturating_sub(3)).max(9) };
             let [upper, events] = Layout::vertical([Constraint::Length(tall), Constraint::Fill(1)]).areas(side);
-            draw_side(buf, upper, model, &shown, theme);
+            draw_side(buf, upper, model, &shown, theme, depth);
             if events.height > 0 {
                 draw_events(buf, events, model, &shown, theme);
             }
