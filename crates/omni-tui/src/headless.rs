@@ -1,11 +1,14 @@
 //! Commands that run without a terminal UI: SVG export and recording analysis.
 
 use crate::app::atlas::Atlas;
+use crate::app::beats::Beats;
 use crate::app::chapters::{Book, length};
 use crate::app::constellation::{Constellation, Signal};
 use crate::app::customs::Ledger;
 use crate::app::events::{Event, EventLog, Severity};
+use crate::app::history::Series;
 use crate::app::laws::{self, Report, Trial};
+use crate::app::overlook::{MEMORY, rhythm};
 use crate::app::story::{self, Breaking, Extract};
 use crate::app::surprise::Surprise;
 use crate::app::without::Program;
@@ -19,6 +22,7 @@ use omni_collect::{HostInfo, Snapshot, Source, SourceKind};
 use omni_core::fmt::{Bytes, Clock, Rate, Uptime};
 use omni_core::law::Law;
 use omni_core::{P2Quantile, Ring, Welford};
+use omni_lumen::cells::Family;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::KeyCode;
@@ -39,11 +43,15 @@ pub struct Shot {
     pub rewind: u64,
     /// Terminal size.
     pub size: (u16, u16),
+    /// The characters that pictures are made of.
+    pub family: Family,
+    /// The colours.
+    pub depth: ColorDepth,
 }
 
 /// Takes one sample to the model and does what it wants done, with nobody there to ask: an experiment
 /// that the command line is for begins. Returns whether there was a sample.
-pub(crate) fn advance(model: &mut Model, source: &mut dyn Source) -> bool {
+pub fn advance(model: &mut Model, source: &mut dyn Source) -> bool {
     let Some(snapshot) = source.sample() else { return false };
     let mut effect = model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
     if matches!(model.mode, Mode::Try(_)) {
@@ -56,25 +64,34 @@ pub(crate) fn advance(model: &mut Model, source: &mut dyn Source) -> bool {
     true
 }
 
+/// Takes so many samples to the model, or as many as there are, before anybody looks at it.
+pub fn advance_by(count: usize, model: &mut Model, source: &mut dyn Source) {
+    model.hurry(true);
+    for _ in 0..count {
+        if !advance(model, source) {
+            break;
+        }
+    }
+    model.hurry(false);
+}
+
 /// Feeds samples from `source` into a fresh model and renders one frame as SVG.
 ///
 /// The busiest process is selected, so the inspector has something to say.
 pub fn render_svg(mut source: Box<dyn Source>, shot: Shot, theme: &Theme, config: &Config) -> Result<String> {
     let mut model = Model::new(source.host().clone(), source.kind(), config);
-    for _ in 0..shot.frames {
-        if !advance(&mut model, &mut *source) {
-            break;
-        }
-    }
+    advance_by(shot.frames, &mut model, &mut *source);
     // No frame times are fed in: a headless render has no terminal to time,
     // and inventing numbers would make the picture lie. The header omits them.
     for _ in 0..shot.rewind {
         model.update(Msg::Key(KeyCode::Left.into()));
     }
+    // Whatever is on its way there has arrived.
+    model.update(Msg::Frame(60.0));
     let (w, h) = shot.size;
     let mut terminal = Terminal::new(TestBackend::new(w, h))?;
-    let mut state = ViewState::default();
-    terminal.draw(|f| ui::view(f, &model, theme, ColorDepth::TrueColor, &mut state))?;
+    let mut state = ViewState::with(shot.family);
+    terminal.draw(|f| ui::view(f, &model, theme, shot.depth, &mut state))?;
     Ok(svg::to_svg(terminal.backend().buffer(), theme, &format!("omni — {}", model.host.hostname)))
 }
 
@@ -151,7 +168,7 @@ pub fn export_all_svg(
     let (w, h) = shot.size;
     let mut terminal = Terminal::new(TestBackend::new(w, h))?;
     let theme = &themes[sky.theme % themes.len()];
-    terminal.draw(|f| ui::view_all(f, &sky, theme, ColorDepth::TrueColor, &mut ViewState::default()))?;
+    terminal.draw(|f| ui::view_all(f, &sky, theme, shot.depth, &mut ViewState::default()))?;
     let names = sky.names();
     let title = if names.len() > 6 { format!("{} machines", names.len()) } else { names.join(", ") };
     let title = format!("omni — {title}");
@@ -381,6 +398,7 @@ pub fn inspect(path: &Path) -> Result<String> {
         (Summary::new(), Summary::new(), Summary::new(), Summary::new(), Summary::new());
     let mut busiest = BusiestMinute::default();
     let (mut events, mut tally) = (EventLog::new(), Tally::default());
+    let mut recent = Series::new(MEMORY);
     let (mut frames, mut first_ts, mut last_ts) = (0u64, None, 0u64);
     let mut max_procs = 0usize;
     // To learn the machine and to divide its past takes longer than to read about it: others do that meanwhile.
@@ -391,6 +409,7 @@ pub fn inspect(path: &Path) -> Result<String> {
         first_ts.get_or_insert(s.timestamp_ms);
         last_ts = s.timestamp_ms;
         cpu.push(f64::from(s.cpu.total));
+        recent.push(f64::from(s.cpu.total));
         busiest.push(s.timestamp_ms, s.cpu.total);
         mem.push(s.memory.used_pct());
         rx.push(s.network.rx_rate as f64);
@@ -439,6 +458,11 @@ pub fn inspect(path: &Path) -> Result<String> {
     let since = |ts: u64| format!("+{:<8}", Uptime(ts.saturating_sub(first_ts.unwrap_or(0)) / 1000).to_string());
     if let Some((mean, at)) = busiest.best {
         let _ = writeln!(out, "  busiest minute {} cpu {mean:.1}% on average\n", since(at));
+    }
+    if let Some(samples) = rhythm(&recent.values().iter().copied().collect::<Vec<_>>(), 100.0) {
+        let pace = duration as f64 / (frames - 1) as f64;
+        let _ =
+            writeln!(out, "  rhythm of the CPU at the end: every {}\n", Uptime((samples as f64 * pace).round() as u64));
     }
     let _ = writeln!(out, "  {} anomalies ({} warnings or worse)", tally.seen, tally.warnings);
     for e in &tally.first {
@@ -544,7 +568,7 @@ pub fn excerpt(from: &Path, law: &Law, to: Option<&Path>) -> Result<String> {
     Ok(out)
 }
 
-/// Prints the smallest story that would break `law`, and writes it `to` a recording.
+/// Prints a small story that would break `law`, and writes it `to` a recording.
 pub fn imagine(law: &Law, to: Option<&Path>) -> Result<String> {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let scene = match story::imagine(law, cores, 1_000) {
@@ -564,7 +588,10 @@ pub fn imagine(law: &Law, to: Option<&Path>) -> Result<String> {
 
 /// Writes the samples of a story, but only if they tell it.
 fn write_story(law: &Law, samples: Vec<Snapshot>, to: &Path, made_up: bool) -> Result<String> {
-    ensure!(story::is_broken(law, samples.iter()), "a recording cannot hold this story: its values are too close");
+    ensure!(
+        story::is_broken(law, samples.iter()),
+        "no recording can hold this story: its readings contradict each other, are too close together, or are too large"
+    );
     let (frames, bytes, aside) = write_anew(to, &story::anybody(law, made_up), samples.into_iter())?;
     let to = leads_to(to);
     Ok(format!("\n{} · {} · {frames} samples\n{}", to.display(), Bytes(bytes), moved(aside)))
@@ -578,7 +605,7 @@ pub fn plain(text: &str) -> String {
 
 /// A name that stays on its line and is written in the direction of all others: what else it holds could pass for
 /// something that omni says.
-fn one_line(name: &str) -> String {
+pub(crate) fn one_line(name: &str) -> String {
     let turns = |c: char| matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     let breaks = |c: char| c.is_control() || turns(c) || matches!(c, '\u{2028}' | '\u{2029}');
     name.replace(breaks, "\u{FFFD}")
@@ -648,6 +675,32 @@ pub fn atlas(path: &Path) -> Result<String> {
     let alone: Vec<String> = alone.map(one_line).collect();
     if !alone.is_empty() {
         let _ = writeln!(out, "\n  no partner stands out for: {}", alone.join(", "));
+    }
+    if let Some(damage) = reader.damage() {
+        let _ = writeln!(out, "\n  warning: the recording is {damage}");
+    }
+    Ok(out)
+}
+
+/// The hidden clocks of the recording at `path`: what comes back at regular times in it, and when it would next.
+pub fn hear(path: &Path) -> Result<String> {
+    let (mut reader, _) = open(path)?;
+    let mut ledger = Ledger::new(reader.host().observer_pid).whole();
+    reader.by_ref().for_each(|s| ledger.observe(&s));
+    ensure!(!ledger.is_empty(), "{}: there is no sample in it", path.display());
+    let beats = Beats::listen(&ledger, None);
+    let mut out = format!("{}\n", path.display());
+    let (count, past) = (beats.clocks.len(), Uptime(beats.now.round() as u64));
+    let clocks = if count == 1 { "hidden clock" } else { "hidden clocks" };
+    let signs = if beats.heard == 1 { "sign" } else { "signs" };
+    let _ =
+        writeln!(out, "  {} samples over {past}: {count} {clocks} in {} {signs} of life", ledger.len(), beats.heard);
+    out.push_str(&crate::ui::beats::report(&beats));
+    if count > 0 {
+        let _ = writeln!(
+            out,
+            "\n  Of a hundred signs of life that come at random no more than one is taken for a clock, on average. Work\n  that comes in bursts can look more regular than it is."
+        );
     }
     if let Some(damage) = reader.damage() {
         let _ = writeln!(out, "\n  warning: the recording is {damage}");
@@ -768,14 +821,14 @@ mod tests {
         let config = Config { theme_count: 4, ..Config::default() };
         let a = render_svg(
             Box::new(SyntheticSource::new(9)),
-            Shot { frames: 40, rewind: 0, size: (120, 36) },
+            Shot { frames: 40, rewind: 0, size: (120, 36), family: Family::Quadrant, depth: ColorDepth::TrueColor },
             &Theme::aurora(),
             &config,
         )
         .unwrap();
         let b = render_svg(
             Box::new(SyntheticSource::new(9)),
-            Shot { frames: 40, rewind: 0, size: (120, 36) },
+            Shot { frames: 40, rewind: 0, size: (120, 36), family: Family::Quadrant, depth: ColorDepth::TrueColor },
             &Theme::aurora(),
             &config,
         )

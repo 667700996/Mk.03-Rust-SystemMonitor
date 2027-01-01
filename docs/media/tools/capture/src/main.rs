@@ -20,6 +20,7 @@ use omni_collect::recording::{Encoder, RecordingReader};
 use omni_collect::{Snapshot, Source, SourceKind, SyntheticSource};
 use omni_core::Forecaster;
 use omni_core::forecast::HORIZON;
+use omni_lumen::cells::Family;
 use omni_tui::app::{Config, Model, Msg};
 use omni_tui::ui::theme::{ColorDepth, Theme};
 use omni_tui::ui::{self, ViewState, svg};
@@ -40,7 +41,7 @@ struct Session {
 
 impl Session {
     fn new(theme: usize, tree: bool) -> Self {
-        let source = SyntheticSource::new(SEED);
+        let source = SyntheticSource::new(SEED).with_chores();
         let themes = Theme::all();
         let config = Config { theme, theme_count: themes.len(), tree, ..Config::default() };
         let model = Model::new(source.host().clone(), SourceKind::Synthetic, &config);
@@ -67,7 +68,7 @@ impl Session {
     fn render(&self, (w, h): (u16, u16), depth: ColorDepth) -> String {
         let theme = &self.themes[self.model.theme % self.themes.len()];
         let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("test backend");
-        let mut state = ViewState::default();
+        let mut state = ViewState::with(Family::Octant);
         terminal.draw(|f| ui::view(f, &self.model, theme, depth, &mut state)).expect("draw");
         let mut buf = terminal.backend().buffer().clone();
         if depth == ColorDepth::Ansi256 {
@@ -108,8 +109,12 @@ fn theme_index(name: Option<&String>) -> usize {
 
 fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
     let mut s = Session::new(theme, false);
-    // 192 samples: the newest falls inside the third synthetic build storm, as in the CLI shots.
-    s.sample(192);
+    // 192 samples: the newest falls inside the third synthetic build storm, as in the CLI shots. Land needs a longer past.
+    s.sample(match scene {
+        "land" | "aslant" => 2_400,
+        "atlas" => 638,
+        _ => 192,
+    });
     let depth = match scene {
         // The busiest process, then a fuzzy query that matches several names.
         "search" => {
@@ -121,6 +126,17 @@ fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
             s.key(KeyCode::Char('?'));
             ColorDepth::TrueColor
         }
+        // The past as land, in rows as long as its rhythm, and in rows eight samples longer.
+        "land" | "aslant" => {
+            s.key(KeyCode::Char('o'));
+            (0..if scene == "land" { 0 } else { 8 }).for_each(|_| s.key(KeyCode::Char('.')));
+            ColorDepth::TrueColor
+        }
+        // The map of the programs during a build.
+        "atlas" => {
+            s.key(KeyCode::Char('a'));
+            ColorDepth::TrueColor
+        }
         "ansi256" => ColorDepth::Ansi256,
         "main" => ColorDepth::TrueColor,
         other => panic!("unknown scene {other}"),
@@ -129,79 +145,111 @@ fn shot(out: &Path, scene: &str, theme: usize, size: (u16, u16)) {
     eprintln!("wrote {} ({scene}, {}×{})", out.display(), size.0, size.1);
 }
 
-/// The animated demo: past now, the forecast coming true, its check, search, laws, themes, tree.
+/// The animated demo: the past as land, the hidden clocks, a law as its sea, past now, the forecast coming true, its check, search, laws, tree.
 fn frames(dir: &Path, size: (u16, u16)) {
     std::fs::create_dir_all(dir).expect("create dir");
     let mut s = Session::new(0, false);
-    // Between two compile storms, 38 samples before the next one. By now the forecast has seen five.
-    s.sample(442);
+    // Between two compile storms, 38 samples before the next one. By now the forecast has seen fifteen.
+    s.sample(1192);
     let mut n = 0usize;
-    let mut snap = |s: &Session, hold: usize, list: &mut String| {
+    // A hold of one is 0.4 s.
+    let mut snap = |s: &Session, hold: f64, list: &mut String| {
         let file = format!("{n:03}.svg");
         std::fs::write(dir.join(&file), s.render(size, ColorDepth::TrueColor)).expect("write frame");
         let _ = writeln!(list, "{file} {hold}");
         n += 1;
     };
     let mut list = String::new();
-    // 1. Live: the forecast is part of the chart.
-    snap(&s, 4, &mut list);
-    // 2. Past now, a sample or a few at a time, into the storm that has not happened.
-    for (steps, hold) in [(6, 1), (6, 1), (6, 1), (6, 1), (6, 1), (4, 1), (4, 1), (4, 7)] {
+    // Lets what was sent on its way arrive, in so many pictures, and rests there.
+    let mut arrive = |s: &mut Session, pictures: usize, rest: f64, list: &mut String| {
+        for _ in 0..pictures {
+            s.model.update(Msg::Frame(0.08));
+            snap(s, 0.2, list);
+        }
+        s.model.update(Msg::Frame(9.0));
+        snap(s, rest, list);
+    };
+    // 1. The past as land; the eye goes round it, and back.
+    s.key(KeyCode::Char('o'));
+    arrive(&mut s, 0, 4.0, &mut list);
+    for (key, times, pictures, rest) in [('>', 5, 9, 2.0), ('<', 5, 8, 0.2)] {
+        for _ in 0..times {
+            s.key(KeyCode::Char(key));
+        }
+        arrive(&mut s, pictures, rest, &mut list);
+    }
+    // 2. The hidden clocks, two samples at a time into the next minute, and back.
+    s.type_str("ob");
+    arrive(&mut s, 0, 4.0, &mut list);
+    for i in 0..30 {
+        (0..2).for_each(|_| s.key(KeyCode::Right));
+        arrive(&mut s, 0, if i == 29 { 2.5 } else { 0.3 }, &mut list);
+    }
+    s.type_str(" bo");
+    // 3. Memory at another hour. A law is written, and with every key the sea follows it.
+    s.type_str("mTT");
+    arrive(&mut s, 0, 3.0, &mut list);
+    s.type_str(":mem <");
+    arrive(&mut s, 0, 1.0, &mut list);
+    for (key, rest) in [(" 4", 0.8), ("7", 7.0)] {
+        s.type_str(key);
+        arrive(&mut s, 9, rest, &mut list);
+    }
+    s.key(KeyCode::Esc);
+    s.type_str("TTc");
+    arrive(&mut s, 7, 2.0, &mut list);
+    // 4. Past now, a few samples at a time: first on land that is not solid yet, then on the charts, into the storm
+    // that has not happened.
+    for (steps, hold) in [(1, 2.0), (6, 0.8), (6, 0.8), (6, 0.8), (6, 4.0), (0, 2.0), (6, 1.0), (6, 1.0), (5, 7.0)] {
+        if steps == 0 {
+            s.key(KeyCode::Char('o'));
+        }
         for _ in 0..steps {
             s.key(KeyCode::Right);
         }
-        snap(&s, hold, &mut list);
+        arrive(&mut s, 0, hold, &mut list);
     }
-    // 3. Back to live, and it comes.
+    // 5. Back to live, and it comes.
     s.key(KeyCode::Char(' '));
-    snap(&s, 1, &mut list);
+    snap(&s, 1.0, &mut list);
     for _ in 0..15 {
         s.sample(4);
-        snap(&s, 1, &mut list);
+        snap(&s, 1.0, &mut list);
     }
-    // 4. Back to the moment it was forecast: what was said, over what happened.
+    // 6. Back to the moment it was forecast: what was said, over what happened.
     for _ in 0..6 {
         for _ in 0..10 {
             s.key(KeyCode::Left);
         }
-        snap(&s, 1, &mut list);
+        snap(&s, 1.0, &mut list);
     }
-    snap(&s, 6, &mut list);
-    // 5. Fuzzy search, back at live.
+    snap(&s, 6.0, &mut list);
+    // 7. Fuzzy search, back at live.
     s.key(KeyCode::Char(' '));
     s.key(KeyCode::Char('/'));
     for c in "rust".chars() {
         s.key(KeyCode::Char(c));
-        snap(&s, 1, &mut list);
+        snap(&s, 1.0, &mut list);
     }
     s.key(KeyCode::Esc);
-    // 6. Two laws, tried on the past while they are written; then back to where one was broken.
+    // 8. Two laws, tried on the past while they are written; then back to where one was broken.
     let laws = [["cpu > 80", " -> cpu < 50", " within 25s"].as_slice(), &["temp < 80", " for 5s"]];
     for law in laws {
         s.key(KeyCode::Char(':'));
         for (i, part) in law.iter().enumerate() {
             s.type_str(part);
-            snap(&s, if i + 1 == law.len() { 4 } else { 1 }, &mut list);
+            snap(&s, if i + 1 == law.len() { 4.0 } else { 1.0 }, &mut list);
         }
         s.key(KeyCode::Enter);
     }
-    snap(&s, 3, &mut list);
+    snap(&s, 3.0, &mut list);
     s.key(KeyCode::Char('2'));
-    snap(&s, 5, &mut list);
+    snap(&s, 5.0, &mut list);
     s.key(KeyCode::Char(' '));
-    // 7. The other themes, live.
-    for _ in 0..3 {
-        s.key(KeyCode::Char('T'));
-        for _ in 0..2 {
-            s.sample(1);
-            snap(&s, 1, &mut list);
-        }
-    }
-    // 8. Process tree, back in the first theme.
-    s.key(KeyCode::Char('T'));
+    // 9. Process tree.
     s.key(KeyCode::Char('t'));
     s.sample(1);
-    snap(&s, 3, &mut list);
+    snap(&s, 3.0, &mut list);
     std::fs::write(dir.join("frames.txt"), list).expect("write list");
     eprintln!("wrote {n} frames to {}", dir.display());
 }

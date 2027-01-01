@@ -10,6 +10,7 @@ use super::customs::Ledger;
 use omni_core::accord::{Accord, Accords};
 use omni_core::atlas::Layout;
 use omni_core::mine::discoveries;
+use omni_maths::real::ln_1p;
 use std::sync::Arc;
 
 /// Programs on the map: those that worked the most.
@@ -246,7 +247,7 @@ fn ties(columns: &[Column]) -> (usize, Vec<Tie>) {
 /// have no surroundings on both sides to be compared with, and are left out.
 fn quick(values: &[f64]) -> Vec<f64> {
     let n = values.len();
-    let logs: Vec<f64> = values.iter().map(|v| v.max(0.0).ln_1p()).collect();
+    let logs: Vec<f64> = values.iter().map(|v| ln_1p(v.max(0.0))).collect();
     let mut sums = vec![0.0; n + 1];
     for (i, v) in logs.iter().enumerate() {
         sums[i + 1] = sums[i] + v;

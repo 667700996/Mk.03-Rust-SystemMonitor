@@ -18,7 +18,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, System};
 
 /// The longest wait for the warden's answer.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -98,7 +98,7 @@ fn is_ours(file: &fs::DirEntry) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = Pid::from_u32(std::process::id());
     let mut sys = System::new();
-    let kind = ProcessRefreshKind::nothing().with_user(UpdateKind::Always);
+    let kind = ProcessRefreshKind::nothing().with_user(sysinfo::UpdateKind::Always);
     sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[me]), true, kind);
     let user = sys.process(me).and_then(|p| p.effective_user_id().or(p.user_id()).map(|user| **user));
     // Of the entry itself, not of what a link points to.
@@ -430,7 +430,7 @@ impl Drop for Warden {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::io::{PipeReader, PipeWriter, pipe};
+    use std::io::{PipeReader, PipeWriter, Read, pipe};
 
     /// A process to be held, which ends with the test.
     struct Prey(Child);
@@ -596,10 +596,12 @@ mod tests {
 
     #[test]
     fn those_who_were_born_since_the_list_was_made_are_held_too() {
-        let mut parent = Command::new("sh").args(["-c", "sleep 60 & sleep 60 & wait"]).spawn().unwrap();
+        let mut parent =
+            Command::new("sh").args(["-c", "sleep 60 & sleep 60 & echo; wait"]).stdout(Stdio::piped()).spawn().unwrap();
+        // The line comes when both are born, however long that takes.
+        parent.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
         let folder = Folder::new("newborn");
         let mut grip = Grip::noted(&folder.0);
-        std::thread::sleep(Duration::from_millis(300));
         grip.refresh(&[ProcessKey { pid: parent.id(), start_time: 0 }]);
         let start_time = grip.sys.process(Pid::from_u32(parent.id())).unwrap().start_time();
         grip.hold(&[ProcessKey { pid: parent.id(), start_time }]).unwrap();

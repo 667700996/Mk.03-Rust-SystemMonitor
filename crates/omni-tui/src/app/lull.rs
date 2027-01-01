@@ -88,7 +88,7 @@ impl Habits {
     }
 
     /// How many milliseconds they were learned from.
-    #[must_use]
+    #[cfg(test)]
     pub fn known_ms(&self) -> u64 {
         self.chain.steps() as u64 * self.step_ms
     }

@@ -17,6 +17,7 @@
 //! threads and no clock.
 
 pub mod atlas;
+pub mod beats;
 pub mod cause;
 pub mod chapters;
 pub mod constellation;
@@ -27,6 +28,7 @@ pub mod history;
 pub mod laws;
 pub mod lull;
 pub mod outlook;
+pub mod overlook;
 mod pace;
 pub mod procs;
 pub mod reference;
@@ -35,6 +37,7 @@ pub mod surprise;
 pub mod without;
 
 use atlas::Atlas;
+use beats::Clockwork;
 use chapters::Book;
 use customs::{Customs, Ledger};
 use events::{EventLog, Severity};
@@ -45,15 +48,16 @@ use lull::{Lull, News};
 use omni_collect::hold::HoldError;
 use omni_collect::signal::{Outcome, Termination};
 use omni_collect::{HostInfo, ProcessKey, RecordingStats, Snapshot, SourceKind};
-use omni_core::forecast::HORIZON;
+use omni_core::forecast::{Band, HORIZON};
 use omni_core::law::Law;
 use omni_core::{P2Quantile, Pcg32};
 use outlook::Outlook;
+use overlook::{Expected, Fold, Overlook, Reading, Tide};
 use procs::{ProcessView, SortKey};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use reference::Reference;
 use std::collections::HashMap;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use std::time::Duration;
 use story::{Breaking, Proof};
@@ -129,6 +133,12 @@ pub struct LawPrompt {
     pub ready: bool,
     /// What it would take to break it.
     pub breaking: Option<Breaking>,
+    /// The numbers it holds readings against, with the names of those.
+    pub limits: Vec<(String, f64)>,
+    /// The samples that would have broken it.
+    pub broken: Vec<Range<u64>>,
+    /// The first sample it was tried on, once there is a law to be tried.
+    pub since: Option<u64>,
 }
 
 /// How a machine is looked at: how many cores it has, and how many milliseconds pass between two samples.
@@ -139,11 +149,23 @@ struct Looks {
 }
 
 impl LawPrompt {
+    /// Says what would break the law and what its numbers are.
+    fn dwell_on(&mut self, law: &Law, looks: Looks) {
+        self.breaking = Some(story::imagine(law, looks.cores, looks.pace));
+        self.limits = limits(law).map(|(signal, limit)| (signal.to_owned(), limit)).collect();
+        // Whoever leaves the number to omni gets one that nothing has broken.
+        self.broken.clear();
+    }
+
     /// Tries the text on the past.
     fn consider(&mut self, history: &History, laws: &Laws, customs: Option<&Customs>, looks: Looks) {
         self.ready = false;
         self.reading = None;
         self.breaking = None;
+        // Half a law says nothing new about the numbers in it.
+        if self.text.trim().is_empty() {
+            (self.limits, self.broken, self.since) = Default::default();
+        }
         self.answer = if let Some(which) = repealed(&self.text, laws) {
             self.ready = !which.is_empty();
             if which.is_empty() { "there is no such law" } else { "repeals it" }.to_owned()
@@ -168,7 +190,8 @@ impl LawPrompt {
             match laws::fill(&self.text, past.map(|s| &**s)) {
                 Ok(law) => {
                     self.ready = true;
-                    self.breaking = Some(story::imagine(&law, looks.cores, looks.pace));
+                    self.dwell_on(&law, looks);
+                    self.since = Some(history.first_seq());
                     self.reading = Some(law.text().to_owned());
                     let count = history.latest_seq().map_or(0, |last| last + 1 - history.first_seq());
                     format!("the tightest that the last {count} samples have kept:")
@@ -179,10 +202,12 @@ impl LawPrompt {
             match laws::read(&self.text) {
                 Ok(law) => {
                     self.ready = true;
-                    self.breaking = Some(story::imagine(&law, looks.cores, looks.pace));
+                    self.dwell_on(&law, looks);
                     let whole = law.to_string();
                     self.reading = whole.contains('(').then_some(whole);
                     let past = laws::watch(law, history);
+                    self.broken = broken_by(&past).collect();
+                    self.since = Some(past.since());
                     let ((tested, broken), times) = (past.score(), past.times_broken());
                     match (tested, broken) {
                         _ if !past.remarks().is_empty() => past.remarks().join("; "),
@@ -198,6 +223,17 @@ impl LawPrompt {
             }
         };
     }
+}
+
+/// The numbers that a law holds readings against, with the names of those.
+fn limits(law: &Law) -> impl Iterator<Item = (&str, f64)> {
+    let finite = law.limits().into_iter().filter(|(_, limit)| limit.is_finite());
+    finite.map(|(signal, limit)| (&*law.signals()[signal], limit))
+}
+
+/// The samples that broke a law, as far as the breaks are remembered.
+fn broken_by(law: &Watched) -> impl Iterator<Item = Range<u64>> + '_ {
+    law.breaks().iter().map(|found| found.seq..found.seq + found.samples)
 }
 
 /// The program that was kept paused at sample `seq`.
@@ -261,12 +297,20 @@ pub enum Msg {
     SelectRow(usize),
     /// The user clicked a program on the map.
     SelectSummit(usize),
+    /// The user clicked one of the hidden clocks.
+    SelectClock(usize),
+    /// The user clicked a moment, in seconds since the first one that is remembered.
+    Moment(f64),
     /// The user scrolled the process table.
     Scroll(isize),
     /// The user clicked a chart at this sequence number.
     Seek(u64),
     /// The user scrolled a chart by this many dots.
     Step(i64),
+    /// The user dragged the land: by so many radians round, and up.
+    Orbit(f64, f64),
+    /// So many seconds have passed since the last picture, and something is still moving.
+    Frame(f64),
     /// Periodic wake-up (expires transient messages).
     Tick,
 }
@@ -323,6 +367,7 @@ impl Default for Perf {
 
 /// Startup options that shape the model.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)] // every one is a switch of its own
 pub struct Config {
     /// Sampling interval.
     pub interval: Duration,
@@ -360,6 +405,14 @@ pub struct Config {
     pub coin: u64,
     /// A job to be done in the lulls of the machine.
     pub lull: Option<Lull>,
+    /// Begin with the past as land.
+    pub overlook: bool,
+    /// Begin with the hidden clocks.
+    pub beats: bool,
+    /// Where the sea around it stands: at the number of this law.
+    pub sea: Option<usize>,
+    /// Nothing moves on the screen but what has happened.
+    pub still: bool,
 }
 
 impl Default for Config {
@@ -383,12 +436,17 @@ impl Default for Config {
             released: 0,
             coin: 0,
             lull: None,
+            overlook: false,
+            beats: false,
+            sea: None,
+            still: false,
         }
     }
 }
 
 /// The whole application state.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // each is about something else
 pub struct Model {
     /// What it is called among others. Then it is only watched: nothing is done to it from here.
     pub name: Option<Arc<str>>,
@@ -417,6 +475,15 @@ pub struct Model {
     atlas: Option<Atlas>,
     mapped: bool,
     summit: Option<Arc<str>>,
+    /// The past as land, while that is on display.
+    overlook: Option<Overlook>,
+    /// The land as it was when it was put away.
+    land: Option<Overlook>,
+    /// The hidden clocks, while they are on display.
+    clockwork: Option<Clockwork>,
+    /// Samples of the past are coming in, more of them than anybody could look at.
+    busy: bool,
+    still: bool,
     /// Keyboard focus.
     pub mode: Mode,
     /// Time-travel cursor (a sequence number); `None` follows live data.
@@ -486,7 +553,7 @@ impl Model {
         let mut laws = Laws::default();
         config.laws.iter().for_each(|law| laws.add(law.clone(), &history));
         let without = config.without.as_deref().map(|name| Program::new(name.into(), None));
-        Self {
+        let mut model = Self {
             without: without.map(|program| Without::new(program, &history, laws.list())),
             learned: HashMap::new(),
             laws,
@@ -494,6 +561,11 @@ impl Model {
             ledger: Ledger::new(host.observer_pid),
             customs: None,
             customs_from: 0,
+            overlook: config.overlook.then(|| Overlook::new(config.still)),
+            land: None,
+            clockwork: config.beats.then(|| Clockwork::new(config.still)),
+            busy: false,
+            still: config.still,
             atlas: None,
             mapped: false,
             summit: None,
@@ -536,6 +608,25 @@ impl Model {
             recording: None,
             recording_to: config.recording_to.clone(),
             finished: false,
+        };
+        if let Some(number) = config.sea {
+            model.raise(number);
+        }
+        model
+    }
+
+    /// Lets the sea stand at the number of a law, and the land be of the reading that this is about.
+    fn raise(&mut self, number: usize) {
+        let about =
+            |reading: Reading| Some((reading, self.tides(reading).into_iter().find(|tide| tide.law == Some(number))?));
+        match [Reading::Cpu, Reading::Memory].into_iter().find_map(about) {
+            Some((reading, tide)) => {
+                self.overlook.iter_mut().for_each(|overlook| {
+                    overlook.reading = reading;
+                    overlook.kept = Some(tide.clone());
+                });
+            }
+            None => self.flash(Severity::Warn, format!("there is no law {number} with a number for CPU or memory")),
         }
     }
 
@@ -908,7 +999,91 @@ impl Model {
     pub fn update(&mut self, msg: Msg) -> Option<Effect> {
         let effect = self.apply(msg);
         self.move_edge();
+        self.look_over();
+        self.listen();
         effect
+    }
+
+    /// Keeps the hidden clocks at the moment on display.
+    fn listen(&mut self) {
+        let ahead = self.ahead() as f64 * self.history.pace_ms().unwrap_or(1_000) as f64 / 1_000.0;
+        let shown = self.shown_seq();
+        let live = !self.paused() && !self.finished;
+        if let (Some(works), Some(shown), false) = (&mut self.clockwork, shown, self.busy) {
+            works.follow(&self.ledger, shown, ahead, live);
+        }
+    }
+
+    /// As long as many samples come at once, and nobody looks, nobody listens for hidden clocks either.
+    pub fn hurry(&mut self, busy: bool) {
+        self.busy = busy;
+        self.listen();
+    }
+
+    /// Keeps the land as things are: the samples there have been and, once somebody walks beyond them, those that are
+    /// expected; and the water where the law puts it that is being written, or that was chosen.
+    fn look_over(&mut self) {
+        let Some(overlook) = &self.overlook else { return };
+        let ahead = if self.ahead() > 0 { self.expected(overlook.reading) } else { Vec::new() };
+        let written = match &self.mode {
+            Mode::Law(prompt) => prompt.limits.iter().find(|(name, _)| overlook.reading.is_called(name)),
+            _ => None,
+        };
+        let tide = match written {
+            Some(&(_, limit)) => Some(Tide { limit, law: None }),
+            None => overlook.kept.clone().filter(|tide| self.tides(overlook.reading).contains(tide)),
+        };
+        let Some(overlook) = &mut self.overlook else { return };
+        overlook.follow(&self.history, &ahead);
+        // Without land there is nothing yet that it could be as high as.
+        if overlook.tide != tide && overlook.field().is_some() {
+            overlook.flood(tide);
+        }
+    }
+
+    /// The band that a reading is expected to be in some samples from now, if it is one that is foretold.
+    #[must_use]
+    pub fn foretold(&self, reading: Reading, samples: usize) -> Option<&Band> {
+        let issued = self.outlook.as_ref()?.at(self.history.latest_seq()?)?;
+        match reading {
+            Reading::Cpu => issued.cpu.as_ref(),
+            Reading::Memory => issued.mem.as_ref(),
+            Reading::Network => None,
+        }?
+        .at(samples)
+    }
+
+    /// What the forecast says about a reading, sample by sample, if it says anything about that.
+    fn expected(&self, reading: Reading) -> Vec<Expected> {
+        let percent = |hundredths: u16| f64::from(hundredths) / 100.0;
+        let bands = (1..=HORIZON).map_while(|samples| self.foretold(reading, samples));
+        let expect = |band: &Band| Expected {
+            value: percent(band.median),
+            sure: 1.0 - percent(band.outer.1 - band.outer.0) / 100.0,
+        };
+        bands.map(expect).collect()
+    }
+
+    /// The numbers that the laws in force hold a reading against, in the order of the laws.
+    fn tides(&self, reading: Reading) -> Vec<Tide> {
+        let of = |watched: &Watched| {
+            let limits = limits(watched.law()).filter(|(signal, _)| reading.is_called(signal));
+            limits.map(|(_, limit)| Tide { limit, law: Some(watched.number()) }).collect::<Vec<_>>()
+        };
+        self.laws.list().iter().flat_map(of).collect()
+    }
+
+    /// The samples that broke the law the water stands for, or else the one that is being written, or else any in force.
+    #[must_use]
+    pub fn broken(&self) -> Vec<Range<u64>> {
+        let one = self.overlook.as_ref().and_then(|overlook| overlook.tide.as_ref()?.law);
+        if let Mode::Law(prompt) = &self.mode {
+            if one.is_none() && prompt.since.is_some() {
+                return prompt.broken.clone();
+            }
+        }
+        let laws = self.laws.list().iter().filter(|law| one.is_none_or(|number| law.number() == number));
+        laws.flat_map(broken_by).collect()
     }
 
     /// Shows this sample, or the newest and all that follow.
@@ -1064,14 +1239,50 @@ impl Model {
                 self.climb(i);
                 None
             }
+            Msg::SelectClock(i) => {
+                if let Some(works) = &mut self.clockwork {
+                    works.pick(i as isize - works.picked as isize);
+                }
+                None
+            }
+            Msg::Moment(secs) => {
+                self.seek(self.ledger.sample_at(secs));
+                if self.ahead() == HORIZON {
+                    self.flash(Severity::Info, "as far ahead as the forecast reaches");
+                }
+                None
+            }
             Msg::Scroll(delta) => {
-                self.move_selection(delta);
+                let away = if delta > 0 { 1.1 } else { 1.0 / 1.1 };
+                match (&mut self.clockwork, &mut self.overlook) {
+                    (Some(works), _) => works.send(0.0, 0.0, away),
+                    (_, Some(overlook)) => overlook.send(0.0, 0.0, away),
+                    _ => self.move_selection(delta),
+                }
+                None
+            }
+            Msg::Orbit(turn, lift) => {
+                if let Some(works) = &mut self.clockwork {
+                    works.send(turn, lift, 1.0);
+                } else if let Some(overlook) = &mut self.overlook {
+                    overlook.send(turn, lift, 1.0);
+                }
+                None
+            }
+            Msg::Frame(secs) => {
+                if let Some(overlook) = &mut self.overlook {
+                    overlook.pass(secs);
+                }
+                if let Some(works) = &mut self.clockwork {
+                    works.pass(secs, &self.ledger);
+                }
                 None
             }
             Msg::Seek(seq) => {
                 let (latest, zoom) = (self.history.latest_seq().unwrap_or(0), self.scale());
                 // A dot of many samples leads to its busiest one. The last dot of a paused chart may have grown since.
-                let whole = zoom > 0 && seq < latest && seq >> zoom != self.edge >> zoom;
+                // On the land there are no dots.
+                let whole = zoom > 0 && self.overlook.is_none() && seq < latest && seq >> zoom != self.edge >> zoom;
                 self.seek(if whole { self.history.busiest(zoom, seq >> zoom) } else { Some(seq) });
                 if whole && self.shown_seq().is_some_and(|shown| shown >> zoom != seq >> zoom) {
                     self.flash(Severity::Info, "the nearest moment that is kept whole");
@@ -1263,6 +1474,12 @@ impl Model {
         // It has not seen the pauses there were.
         let newest = self.laws.list().len() - 1;
         self.laws.excuse(newest, |_| true, |at| paused_by(&self.held, at).is_some());
+        // Where the water rose with every key of it, it stays.
+        let number = self.laws.list().get(newest).map(Watched::number);
+        if let Some(reading) = self.overlook.as_ref().map(|overlook| overlook.reading) {
+            let tide = self.tides(reading).into_iter().find(|tide| tide.law == number);
+            self.overlook.iter_mut().filter(|_| tide.is_some()).for_each(|overlook| overlook.kept.clone_from(&tide));
+        }
     }
 
     /// The laws that the machine keeps without being told, as of the last time they were looked for.
@@ -1422,13 +1639,164 @@ impl Model {
         !there
     }
 
+    /// The past as land, while it is on display.
+    #[must_use]
+    pub fn overlook(&self) -> Option<&Overlook> {
+        self.overlook.as_ref()
+    }
+
+    /// The hidden clocks, while they are on display.
+    #[must_use]
+    pub fn clockwork(&self) -> Option<&Clockwork> {
+        self.clockwork.as_ref()
+    }
+
+    /// How long the picture stays as it is, even if nothing happens; `None` if that is for good.
+    #[must_use]
+    pub fn rest(&self) -> Option<Duration> {
+        let land = || self.overlook().is_some_and(Overlook::moves).then_some(Duration::ZERO);
+        self.clockwork.as_ref().map_or_else(land, Clockwork::rest)
+    }
+
+    /// Does what `key` means before the clocks. What is about something that lies under them puts them away, and is left
+    /// to do.
+    fn tend(&mut self, key: KeyCode) -> bool {
+        let Some(works) = &mut self.clockwork else { return true };
+        match key {
+            KeyCode::Char('b') => self.clockwork = None,
+            KeyCode::Esc if self.cursor.is_none() && self.ahead == 0 => self.clockwork = None,
+            KeyCode::Up | KeyCode::Char('k') => works.pick(-1),
+            KeyCode::Down | KeyCode::Char('j') => works.pick(1),
+            KeyCode::Char('<') => works.send(-0.35, 0.0, 1.0),
+            KeyCode::Char('>') => works.send(0.35, 0.0, 1.0),
+            KeyCode::PageUp => works.send(0.0, 0.2, 1.0),
+            KeyCode::PageDown => works.send(0.0, -0.2, 1.0),
+            KeyCode::Char('+' | '=') => works.send(0.0, 0.0, 0.85),
+            KeyCode::Char('-' | '_') => works.send(0.0, 0.0, 1.0 / 0.85),
+            // The law that says that it goes on: to be read, changed and laid down.
+            KeyCode::Enter => match works.asked().map(beats::Clock::law) {
+                Some(Some(text)) => {
+                    let mut prompt = LawPrompt { text, ..LawPrompt::default() };
+                    prompt.consider(&self.history, &self.laws, self.customs(), self.looks());
+                    self.mode = Mode::Law(prompt);
+                }
+                Some(None) => self.flash(Severity::Info, "no law can name what this clock was heard by"),
+                None => {}
+            },
+            // What strikes at this pace stands behind itself on land that is folded at it.
+            KeyCode::Char('o') => {
+                let fold = works.asked().map(|clock| (clock.pace() / works.beats.step).round() as usize);
+                self.clockwork = None;
+                let mut land = self.land.take().unwrap_or_else(|| Overlook::new(self.still));
+                if let Some(samples) = fold {
+                    land.refold(&self.history, land.reading, Fold::Every(samples));
+                }
+                self.overlook = Some(land);
+            }
+            KeyCode::Char(' ' | 'h' | 'l' | 'H' | 'L' | 'd' | 'f' | '[' | ']' | '1'..='9' | ':' | '?' | 'T' | 'q')
+            | KeyCode::F(1)
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Esc => return true,
+            _ => {
+                self.clockwork = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Does what `key` means on the land. What is about something that lies under it leaves the land, and is left to do.
+    fn wander(&mut self, key: KeyCode) -> bool {
+        let Some(overlook) = &mut self.overlook else { return true };
+        let (reading, fold) = (overlook.reading, overlook.field().map_or(0, |field| field.fold));
+        match key {
+            KeyCode::Char('o') => self.look_away(),
+            KeyCode::Esc if self.cursor.is_none() && self.ahead == 0 => self.look_away(),
+            KeyCode::Char('<') => overlook.send(-0.35, 0.0, 1.0),
+            KeyCode::Char('>') => overlook.send(0.35, 0.0, 1.0),
+            KeyCode::PageUp => overlook.send(0.0, 0.2, 1.0),
+            KeyCode::PageDown => overlook.send(0.0, -0.2, 1.0),
+            KeyCode::Char('+' | '=') => overlook.send(0.0, 0.0, 0.85),
+            KeyCode::Char('-' | '_') => overlook.send(0.0, 0.0, 1.0 / 0.85),
+            KeyCode::Char(c @ ('z' | 'Z' | '.' | ',')) => {
+                let samples = match c {
+                    'z' => fold * 2,
+                    'Z' => fold / 2,
+                    '.' => fold + fold.div_ceil(100),
+                    _ => fold - fold.div_ceil(100),
+                };
+                overlook.refold(&self.history, reading, Fold::Every(samples));
+                if samples > fold && overlook.field().is_some_and(|field| field.fold == fold) {
+                    self.flash(Severity::Info, "a longer row would have nothing behind it yet");
+                }
+            }
+            KeyCode::Char('0') => overlook.refold(&self.history, reading, Fold::Fitting),
+            KeyCode::Char(c @ ('c' | 'm' | 'n')) => {
+                let reading = match c {
+                    'c' => Reading::Cpu,
+                    'm' => Reading::Memory,
+                    _ => Reading::Network,
+                };
+                overlook.refold(&self.history, reading, overlook.fold);
+            }
+            KeyCode::Char('s') => {
+                let kept = overlook.kept.take();
+                let tides = self.tides(reading);
+                let next = kept.and_then(|kept| tides.iter().position(|tide| *tide == kept)).map_or(0, |i| i + 1);
+                if tides.is_empty() {
+                    self.flash(
+                        Severity::Info,
+                        match reading {
+                            Reading::Network => "received and sent lie here as one height, and no law is about both",
+                            _ => "no law has a number for this yet: write one with :",
+                        },
+                    );
+                }
+                self.overlook.iter_mut().for_each(|overlook| overlook.kept = tides.get(next).cloned());
+            }
+            KeyCode::Up | KeyCode::Down => {
+                let latest = self.history.latest_seq().unwrap_or(0);
+                let (ahead, fold) = (self.ahead() as u64, fold as u64);
+                // The cursor of a source that has ended stays at its last sample.
+                let from = if ahead > 0 { latest + ahead } else { self.cursor.unwrap_or(latest) };
+                let to = if key == KeyCode::Up { from.saturating_sub(fold) } else { from + fold };
+                self.seek(Some(to.min(latest + if ahead > 0 { HORIZON as u64 } else { 0 })));
+            }
+            // Moments, laws, help and themes are the same everywhere.
+            KeyCode::Char(' ' | 'h' | 'l' | 'H' | 'L' | 'd' | 'f' | '[' | ']' | '1'..='9' | ':' | '?' | 'T' | 'q')
+            | KeyCode::F(1)
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Esc => return true,
+            _ => {
+                self.look_away();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Puts the land away as it is. Whoever returns to it finds it so.
+    fn look_away(&mut self) {
+        self.land = self.overlook.take();
+    }
+
     fn on_normal_key(&mut self, key: KeyEvent) -> Option<Effect> {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        if self.mapped && !self.look_under(key.code) {
+        if !self.tend(key.code) || !self.wander(key.code) || (self.mapped && !self.look_under(key.code)) {
             return None;
         }
         match key.code {
             KeyCode::Char('q') => return Some(Effect::Quit),
+            KeyCode::Char('o') => {
+                self.overlook = self.land.take().or_else(|| Some(Overlook::new(self.still)));
+            }
+            KeyCode::Char('b') => self.clockwork = Some(Clockwork::new(self.still)),
             KeyCode::Char('a') if self.mapped => self.mapped = false,
             KeyCode::Char('a') => self.unfold(),
             KeyCode::Esc => {
@@ -2414,6 +2782,220 @@ mod tests {
         key(&mut m, KeyCode::Esc);
         assert_eq!(m.procs.query(), "");
         assert_eq!(m.procs.rows().len(), 3);
+    }
+
+    fn over(samples: usize) -> Model {
+        let mut m = Model::new(HostInfo::default(), SourceKind::Synthetic, &Config::default());
+        let mut source = omni_collect::SyntheticSource::new(3);
+        for _ in 0..samples {
+            let snapshot = Box::new(omni_collect::Source::sample(&mut source).unwrap());
+            m.update(Msg::Sample { snapshot, recording: None });
+        }
+        key(&mut m, KeyCode::Char('o'));
+        m
+    }
+
+    #[test]
+    fn the_sea_follows_the_law_that_is_written_and_stays_with_the_one_laid_down() {
+        let mut m = over(400);
+        let level = |m: &Model| m.overlook().unwrap().sea.to;
+        let low = m.overlook().unwrap().eye.lift.to;
+        let write = |m: &mut Model, text: &str| text.chars().for_each(|c| drop(key(m, KeyCode::Char(c))));
+        write(&mut m, ":cpu < 8");
+        assert!((level(&m) - 0.08).abs() < 1e-12);
+        let samples = |m: &Model| m.broken().into_iter().map(Iterator::count).sum::<usize>();
+        let some = samples(&m);
+        write(&mut m, "0");
+        assert!((level(&m) - 0.8).abs() < 1e-12, "every key moves it");
+        assert!(m.overlook().unwrap().eye.lift.to > low, "the eye looks into it");
+        assert!(some > samples(&m) && samples(&m) > 0, "it glows where that law was broken");
+        key(&mut m, KeyCode::Esc);
+        assert!(level(&m) == 0.0 && m.overlook().unwrap().tide.is_none(), "nothing was laid down");
+        assert_eq!((m.overlook().unwrap().eye.lift.to, m.broken().len()), (low, 0));
+
+        for law in [":cpu < 60\n", ":mem < 70 and cpu > 5\n"] {
+            law.chars().for_each(|c| drop(key(&mut m, if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) })));
+        }
+        let tide = |m: &Model| m.overlook().unwrap().tide.as_ref().map(|tide| (tide.limit, tide.law));
+        assert_eq!(tide(&m), Some((5.0, Some(2))), "the last one laid down");
+        // Every law's number in turn, and then none.
+        for expected in [None, Some((60.0, Some(1))), Some((5.0, Some(2))), None] {
+            key(&mut m, KeyCode::Char('s'));
+            assert_eq!(tide(&m), expected);
+        }
+        key(&mut m, KeyCode::Char('m'));
+        key(&mut m, KeyCode::Char('s'));
+        assert_eq!(tide(&m), Some((70.0, Some(2))));
+        key(&mut m, KeyCode::Char('c'));
+        assert_eq!(tide(&m), None, "memory's number says nothing about the CPU");
+        key(&mut m, KeyCode::Char('n'));
+        key(&mut m, KeyCode::Char('s'));
+        assert!(tide(&m).is_none() && m.flash.as_ref().unwrap().text.contains("no law is about both"));
+        // A repealed law takes its water with it.
+        key(&mut m, KeyCode::Char('c'));
+        key(&mut m, KeyCode::Char('s'));
+        assert_eq!(tide(&m), Some((60.0, Some(1))));
+        write(&mut m, ":drop 1");
+        key(&mut m, KeyCode::Enter);
+        assert!(tide(&m).is_none() && level(&m) == 0.0);
+    }
+
+    #[test]
+    fn the_sea_is_calm_while_somebody_types_and_only_heeds_what_the_land_shows() {
+        let mut m = over(400);
+        let write = |m: &mut Model, text: &str| text.chars().for_each(|c| drop(key(m, KeyCode::Char(c))));
+        write(&mut m, ":cpu < 60");
+        for c in " for 5s -> cpu < 90".chars() {
+            key(&mut m, KeyCode::Char(c));
+            assert_eq!(m.overlook().unwrap().sea.to, 0.6, "after {c:?}");
+        }
+        (0..40).for_each(|_| drop(key(&mut m, KeyCode::Backspace)));
+        assert_eq!(m.overlook().unwrap().sea.to, 0.0, "nothing is written any more");
+        write(&mut m, "mem < 47");
+        assert_eq!(m.overlook().unwrap().sea.to, 0.0, "that is about another reading");
+        key(&mut m, KeyCode::Esc);
+
+        // However the eye stands, water that rises is motion.
+        write(&mut m, ":cpu < 60");
+        key(&mut m, KeyCode::Enter);
+        (0..4).for_each(|_| drop(key(&mut m, KeyCode::PageUp)));
+        m.update(Msg::Frame(9.0));
+        assert!(!m.overlook().unwrap().moves());
+        key(&mut m, KeyCode::Char('s'));
+        assert!(m.overlook().unwrap().moves());
+        m.update(Msg::Frame(0.1));
+        let on_the_way = m.overlook().unwrap().sea.at;
+        assert!(0.0 < on_the_way && on_the_way < 0.6, "{on_the_way}");
+        m.update(Msg::Frame(9.0));
+        assert!(!m.overlook().unwrap().moves() && m.overlook().unwrap().sea.at == 0.0);
+    }
+
+    #[test]
+    fn a_law_that_is_written_glows_by_itself_even_without_a_number() {
+        let mut m = over(400);
+        let write = |m: &mut Model, text: &str| text.chars().for_each(|c| drop(key(m, KeyCode::Char(c))));
+        write(&mut m, ":cpu < 60");
+        key(&mut m, KeyCode::Enter);
+        // The sea stays at it, and what glows is about that, until it is sent away.
+        assert_eq!(m.overlook().unwrap().tide.as_ref().unwrap().law, Some(1));
+        key(&mut m, KeyCode::Char('s'));
+        let of_the_first = m.broken();
+        assert!(!of_the_first.is_empty() && m.overlook().unwrap().tide.is_none());
+        // Until there is a law to be judged, what is in force counts.
+        write(&mut m, ":mem <");
+        assert_eq!(m.broken(), of_the_first);
+        write(&mut m, " cpu");
+        let written = m.broken();
+        assert!(!written.is_empty() && written != of_the_first, "{written:?}");
+        assert!(m.overlook().unwrap().tide.is_none(), "no number, no shore");
+        key(&mut m, KeyCode::Enter);
+        assert_eq!(broken_by(&m.laws.list()[1]).collect::<Vec<_>>(), written, "as it is once it is in force");
+        // Nothing has broken the tightest law there is.
+        write(&mut m, ":cpu < 60");
+        assert!(!m.broken().is_empty());
+        (0..2).for_each(|_| drop(key(&mut m, KeyCode::Backspace)));
+        write(&mut m, "?");
+        assert_eq!(m.broken(), []);
+        assert!(m.overlook().unwrap().sea.to > 0.8, "{}", m.overlook().unwrap().sea.to);
+        let Mode::Law(prompt) = &m.mode else { panic!() };
+        assert_eq!(prompt.since, Some(0));
+    }
+
+    #[test]
+    fn the_land_waits_as_it_was_left() {
+        let mut m = over(400);
+        for code in ['m', '.', '>'] {
+            key(&mut m, KeyCode::Char(code));
+        }
+        let seen = |m: &Model| {
+            let land = m.overlook().unwrap();
+            (land.reading, land.fold, land.eye.turn.to.to_bits())
+        };
+        let before = seen(&m);
+        for close in [KeyCode::Char('o'), KeyCode::Esc, KeyCode::Char('t')] {
+            key(&mut m, close);
+            assert!(m.overlook().is_none(), "{close:?}");
+            key(&mut m, KeyCode::Char('o'));
+            assert_eq!(seen(&m), before);
+        }
+        // From the future one comes back to the present first, and the land stays.
+        key(&mut m, KeyCode::Right);
+        assert_eq!(m.ahead(), 1);
+        key(&mut m, KeyCode::Esc);
+        assert!(m.ahead() == 0 && m.overlook().is_some());
+        key(&mut m, KeyCode::Char('f'));
+        assert!(m.overlook().is_some() && m.outlook.is_none(), "the forecast goes, the land stays");
+    }
+
+    #[test]
+    fn a_row_back_is_a_row_back_wherever_one_is() {
+        for finished in [false, true] {
+            let mut m = over(1_500);
+            if finished {
+                m.update(Msg::SourceFinished);
+            }
+            let fold = m.overlook().unwrap().field().unwrap().fold as u64;
+            (0..25).for_each(|_| drop(key(&mut m, KeyCode::Right)));
+            assert_eq!(m.ahead(), 25);
+            key(&mut m, KeyCode::Up);
+            assert_eq!((m.ahead(), m.shown_seq()), (0, Some(1_499 + 25 - fold)), "finished: {finished}");
+        }
+    }
+
+    #[test]
+    fn the_sea_can_stand_at_a_law_from_the_start() {
+        let begin = |sea: usize| {
+            let laws = ["temp < 90", "cpu < 60", "mem < 47 or cpu < 1000"].map(|law| Law::parse(law).unwrap());
+            let config =
+                Config { overlook: true, laws: laws.to_vec(), sea: Some(sea), still: true, ..Config::default() };
+            let mut m = Model::new(HostInfo::default(), SourceKind::Synthetic, &config);
+            let mut source = omni_collect::SyntheticSource::new(3);
+            for _ in 0..100 {
+                let snapshot = Box::new(omni_collect::Source::sample(&mut source).unwrap());
+                m.update(Msg::Sample { snapshot, recording: None });
+            }
+            let overlook = m.overlook().unwrap();
+            (overlook.reading, overlook.sea.at, m.flash.is_some())
+        };
+        assert_eq!(begin(2), (Reading::Cpu, 0.6, false));
+        assert_eq!(begin(3), (Reading::Cpu, 1.05, false), "over the highest land there is water enough");
+        assert_eq!(begin(1), (Reading::Cpu, 0.0, true), "the temperature is no land");
+        assert_eq!(begin(4), (Reading::Cpu, 0.0, true));
+    }
+
+    #[test]
+    fn whoever_walks_beyond_the_present_finds_land_there() {
+        let mut m = over(400);
+        let size = |m: &Model| m.overlook().unwrap().field().unwrap().size;
+        let past = size(&m);
+        key(&mut m, KeyCode::Right);
+        let field = m.overlook().unwrap().field().unwrap().clone();
+        assert!(m.ahead() == 1 && field.size.1 > past.1, "{:?} after {past:?}", field.size);
+        let (row, column) = field.place(400).unwrap();
+        // As the forecast itself has it, issued with the newest sample.
+        let issued = m.outlook.as_ref().unwrap().at(399).unwrap();
+        for (reading, fan) in [(Reading::Cpu, issued.cpu), (Reading::Memory, issued.mem)] {
+            for samples in [1, 7, HORIZON] {
+                assert_eq!(m.foretold(reading, samples), fan.unwrap().at(samples));
+            }
+            assert_eq!((m.foretold(reading, 0), m.foretold(reading, HORIZON + 1)), (None, None));
+        }
+        let median = f64::from(issued.cpu.unwrap().at(1).unwrap().median) / 1e4;
+        assert!((field.heights[row * field.size.0 + column as usize] - median).abs() < 1e-12);
+        // A row onwards and back again, as in the past.
+        key(&mut m, KeyCode::Down);
+        assert_eq!(m.ahead(), (1 + field.fold).min(HORIZON));
+        key(&mut m, KeyCode::Up);
+        assert!(m.ahead() == 0 || m.ahead() < HORIZON);
+        m.update(Msg::Seek(399 + 30));
+        assert_eq!(m.ahead(), 30);
+        key(&mut m, KeyCode::Char(' '));
+        assert_eq!((m.ahead(), size(&m)), (0, past));
+        // About the network nothing is foretold, and none is made up.
+        key(&mut m, KeyCode::Char('n'));
+        key(&mut m, KeyCode::Right);
+        assert_eq!((m.ahead(), size(&m).1 * size(&m).0 >= 1, m.foretold(Reading::Network, 1)), (1, true, None));
+        assert_eq!(m.overlook().unwrap().field().unwrap().newest() + 1, size(&m).1);
     }
 
     #[test]

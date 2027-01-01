@@ -4,7 +4,8 @@
 //! * Input is read on a dedicated thread and forwarded over a channel, so
 //!   the loop is a single blocking `select!` over **input**, **samples**,
 //!   **termination signals** and a slow **ticker** — no polling, no
-//!   busy-waiting, ~0 % CPU when idle.
+//!   busy-waiting, ~0 % CPU when idle. Only while something moves on the
+//!   screen does a frame clock wake it as well.
 //! * After waking, every message already queued is drained before drawing,
 //!   so a burst of key repeats or a resize storm costs one frame, not fifty.
 //! * Each frame's wall time (including terminal I/O) is fed back into the
@@ -14,12 +15,14 @@ use crate::app::constellation::{Constellation, Signal};
 use crate::app::{Effect, Model, Msg};
 use crate::job::{Job, now_ms};
 use crate::signals::ExitSignals;
+use crate::terminal::draw;
 use crate::ui::theme::{ColorDepth, Theme};
 use crate::ui::{self, ViewState};
 use anyhow::{Result, bail};
-use crossbeam_channel::{Receiver, RecvError, bounded, never, select, tick};
+use crossbeam_channel::{Receiver, RecvError, after, bounded, never, select, tick};
 use omni_collect::signal;
 use omni_collect::{Fleet, Sampler, SamplerEvent};
+use omni_lumen::cells::Family;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use std::iter;
@@ -72,6 +75,37 @@ fn spawn_input_reader() -> Receiver<Event> {
     rx
 }
 
+/// Pictures follow each other at this distance while something moves, or as quickly as they can be drawn.
+const FRAME: Duration = Duration::from_millis(16);
+
+/// Says when the next picture is due. Whoever stands still needs none.
+#[derive(Default)]
+struct FrameClock {
+    last: Option<Instant>,
+    /// How long it was to stay.
+    rest: Duration,
+}
+
+impl FrameClock {
+    /// The moment of the next picture, if the last one stays as it is for so long.
+    fn next(&mut self, rest: Option<Duration>) -> Receiver<Instant> {
+        let Some(rest) = rest else {
+            self.last = None;
+            return never();
+        };
+        let last = *self.last.get_or_insert_with(Instant::now);
+        self.rest = rest.max(FRAME);
+        after(self.rest.saturating_sub(last.elapsed()))
+    }
+
+    /// The seconds since the last picture. After a long stop nothing leaps.
+    fn passed(&mut self) -> f64 {
+        let now = Instant::now();
+        let most = (2.0 * self.rest.as_secs_f64()).max(0.1);
+        self.last.replace(now).map_or(0.0, |last| (now - last).as_secs_f64().min(most))
+    }
+}
+
 /// Runs the UI until the user quits or a signal ends it.
 pub fn run(
     terminal: &mut DefaultTerminal,
@@ -79,23 +113,25 @@ pub fn run(
     signals: &ExitSignals,
     model: &mut Model,
     themes: &[Theme],
-    depth: ColorDepth,
+    (depth, family): (ColorDepth, Family),
     mut job: Option<&mut Job>,
 ) -> Result<Exit> {
     let input = spawn_input_reader();
     let mut news = job.as_ref().map_or_else(never, |job| job.news().clone());
     let ticker = tick(Duration::from_millis(500));
-    let mut view = ViewState::default();
+    let mut view = ViewState::with(family);
     let mut dirty = true;
+    let mut clock = FrameClock::default();
 
     loop {
         if dirty {
             let started = Instant::now();
             let theme = &themes[model.theme % themes.len()];
-            terminal.draw(|f| ui::view(f, model, theme, depth, &mut view))?;
+            draw(terminal, |f| ui::view(f, model, theme, depth, &mut view))?;
             model.update(Msg::Rendered(started.elapsed()));
             dirty = false;
         }
+        let frame = clock.next(model.rest());
 
         let first = select! {
             recv(input) -> ev => Wake::Input(ev?),
@@ -119,6 +155,11 @@ pub fn run(
             }
             recv(signals.received()) -> signal => return Ok(Exit::Signal(signal?)),
             recv(ticker) -> _ => Wake::Tick,
+            recv(frame) -> _ => {
+                model.update(Msg::Frame(clock.passed()));
+                dirty = true;
+                continue;
+            }
         };
 
         for wake in batch(first, &input, sampler.events()) {
@@ -168,21 +209,24 @@ pub fn run_all(
     signals: &ExitSignals,
     mut sky: Constellation,
     themes: &[Theme],
-    depth: ColorDepth,
+    (depth, family): (ColorDepth, Family),
 ) -> Result<Exit> {
     let input = spawn_input_reader();
     let ticker = tick(Duration::from_millis(500));
-    let mut view = ViewState::default();
+    let mut view = ViewState::with(family);
     let mut dirty = true;
+    let mut clock = FrameClock::default();
 
     loop {
         if dirty {
             let started = Instant::now();
             let theme = &themes[sky.theme % themes.len()];
-            terminal.draw(|f| ui::view_all(f, &sky, theme, depth, &mut view))?;
+            draw(terminal, |f| ui::view_all(f, &sky, theme, depth, &mut view))?;
             sky.update(Signal::Rendered(started.elapsed()));
             dirty = false;
         }
+        let below = sky.focus.and_then(|i| sky.members[i].model.as_ref());
+        let frame = clock.next(below.and_then(|model| model.rest()));
         let first = select! {
             recv(input) -> ev => Wake::Input(ev?),
             recv(fleet.news()) -> news => match news {
@@ -191,6 +235,11 @@ pub fn run_all(
             },
             recv(signals.received()) -> signal => return Ok(Exit::Signal(signal?)),
             recv(ticker) -> _ => Wake::Tick,
+            recv(frame) -> _ => {
+                sky.update(Signal::Model(Msg::Frame(clock.passed())));
+                dirty = true;
+                continue;
+            }
         };
         for wake in batch(first, &input, fleet.news()) {
             let signal = match wake {
@@ -224,6 +273,21 @@ pub fn run_all(
 mod tests {
     use super::*;
     use crossbeam_channel::unbounded;
+
+    #[test]
+    fn whoever_stands_still_needs_no_pictures_and_after_a_stop_nothing_leaps() {
+        let mut clock = FrameClock::default();
+        assert!(clock.next(None).try_recv().is_err() && clock.last.is_none());
+        assert!(
+            clock.next(Some(Duration::ZERO)).recv_timeout(Duration::from_secs(60)).is_ok(),
+            "the next picture is due soon"
+        );
+        // However long the terminal was asleep: a tenth of a second is all that may pass between two pictures.
+        clock.last = Instant::now().checked_sub(Duration::from_secs(5));
+        assert_eq!(clock.passed().to_bits(), 0.1f64.to_bits());
+        assert!(clock.next(None).recv_timeout(Duration::from_millis(1)).is_err());
+        assert_eq!(clock.passed().to_bits(), 0.0f64.to_bits(), "a motion begins at its beginning");
+    }
 
     #[test]
     fn a_full_batch_loses_no_message() {

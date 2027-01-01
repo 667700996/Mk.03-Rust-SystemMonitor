@@ -688,6 +688,12 @@ impl Watched {
         self.single(seq).or_else(broken).or_else(around)
     }
 
+    /// The first sample it was asked about: it knows nothing of those before.
+    #[must_use]
+    pub const fn since(&self) -> u64 {
+        self.base
+    }
+
     /// Samples it was tested at so far, and those of them at which it did not hold.
     #[must_use]
     pub const fn score(&self) -> (u64, u64) {

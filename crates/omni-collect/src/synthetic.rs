@@ -94,6 +94,76 @@ const POLLER: u32 = 1701;
 /// Which programs answer the poller, and how much of their work is for it.
 const ANSWERING: &[(u32, f64)] = &[(402, 0.6), (455, 0.8), (501, 0.9), (531, 0.7), (532, 0.7), (1700, 0.85)];
 
+/// What makes a chore come back.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// The time of day.
+    Clock,
+    /// So long after it began.
+    Timer,
+    /// So long after it was done.
+    Rest,
+}
+
+/// Small work that comes back by itself, as on every machine. Nothing on the screen says so: whoever wants to know has
+/// to listen.
+struct Chore {
+    /// A resident, or nobody that is there in between.
+    pid: Option<u32>,
+    name: &'static str,
+    by: By,
+    /// In seconds, as are the most that it may be late, and how long it may take.
+    every: f64,
+    late: f64,
+    takes: (f64, f64),
+    /// In percent of a core.
+    cpu: f64,
+}
+
+#[rustfmt::skip]
+const CHORES: [Chore; 4] = [
+    Chore { pid: Some(1),    name: "systemd",       by: By::Clock, every: 60.0,  late: 1.6, takes: (0.8, 1.9),  cpu: 5.0 },
+    Chore { pid: Some(463),  name: "checkpointer",  by: By::Clock, every: 300.0, late: 2.0, takes: (3.0, 7.0),  cpu: 14.0 },
+    Chore { pid: Some(1801), name: "NetworkManager", by: By::Timer, every: 120.0, late: 4.0, takes: (1.5, 9.0), cpu: 7.0 },
+    Chore { pid: None,       name: "restic",        by: By::Rest,  every: 180.0, late: 1.0, takes: (6.0, 38.0), cpu: 42.0 },
+];
+
+/// When a chore began last and is over, when it begins next, and how often it has.
+#[derive(Clone, Copy, Default)]
+struct Round {
+    began: f64,
+    until: f64,
+    next: f64,
+    count: u32,
+}
+
+impl Chore {
+    /// Whether it is at work at `t`, and since when.
+    fn round(&self, round: &mut Round, seed: u64, t: f64) -> Option<f64> {
+        if round.count == 0 {
+            // The story begins on the hour. A clock on the wall strikes when it shows a whole number of its turns, and the
+            // others begin whenever they do, but not in the first minute.
+            let first = if matches!(self.by, By::Clock) { self.every } else { 60.0 + self.every * 0.4 };
+            (round.count, round.next) = (1, first);
+        }
+        if t >= round.next {
+            // Two numbers that nobody can foresee, and that are the same in every run.
+            let chance = |which: u64| {
+                value_noise(seed ^ 0xC0DE ^ (self.every as u64) << 8, f64::from(round.count * 2) + which as f64)
+            };
+            let (late, takes) = (self.late * chance(0), self.takes.0 + (self.takes.1 - self.takes.0) * chance(1));
+            (round.began, round.until) = (round.next, round.next + takes);
+            round.next = match self.by {
+                By::Clock => self.every * f64::from(round.count + 1) + late,
+                By::Timer => round.next + self.every + late,
+                By::Rest => round.until + self.every + late,
+            };
+            round.count += 1;
+        }
+        (t < round.until).then_some(round.began)
+    }
+}
+
 /// Deterministic synthetic telemetry.
 pub struct SyntheticSource {
     host: HostInfo,
@@ -111,6 +181,8 @@ pub struct SyntheticSource {
     rx_total: u64,
     tx_total: u64,
     held: HashSet<u32>,
+    /// If anybody does chores.
+    rounds: Option<[Round; CHORES.len()]>,
 }
 
 impl SyntheticSource {
@@ -149,7 +221,16 @@ impl SyntheticSource {
             rx_total: 412 * GIB,
             tx_total: 57 * GIB,
             held: HashSet::new(),
+            rounds: None,
         }
+    }
+
+    /// The same workstation, on which programs do small work that comes back by itself: every minute by a clock, two
+    /// minutes after it last began, three minutes after it was done. What the machine as a whole does stays the same.
+    #[must_use]
+    pub fn with_chores(mut self) -> Self {
+        self.rounds = Some([Round::default(); CHORES.len()]);
+        self
     }
 
     fn now_secs(&self) -> u64 {
@@ -194,14 +275,20 @@ impl SyntheticSource {
     }
 
     fn processes(&mut self, t: f64, intensity: f64, now: u64, cpu_total: f64) -> Vec<ProcessSample> {
-        let mut out = Vec::with_capacity(ROSTER.len() + self.build_children.len() + 2);
+        let mut out = Vec::with_capacity(ROSTER.len() + self.build_children.len() + 3);
         let epoch = EPOCH_MS / 1000;
+        let mut chores = [None; CHORES.len()];
+        for ((chore, round), began) in CHORES.iter().zip(self.rounds.iter_mut().flatten()).zip(&mut chores) {
+            *began = chore.round(round, self.seed, t);
+        }
+        let busy = |pid| CHORES.iter().zip(chores).filter(move |(chore, began)| chore.pid == pid && began.is_some());
         for (i, p) in ROSTER.iter().enumerate() {
             let activity = fbm(self.seed ^ (u64::from(p.pid) << 16), t / 9.0 + i as f64, 3);
             let mut cpu = p.cpu * (0.25 + 1.5 * activity * activity);
             if p.name == "rust-analyzer" {
                 cpu += 160.0 * intensity * value_noise(self.seed + 77, t / 2.0);
             }
+            cpu += busy(Some(p.pid)).map(|(chore, _)| chore.cpu).sum::<f64>();
             let wobble = 0.9 + 0.2 * value_noise(self.seed ^ u64::from(p.pid), t / 30.0);
             out.push(ProcessSample {
                 pid: p.pid,
@@ -211,6 +298,18 @@ impl SyntheticSource {
                 memory: ((p.memory as f64) * wobble) as u64 & !0xFFF,
                 start_time: epoch - p.age,
                 state: if cpu > 4.0 { ProcState::Running } else { ProcState::Sleeping },
+            });
+        }
+        for (chore, began) in busy(None) {
+            let began = began.unwrap_or(t);
+            out.push(ProcessSample {
+                pid: 1_000_000 + began as u32,
+                parent: Some(1),
+                name: self.interner.intern(chore.name),
+                cpu: quantize_pct((chore.cpu * (0.8 + 0.4 * value_noise(self.seed + 31, t))) as f32),
+                memory: (64 + 3 * (t - began) as u64) * MIB,
+                start_time: epoch + began as u64,
+                state: ProcState::Running,
             });
         }
         // The observer itself: cheap, but honest about it.

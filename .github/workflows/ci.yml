@@ -27,18 +27,29 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
 
   test:
-    name: test (${{ matrix.os }})
+    name: test ${{ matrix.part.name }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # Together these are `cargo test --workspace --all-targets` and the examples in the documentation.
+        part:
+          - name: the layers below
+            run: cargo test --workspace --exclude omni-tui --all-targets --locked
+          - name: the application
+            run: cargo test -p omni-tui --lib --locked
+          - name: the program and the documentation
+            run: cargo test -p omni-tui --bins --test "*" --bench "*" --locked && cargo test --workspace --doc --locked
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --all-targets --locked
-      - run: cargo test --workspace --doc --locked
+        with:
+          # One cache for all parts of a system: they build the same.
+          shared-key: test
+      - run: ${{ matrix.part.run }}
+        shell: bash
 
   monkey:
     name: state machine, 2000 random sessions
@@ -61,14 +72,14 @@ jobs:
       - run: cargo check --workspace --all-targets --locked
 
   no-std:
-    name: omni-core on bare metal (thumbv7em-none-eabihf)
+    name: the bare layers (thumbv7em-none-eabihf)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv7em-none-eabihf
-      - run: cargo build -p omni-core --target thumbv7em-none-eabihf --release --locked
+      - run: cargo build -p omni-core -p omni-maths -p omni-lumen -p omni-oracle --target thumbv7em-none-eabihf --release --locked
 
   fuzz:
     name: fuzz (${{ matrix.target }}, 60 s)

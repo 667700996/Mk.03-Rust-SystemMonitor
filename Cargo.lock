@@ -580,6 +580,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "omni-lumen"
+version = "1.0.0"
+dependencies = [
+ "criterion",
+ "omni-core",
+ "omni-maths",
+ "proptest",
+]
+
+[[package]]
+name = "omni-maths"
+version = "1.0.0"
+dependencies = [
+ "criterion",
+ "omni-core",
+ "proptest",
+]
+
+[[package]]
+name = "omni-oracle"
+version = "1.0.0"
+dependencies = [
+ "omni-core",
+ "omni-maths",
+ "proptest",
+]
+
+[[package]]
 name = "omni-tui"
 version = "1.0.0"
 dependencies = [
@@ -589,6 +617,9 @@ dependencies = [
  "crossbeam-channel",
  "omni-collect",
  "omni-core",
+ "omni-lumen",
+ "omni-maths",
+ "omni-oracle",
  "proptest",
  "ratatui",
  "signal-hook",

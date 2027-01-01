@@ -37,9 +37,30 @@ $O --demo --frames 407 \
   -l "temp < 80 for 5s" \
   -l "rustc > 200 -> rustc < 10 within 40s" \
   --export-svg $S/laws.svg
+$O --demo --overlook \
+  --frames 2400 --size 164x50 \
+  --export-svg $S/overlook.svg
+$O picture $S/overlook-sea.svg \
+  --demo --overlook \
+  --theme ember --frames 2400 \
+  --size 100x30 \
+  -l "mem < 47" --sea 1
+$O picture $S/overlook-ahead.svg \
+  --demo --overlook \
+  --frames 2442 --ahead 25 \
+  --size 100x30
+$O picture $S/beats.svg \
+  --demo --beats --frames 1827
+$O picture $S/beats-ahead.svg \
+  --demo --beats \
+  --theme ember --frames 1827 \
+  --ahead 45 --size 100x30
+$O picture $S/beats-ink.svg \
+  --demo --beats --frames 1827 \
+  --color none
 ```
 
-The search, help and 256-colour shots, the demo frames, the byte measurements and the banner's data
+The search, help and 256-colour shots, two views of the land, the demo frames, the byte measurements and the banner's data
 come from the capture tool, which sits outside the workspace. Its `main` shot is byte-identical to the
 nebula still the CLI exports (checked with `cmp` on 2026‑12‑22).
 
@@ -52,7 +73,15 @@ cargo run -r -- shot \
   help nebula 120x36
 cargo run -r -- shot \
   ../../screens/ansi256.svg ansi256
-# 50 SVG frames + frames.txt
+# the past as land, in rows of
+# 75 and of 83 samples
+cargo run -r -- shot \
+  ../../screens/overlook-rhythm.svg \
+  land ember 100x30
+cargo run -r -- shot \
+  ../../screens/overlook-aslant.svg \
+  aslant ember 100x30
+# 125 SVG frames + frames.txt
 cargo run -r -- frames \
   /tmp/omni-frames
 # the same tour for narrow screens
@@ -86,7 +115,7 @@ from another seed: its pauses are up to ten samples shorter, and every third sam
   docs/media/screens/versus.svg
 ```
 
-The static fallbacks of the diagrams are mermaid-cli renders of the blocks in the README, on white and
+The static fallbacks of the diagrams are mermaid-cli renders of the blocks in the README and the other documents here, on white and
 on GitHub's dark background ([`diagrams.py`](media/tools/diagrams.py), Node.js 22.13 or newer):
 
 ```sh
@@ -111,8 +140,8 @@ Mono (OFL), so no font is needed to view them. Drawing them needs the JetBrains 
 
 Samples are counted from 0 throughout.
 
-The demo is `demo.webp`: 50 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
-real model and view through the capture tool, 32&nbsp;seconds and 2.5&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
-the 100&nbsp;×&nbsp;32 compact layout (1.4&nbsp;MiB). The frames of both are rasterised by headless Chrome
+The demo is `demo.webp`: 93 frames of the synthetic workstation (`--demo`, seed 42), drawn by the
+real model and view through the capture tool, 42&nbsp;seconds and 3.1&nbsp;MiB. Narrow screens get `demo-compact.webp`, the same tour in
+the 100&nbsp;×&nbsp;32 compact layout (1.8&nbsp;MiB). The frames of both are rasterised by headless Chrome
 ([`raster.mjs`](media/tools/raster.mjs)) and assembled with Pillow
 ([`make_demo.py`](media/tools/make_demo.py)).

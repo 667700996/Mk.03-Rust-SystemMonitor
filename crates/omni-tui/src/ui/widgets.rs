@@ -15,6 +15,7 @@
 //! All scratch memory lives in [`Scratch`] and is reused across frames.
 
 use super::theme::{ColorDepth, Gradient, Rgb, Theme};
+use omni_collect::{ProcessSample, Snapshot};
 use omni_core::analog::FULL_SCALE;
 use omni_core::forecast::{Band, Fan};
 use omni_core::pyramid::Extent;
@@ -494,6 +495,22 @@ pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, style: Style)
 /// `put` with bold.
 pub fn put_bold(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, colour: Rgb) -> u16 {
     put(buf, x, y, text, max, Style::new().fg(colour.color()).add_modifier(Modifier::BOLD))
+}
+
+/// The programs that use the most of something, added up by name, the greatest first.
+pub(super) fn busiest(shot: &Snapshot, used: impl Fn(&ProcessSample) -> f64) -> Vec<(&str, f64)> {
+    let mut sorted: Vec<(&str, f64)> =
+        shot.processes.iter().map(|p| (&*p.name, used(p))).filter(|(_, used)| *used > 0.0).collect();
+    sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut sums: Vec<(&str, f64)> = Vec::new();
+    for (name, used) in sorted {
+        match sums.last_mut().filter(|(last, _)| *last == name) {
+            Some((_, sum)) => *sum += used,
+            None => sums.push((name, used)),
+        }
+    }
+    sums.sort_by(|a, b| b.1.total_cmp(&a.1));
+    sums
 }
 
 /// A name in at most `room` columns: if it is longer its two ends, for names often differ only in the last word.

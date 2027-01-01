@@ -10,6 +10,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[package.metadata.omni]
+layer = 0
+
 [dependencies]
 
 [dev-dependencies]

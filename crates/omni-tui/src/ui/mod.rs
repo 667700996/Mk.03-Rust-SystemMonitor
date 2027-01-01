@@ -6,6 +6,7 @@
 //! semantic [`Msg`]s *before* they reach the reducer.
 
 mod atlas;
+pub(crate) mod beats;
 mod chapters;
 mod charts;
 mod constellation;
@@ -14,6 +15,7 @@ mod experiment;
 mod laws;
 pub mod lull;
 mod overlay;
+mod overlook;
 mod side;
 pub mod story;
 pub mod svg;
@@ -37,7 +39,9 @@ use omni_collect::SourceKind;
 use omni_core::FuzzyMatcher;
 use omni_core::fmt::{Bytes, Clock, Uptime};
 use omni_core::forecast::Band;
+use omni_lumen::cells::{Cells, Family};
 use overlay::{draw_confirm, draw_help};
+use overlook::{Easel, draw_overlook};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -63,6 +67,12 @@ pub struct HitMap {
     /// The map, and the programs on it: marks and names.
     map: Rect,
     summits: Vec<(Rect, usize)>,
+    /// The land.
+    land: Rect,
+    /// The hidden clocks: planets, names and rows.
+    clocks: Vec<(Rect, usize)>,
+    /// Their score, with the moment at its left side and the seconds in a cell.
+    score: Option<(Rect, f64, f64)>,
 }
 
 /// Presentation state that survives between frames.
@@ -74,13 +84,60 @@ pub struct ViewState {
     matcher: FuzzyMatcher,
     positions: Vec<usize>,
     prefix: String,
+    /// The characters that pictures are made of.
+    pub family: Family,
+    easel: Easel,
+    /// The last picture of the clocks.
+    dial: Option<Cells>,
+    /// Where the button went down on the land, and whether the mouse has moved since.
+    grip: Option<(Position, bool)>,
 }
 
+/// A cell is half as wide as it is high, and to drag the land across a screen turns it half round.
+const DRAG: (f64, f64) = (-0.02, 0.03);
+
 impl ViewState {
-    /// Translates a mouse event into a message, using the last frame's layout.
+    /// Draws pictures with these characters.
     #[must_use]
-    pub fn hit_test(&self, ev: MouseEvent) -> Option<Msg> {
+    pub fn with(family: Family) -> Self {
+        Self { family, ..Self::default() }
+    }
+
+    /// The land is taken hold of and turned. A click without a move is about the moment that lies there.
+    fn handle(&mut self, kind: MouseEventKind, pos: Position) -> Option<Msg> {
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.grip = Some((pos, false));
+                None
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let (from, _) = self.grip.replace((pos, true))?;
+                let by = |to: u16, from: u16| f64::from(to) - f64::from(from);
+                Some(Msg::Orbit(by(pos.x, from.x) * DRAG.0, by(pos.y, from.y) * DRAG.1))
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                let (_, moved) = self.grip.take()?;
+                if moved {
+                    return None;
+                }
+                let clock = self.hit.clocks.iter().find(|(r, _)| r.contains(pos)).map(|(_, i)| Msg::SelectClock(*i));
+                let score = self.hit.score.filter(|(r, ..)| r.contains(pos));
+                let moment =
+                    |(r, from, cell): (Rect, f64, f64)| Msg::Moment(from + cell * (f64::from(pos.x - r.x) + 0.5));
+                clock.or_else(|| score.map(moment)).or_else(|| self.easel.pick(pos.x, pos.y).map(Msg::Seek))
+            }
+            MouseEventKind::ScrollDown => Some(Msg::Scroll(1)),
+            MouseEventKind::ScrollUp => Some(Msg::Scroll(-1)),
+            _ => None,
+        }
+    }
+
+    /// Translates a mouse event into a message, using the last frame's layout.
+    pub fn hit_test(&mut self, ev: MouseEvent) -> Option<Msg> {
         let pos = Position::new(ev.column, ev.row);
+        if self.hit.land.contains(pos) || self.grip.is_some() {
+            return self.handle(ev.kind, pos);
+        }
         let over_table = self.hit.table.filter(|(r, _)| r.contains(pos));
         let over_chart = self.hit.charts.iter().find(|(r, _)| r.contains(pos));
         match ev.kind {
@@ -111,8 +168,7 @@ impl ViewState {
     }
 
     /// The same while several machines are shown: a round is what a sample is there.
-    #[must_use]
-    pub fn hit_test_all(&self, ev: MouseEvent) -> Option<Signal> {
+    pub fn hit_test_all(&mut self, ev: MouseEvent) -> Option<Signal> {
         match self.hit_test(ev) {
             Some(Msg::Seek(round)) => Some(Signal::Seek(round)),
             Some(Msg::Step(dots)) => Some(Signal::Step(dots)),
@@ -218,6 +274,24 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         return;
     };
 
+    if let Some(works) = model.clockwork() {
+        state.hit.land = body;
+        // No click may lead to a land that is not there any more.
+        state.easel = Easel::default();
+        beats::draw_beats(buf, body, model, works, (theme, depth), state);
+        draw_over(buf, area, model, theme);
+        depth.apply(buf, theme);
+        return;
+    }
+    if let Some(overlook) = model.overlook() {
+        state.hit.land = body;
+        let tools = (state.family, &mut state.easel);
+        draw_overlook(buf, body, model, overlook, theme, depth, tools);
+        draw_over(buf, area, model, theme);
+        depth.apply(buf, theme);
+        return;
+    }
+
     let compact = area.width < 120 || area.height < 34;
     // The map lies over everything but the time axis.
     let mapped = model.atlas().is_some();
@@ -288,14 +362,28 @@ pub fn view(f: &mut Frame<'_>, model: &Model, theme: &Theme, depth: ColorDepth, 
         }
     }
 
+    draw_over(buf, area, model, theme);
+    depth.apply(buf, theme);
+}
+
+/// Draws what lies over everything else, if there is something.
+fn draw_over(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
     match &model.mode {
-        Mode::Help => draw_help(buf, area, theme),
+        Mode::Help => {
+            let page = match (model.clockwork(), model.overlook()) {
+                (Some(_), _) => &overlay::ON_CLOCKS,
+                (_, Some(_)) => &overlay::ON_LAND,
+                _ => &overlay::ON_PANELS,
+            };
+            draw_help(buf, area, theme, page);
+        }
         Mode::Confirm(target) => draw_confirm(buf, area, theme, &target.name, target.key.pid),
-        Mode::Law(prompt) => draw_law_prompt(buf, area, theme, prompt, &laws::NOTES),
+        Mode::Law(prompt) => {
+            draw_law_prompt(buf, area, theme, prompt, &laws::NOTES, model.overlook().is_some());
+        }
         Mode::Try(subject) => draw_try(buf, area, theme, subject, model),
         Mode::Normal | Mode::Search => {}
     }
-    depth.apply(buf, theme);
 }
 
 fn draw_too_small(buf: &mut Buffer, area: Rect, theme: &Theme) {
@@ -408,9 +496,49 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
             Mode::Confirm(_) => &[("y", "SIGTERM"), ("K", "SIGKILL"), ("esc", "cancel")],
             Mode::Help => &[("any key", "close")],
             // The most useful ones first: there may be no room for all.
+            Mode::Normal if model.clockwork().is_some() => &[
+                ("b", "panels"),
+                ("↑↓", "which clock"),
+                ("←→", "past/future"),
+                ("enter", "a law for it"),
+                ("o", "its land"),
+                ("space", if model.paused() || model.ahead() > 0 { "live" } else { "pause" }),
+                ("< >", "turn"),
+                ("pgup/dn", "rise / sink"),
+                ("+-", "closer / further"),
+                ("click", "that clock or moment"),
+            ],
+            Mode::Normal if model.ahead() > 0 && model.overlook().is_some() => &[
+                ("space", "live"),
+                ("←→", "step"),
+                ("o", "panels"),
+                ("s", "sea level"),
+                (":", "law"),
+                ("< >", "turn"),
+                ("d", "closest twin"),
+                ("↑↓", "a row back / on"),
+                ("⇧←→", "×10"),
+                ("click", "go there"),
+            ],
             Mode::Normal if model.ahead() > 0 => {
                 &[("space", "live"), ("←→", "step"), ("d", "closest twin"), ("⇧←→", "×10"), ("click", "seek")]
             }
+            Mode::Normal if model.overlook().is_some() => &[
+                ("o", "panels"),
+                ("←→", "past/future"),
+                ("s", "sea level"),
+                (":", "law"),
+                ("< >", "turn"),
+                ("↑↓", "a row back / on"),
+                ("pgup/dn", "rise / sink"),
+                (", .", "rows a little shorter / longer"),
+                ("z", "twice as long"),
+                ("0", "own rhythm"),
+                ("c m n", "CPU / memory / network"),
+                ("+-", "closer / further"),
+                ("drag", "turn"),
+                ("click", "go there"),
+            ],
             Mode::Normal if model.atlas().is_some() => &[
                 ("a", "table"),
                 ("←→", "step"),
@@ -441,6 +569,8 @@ fn draw_footer(buf: &mut Buffer, area: Rect, model: &Model, theme: &Theme) {
                 ("w", if model.without.is_some() { "with it again" } else { "without" }),
                 ("e", "experiment"),
                 (":", "law"),
+                ("o", "overlook"),
+                ("b", "hidden clocks"),
                 ("a", "atlas"),
                 ("z", "zoom"),
                 ("C", "chapters"),

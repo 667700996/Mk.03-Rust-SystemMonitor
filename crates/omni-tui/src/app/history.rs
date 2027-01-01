@@ -304,6 +304,12 @@ impl History {
         Some((busiest.0, bucket << level..(bucket + 1) << level))
     }
 
+    /// The samples that the kept moment nearest to `seq` stands for: itself alone among the newest.
+    #[must_use]
+    pub fn stretch(&self, seq: u64) -> Option<std::ops::Range<u64>> {
+        Some(self.moment(0, seq.min(self.latest_seq()?))?.1)
+    }
+
     /// The busiest kept moment among the `2^zoom` samples of dot `index`, or the one that stands for them.
     #[must_use]
     pub fn busiest(&self, zoom: u32, index: u64) -> Option<u64> {

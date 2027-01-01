@@ -10,6 +10,7 @@
 //! * [`signals`] — termination signals as messages for that loop;
 //! * [`headless`] — SVG export and recording analysis without a terminal;
 //! * [`backtest`] — forecasts scored against a recording;
+//! * [`cli`] and [`verbs`] — the command line, in flags and in words;
 //! * [`job`], [`attend`] and [`rehearsal`] — a command that is run in the lulls of the machine: the process, the way to
 //!   look after it without a screen, and what would have come of it on a recording.
 
@@ -26,3 +27,4 @@ pub mod runtime;
 pub mod signals;
 pub mod terminal;
 pub mod ui;
+pub mod verbs;

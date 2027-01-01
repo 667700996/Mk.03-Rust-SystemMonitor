@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/omni-core", "crates/omni-collect", "crates/omni-tui"]
+members = ["crates/*"]
 default-members = ["crates/omni-tui"]
 exclude = ["fuzz"]
 
@@ -15,6 +15,9 @@ repository = "https://github.com/667700996/Mk.03-Rust-SystemMonitor"
 [workspace.dependencies]
 omni-core = { path = "crates/omni-core", version = "1.0.0" }
 omni-collect = { path = "crates/omni-collect", version = "1.0.0" }
+omni-lumen = { path = "crates/omni-lumen", version = "1.0.0" }
+omni-oracle = { path = "crates/omni-oracle", version = "1.0.0" }
+omni-maths = { path = "crates/omni-maths", version = "1.0.0" }
 
 anyhow = "1.0.100"
 clap = { version = "4.5", features = ["derive"] }
@@ -66,6 +69,15 @@ strip = false
 opt-level = 2
 
 [profile.dev.package.omni-collect]
+opt-level = 2
+
+[profile.dev.package.omni-lumen]
+opt-level = 2
+
+[profile.dev.package.omni-maths]
+opt-level = 2
+
+[profile.dev.package.omni-oracle]
 opt-level = 2
 
 # Optimised, but with every check a debug build has: for long randomised runs

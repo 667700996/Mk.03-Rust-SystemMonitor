@@ -1,9 +1,9 @@
 //! `omni` — a real-time system observatory for the terminal.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use clap::Parser;
 use omni_collect::{Fleet, LiveSource, ReplaySource, Sampler, Source, SyntheticSource, fleet, hold};
 use omni_core::Law;
+use omni_lumen::cells::Family;
 use omni_tui::app::constellation::Constellation;
 use omni_tui::app::experiment::SLOWEST;
 use omni_tui::app::laws::{self, Report};
@@ -13,7 +13,7 @@ use omni_tui::app::reference::Reference;
 use omni_tui::app::without::Program;
 use omni_tui::app::{Config, Model};
 use omni_tui::attend::{self, attend};
-use omni_tui::cli::{Cli, ColorMode};
+use omni_tui::cli::{CellMode, Cli, ColorMode};
 use omni_tui::job::Job;
 use omni_tui::runtime::{self, Exit};
 use omni_tui::signals::{self, ExitSignals};
@@ -58,7 +58,7 @@ fn pipe(cli: &Cli) -> Result<()> {
 }
 
 /// Watches several machines.
-fn watch_all(cli: &Cli, mut config: Config, themes: &[Theme], depth: ColorDepth) -> Result<()> {
+fn watch_all(cli: &Cli, mut config: Config, themes: &[Theme], (depth, family): (ColorDepth, Family)) -> Result<()> {
     let mut machines = cli.machine.clone();
     fleet::tell_apart(&mut machines);
     let names: Vec<Arc<str>> = machines.iter().map(|m| m.name.as_str().into()).collect();
@@ -67,14 +67,14 @@ fn watch_all(cli: &Cli, mut config: Config, themes: &[Theme], depth: ColorDepth)
     config.laws = own.into_iter().map(|(law, _)| law).collect();
     let sky = Constellation::new(names.iter().map(|name| &**name), config, common);
     if let Some(path) = &cli.export_svg {
-        let shot = headless::Shot { frames: cli.frames, rewind: cli.rewind, size: cli.size };
+        let shot = headless::Shot { frames: cli.frames, rewind: cli.rewind, size: cli.size, family, depth };
         return headless::export_all_svg(sky, &machines, shot, themes, path);
     }
     force_color_output(depth != ColorDepth::Monochrome);
     let exit_signals = ExitSignals::install()?;
     let fleet = Fleet::call(&machines, sky.interval);
     let mut guard = TerminalGuard::enter()?;
-    let result = runtime::run_all(guard.terminal(), &fleet, &exit_signals, sky, themes, depth);
+    let result = runtime::run_all(guard.terminal(), &fleet, &exit_signals, sky, themes, (depth, family));
     drop(guard);
     drop(fleet);
     if let Exit::Signal(signal) = result? {
@@ -112,11 +112,16 @@ fn lull(cli: &Cli) -> Result<Option<Lull>> {
     Ok(Some(Lull::new(errand, habits, (!imagined).then(|| cli.command.join(" ")))))
 }
 
+/// Samples that the demo has behind it when it begins with its past as land.
+const MADE_UP: usize = 1_200;
+/// The same for its hidden clocks: the slowest of them takes five minutes from beat to beat.
+const LISTENED: usize = 3_000;
+
 /// The status `--check` reports trouble with: 1 is taken, it means "broken".
 const TROUBLE: u8 = 2;
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::from_line();
     if cli.warden {
         return match signals::withstand() {
             Ok(()) => {
@@ -169,6 +174,11 @@ fn run(cli: &Cli) -> Result<u8> {
         return Ok(0);
     }
 
+    if let Some(path) = &cli.hear {
+        print!("{}", headless::plain(&headless::hear(path)?));
+        return Ok(0);
+    }
+
     if let Some(path) = &cli.mine {
         print!("{}", headless::plain(&headless::mine(path, &cli.law)?));
         return Ok(0);
@@ -205,10 +215,17 @@ fn run(cli: &Cli) -> Result<u8> {
     let themes = Theme::all();
     let theme = themes.iter().position(|t| t.name == cli.theme).unwrap_or(0);
     let depth = match cli.color {
+        // A file has room for every colour, whatever this terminal can show.
+        ColorMode::Auto if cli.export_svg.is_some() => ColorDepth::TrueColor,
         ColorMode::Auto => ColorDepth::detect(),
+        ColorMode::None => ColorDepth::Monochrome,
         ColorMode::Truecolor => ColorDepth::TrueColor,
         ColorMode::Ansi256 => ColorDepth::Ansi256,
     };
+    let var = |name| std::env::var(name).unwrap_or_default();
+    // A file has room for the finest characters, whatever this terminal can draw.
+    let drawn = if cli.export_svg.is_some() && cli.cells == CellMode::Auto { CellMode::Octant } else { cli.cells };
+    let family = drawn.family(&var("TERM"), &var("TERM_PROGRAM"));
     let interval = Duration::from_millis(cli.interval);
     ensure!(cli.attempt.is_none() || interval <= SLOWEST, "--try needs a sample every 2 s or faster (--interval)");
     let mut config = Config {
@@ -236,6 +253,10 @@ fn run(cli: &Cli) -> Result<u8> {
         without: cli.without.clone(),
         attempt: cli.attempt.clone(),
         released: 0,
+        overlook: cli.overlook,
+        beats: cli.beats,
+        sea: cli.sea.map(usize::from),
+        still: cli.still,
         // The demo is the same every time. Elsewhere nobody can foresee the coins: the standard library
         // keys its hash maps with numbers from the operating system.
         lull: lull(cli)?,
@@ -243,11 +264,11 @@ fn run(cli: &Cli) -> Result<u8> {
     };
 
     if !cli.machine.is_empty() {
-        return watch_all(cli, config, &themes, depth).map(|()| 0);
+        return watch_all(cli, config, &themes, (depth, family)).map(|()| 0);
     }
 
     let mut frames = cli.frames;
-    let source: Box<dyn Source> = if let Some(path) = &cli.replay {
+    let mut source: Box<dyn Source> = if let Some(path) = &cli.replay {
         let mut replay = ReplaySource::open(path, cli.speed).with_context(|| format!("opening {}", path.display()))?;
         config.damage = replay.damage().map(|damage| damage.to_string());
         if let Some(moment) = cli.at {
@@ -256,7 +277,7 @@ fn run(cli: &Cli) -> Result<u8> {
         }
         Box::new(replay)
     } else if cli.demo || cli.export_svg.is_some() {
-        Box::new(SyntheticSource::new(cli.seed))
+        Box::new(SyntheticSource::new(cli.seed).with_chores())
     } else {
         config.released = hold::release_forgotten();
         Box::new(match std::env::current_exe() {
@@ -267,11 +288,20 @@ fn run(cli: &Cli) -> Result<u8> {
 
     if let Some(path) = &cli.export_svg {
         config.recording_to = None;
-        let shot = headless::Shot { frames, rewind: cli.rewind, size: cli.size };
+        let shot = headless::Shot { frames, rewind: cli.rewind, size: cli.size, family, depth };
         return headless::export_svg(source, shot, &themes[theme], &config, path).map(|()| 0);
     }
 
     let mut model = Model::new(source.host().clone(), source.kind(), &config);
+    let behind = match (cli.overlook, cli.beats) {
+        (true, _) => MADE_UP,
+        (_, true) => LISTENED,
+        _ => 0,
+    };
+    if cli.demo && cli.record.is_none() {
+        // Nobody wants to wait for a past that is made up.
+        headless::advance_by(behind, &mut model, &mut *source);
+    }
     let real = model.lull.as_ref().is_some_and(Lull::is_real);
     // Whoever looks for lulls in a script, or in the background, has no use for a screen, and what is piped in is meant
     // for the job.
@@ -295,7 +325,7 @@ fn run(cli: &Cli) -> Result<u8> {
     let sampler = Sampler::spawn(source, interval, recorder);
     let mut result = match &mut guard {
         Some(guard) => {
-            runtime::run(guard.terminal(), &sampler, &exit_signals, &mut model, &themes, depth, job.as_mut())
+            runtime::run(guard.terminal(), &sampler, &exit_signals, &mut model, &themes, (depth, family), job.as_mut())
         }
         None => Ok(Exit::Quit),
     };

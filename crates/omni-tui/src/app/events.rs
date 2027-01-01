@@ -14,6 +14,7 @@ use super::cause::Suspects;
 use omni_collect::Snapshot;
 use omni_core::fmt::{Bytes, Rate};
 use omni_core::{Ring, SpikeDetector};
+use omni_maths::real::{exp_m1, ln_1p};
 use std::sync::Arc;
 
 /// How alarming an event is.
@@ -233,8 +234,8 @@ impl EventLog {
             self.push(seq, ts, Severity::Warn, title, detail);
         }
 
-        if let Some(a) = self.rx.observe((s.network.rx_rate as f64).ln_1p()) {
-            let baseline = a.baseline.exp_m1().max(0.0) as u64;
+        if let Some(a) = self.rx.observe(ln_1p(s.network.rx_rate as f64)) {
+            let baseline = exp_m1(a.baseline).max(0.0) as u64;
             self.push(
                 seq,
                 ts,

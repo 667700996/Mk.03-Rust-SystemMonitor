@@ -1,0 +1,24 @@
+[package]
+name = "omni-oracle"
+description = "What omni infers from the past of a machine and says about its future: `no_std`, every claim with its chance of being wrong."
+keywords = ["no-std", "inference", "time-series"]
+categories = ["no-std", "algorithms", "mathematics"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[package.metadata.omni]
+layer = 2
+
+[dependencies]
+omni-core.workspace = true
+omni-maths.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

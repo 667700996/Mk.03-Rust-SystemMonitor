@@ -12,6 +12,7 @@ use omni_collect::Snapshot;
 use omni_core::fmt::{Bytes, Rate};
 use omni_core::law::{Law, Scale};
 use omni_core::mine::{discoveries, longest, luck, room, runs, split, waits};
+use omni_maths::real::{exp, ln};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
@@ -116,13 +117,15 @@ pub struct Customs {
 
 /// One program's past.
 #[derive(Clone, Debug, Default)]
-struct Track {
+pub(super) struct Track {
     /// Where it was not idle, and what it used.
-    cpu: VecDeque<(u64, f32)>,
+    pub(super) cpu: VecDeque<(u64, f32)>,
+    /// The first and the last sample of every time that it was there.
+    pub(super) there: VecDeque<(u64, u64)>,
     /// The most memory it held in every sixty-four samples, by their number.
     memory: VecDeque<(u64, f64)>,
     /// The programs that started one of its processes while it worked: the first few that were seen.
-    parents: Vec<Arc<str>>,
+    pub(super) parents: Vec<Arc<str>>,
     /// What was summed up over its processes in the sample at hand.
     now: (f64, f64),
 }
@@ -209,6 +212,12 @@ impl Ledger {
         }
         for track in self.programs.values_mut() {
             let (cpu, memory) = std::mem::take(&mut track.now);
+            if memory > 0.0 {
+                match track.there.back_mut() {
+                    Some((_, last)) if *last + 1 >= seq => *last = seq,
+                    _ => track.there.push_back((seq, seq)),
+                }
+            }
             if cpu >= IDLE {
                 track.cpu.push_back((seq, cpu as f32));
             }
@@ -240,6 +249,8 @@ impl Ledger {
                     track.cpu.drain(..old);
                     let old = track.memory.partition_point(|(piece, _)| *piece < self.first / 64);
                     track.memory.drain(..old);
+                    let old = track.there.partition_point(|(_, last)| *last < self.first);
+                    track.there.drain(..old);
                     !track.cpu.is_empty() || !track.memory.is_empty()
                 });
             }
@@ -283,6 +294,37 @@ impl Ledger {
             Column { name, parents, values, high, usual: sum / f64::from(times) }
         });
         (columns.collect(), all)
+    }
+
+    /// When the samples that are remembered were taken, in milliseconds, and the number of the first.
+    pub(super) fn times(&self) -> (&VecDeque<u64>, u64) {
+        (&self.times, self.first)
+    }
+
+    /// The number of the sample that is closest to so many seconds after the first one that is remembered. Beyond the last
+    /// one the samples to come are counted at the pace of those that were.
+    pub(super) fn sample_at(&self, secs: f64) -> Option<u64> {
+        let (first, last) = (*self.times.front()?, *self.times.back()?);
+        let at = first as f64 + secs * 1_000.0;
+        if at > last as f64 {
+            let pace = (last - first) as f64 / (self.times.len() - 1).max(1) as f64;
+            let ahead = if pace > 0.0 { ((at - last as f64) / pace).round() } else { 0.0 };
+            return Some(self.first + (self.times.len() - 1) as u64 + ahead as u64);
+        }
+        let next = self.times.partition_point(|time| (*time as f64) < at);
+        let near = |i: &usize| (self.times[*i] as f64 - at).abs();
+        let best = [next.saturating_sub(1), next].into_iter().min_by(|a, b| near(a).total_cmp(&near(b)))?;
+        Some(self.first + best as u64)
+    }
+
+    /// Every program that is remembered, in no order.
+    pub(super) fn programs(&self) -> impl Iterator<Item = (&Arc<str>, &Track)> {
+        self.programs.iter()
+    }
+
+    /// What the machine as a whole did, by the names that a law has for it.
+    pub(super) fn machine(&self) -> impl Iterator<Item = (&'static str, &VecDeque<f64>)> {
+        MACHINE.into_iter().zip(&self.machine)
     }
 
     /// The laws that the remembered past has kept without being told.
@@ -769,7 +811,7 @@ impl Draft {
     /// The usual and the most extreme value of some occasions, both as logarithms. Those that were not seen whole count
     /// only for the extreme.
     fn sum_up<'a>(&self, some: impl Iterator<Item = &'a Occasion> + Clone) -> Option<(f64, f64)> {
-        let log = |o: &Occasion| o.value.max(1e-9).ln();
+        let log = |o: &Occasion| ln(o.value.max(1e-9));
         let mut whole: Vec<f64> = some.clone().filter(|o| o.whole).map(log).collect();
         whole.sort_unstable_by(f64::total_cmp);
         let usual = whole.get(whole.len() / 2).copied()?;
@@ -781,15 +823,15 @@ impl Draft {
     fn first_half(&self, half: usize) -> Option<(f64, f64)> {
         let early = self.occasions.iter().filter(|o| o.at < half);
         let (usual, extreme) = self.sum_up(early.clone())?;
-        let sharp = (usual - extreme).abs() <= -SHARP.ln();
-        (sharp && early.filter(|o| o.whole).count() >= OCCASIONS).then(|| (usual.exp(), extreme.exp()))
+        let sharp = (usual - extreme).abs() <= -ln(SHARP);
+        (sharp && early.filter(|o| o.whole).count() >= OCCASIONS).then(|| (exp(usual), exp(extreme)))
     }
 
     /// How far beyond the usual the second half went, if the extreme of the first is 1.
     fn need(&self, half: usize) -> Option<f64> {
         let (usual, extreme) = self.first_half(half)?;
-        let (usual, extreme) = (usual.ln(), extreme.ln());
-        let late = self.occasions.iter().filter(|o| o.at >= half).map(|o| o.value.max(1e-9).ln());
+        let (usual, extreme) = (ln(usual), ln(extreme));
+        let late = self.occasions.iter().filter(|o| o.at >= half).map(|o| ln(o.value.max(1e-9)));
         let need = late.map(|v| if self.up { v - usual } else { usual - v }).fold(0.0, f64::max);
         Some(need / Self::spread(usual, extreme))
     }
@@ -804,7 +846,7 @@ impl Draft {
         let (usual, extreme) = self.sum_up(self.occasions.iter())?;
         let far = room * Self::spread(usual, extreme);
         let limit = if self.up { usual + far } else { usual - far };
-        let (mut limit, mut text) = self.of.scale().round(limit.exp(), self.up);
+        let (mut limit, mut text) = self.of.scale().round(exp(limit), self.up);
         // Nothing may be at the limit itself, only within a time.
         let values = self.occasions.iter().map(|o| o.value);
         let furthest = values.reduce(if self.up { f64::max } else { f64::min })?;
@@ -814,7 +856,7 @@ impl Draft {
         }
         // Five times the usual is no limit, and a share of the machine is below 100 whatever happens.
         let whole_machine = self.kind == Kind::Most && self.weight >= 1e18 && self.of == Of::Percent;
-        if (limit.ln() - usual).abs() > 5f64.ln() || whole_machine && limit >= 100.0 {
+        if (ln(limit) - usual).abs() > ln(5.0) || whole_machine && limit >= 100.0 {
             return None;
         }
         let law = read(&format!("{}{text}{}", self.before, self.after)).ok()?;
@@ -825,8 +867,8 @@ impl Draft {
             kind: self.kind,
             times: self.occasions.iter().filter(|o| o.whole).count(),
             nearness: last.iter().map(|o| near(o).clamp(0.0, 1.0) as f32).collect(),
-            usual: self.of.words(usual.exp()),
-            extreme: self.of.words(extreme.exp()),
+            usual: self.of.words(exp(usual)),
+            extreme: self.of.words(exp(extreme)),
             up: self.up,
         })
     }

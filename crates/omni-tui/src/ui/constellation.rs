@@ -6,7 +6,7 @@
 use super::laws::{Court, draw_lanes, draw_law_prompt};
 use super::overlay::centered;
 use super::theme::{ColorDepth, Rgb, Theme};
-use super::widgets::{ChartStyle, TimeAxis, area_chart, put, put_bold, put_right, slim_gauge, sparkline};
+use super::widgets::{ChartStyle, TimeAxis, area_chart, busiest, put, put_bold, put_right, slim_gauge, sparkline};
 use super::{MIN_SIZE, ViewState, panel, span, style, title, view};
 use crate::app::constellation::{Constellation, Happening, Member, Order, State, What};
 use crate::app::events::Severity;
@@ -81,7 +81,7 @@ pub fn view_all(f: &mut Frame<'_>, sky: &Constellation, theme: &Theme, depth: Co
     draw_journal(buf, row(whole.bottom() + laws, body - machines - laws), sky, theme);
 
     if let Some(prompt) = &sky.prompt {
-        draw_law_prompt(buf, area, theme, prompt, &LAW_NOTES);
+        draw_law_prompt(buf, area, theme, prompt, &LAW_NOTES, false);
     } else if sky.help {
         draw_help(buf, area, theme);
     }
@@ -181,22 +181,6 @@ fn shot(sky: &Constellation, i: usize) -> Option<&Arc<Snapshot>> {
     sky.members[i].shot(sky.round_of(i)?)
 }
 
-/// The programs that use the most CPU, added up by name, the busiest first.
-fn busiest(shot: &Snapshot) -> Vec<(&str, f32)> {
-    let mut sums: Vec<(&str, f32)> = Vec::new();
-    let mut sorted: Vec<(&str, f32)> =
-        shot.processes.iter().filter(|p| p.cpu > 0.0).map(|p| (&*p.name, p.cpu)).collect();
-    sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
-    for (name, cpu) in sorted {
-        match sums.last_mut().filter(|(last, _)| *last == name) {
-            Some((_, sum)) => *sum += cpu,
-            None => sums.push((name, cpu)),
-        }
-    }
-    sums.sort_by(|a, b| b.1.total_cmp(&a.1));
-    sums
-}
-
 /// "3.21 s ahead ±6 ms"
 fn clock_text(member: &Member) -> Option<String> {
     let ahead = member.clock.ahead()?;
@@ -286,7 +270,7 @@ fn draw_card(
         slim_gauge(buf, bar, value / 100.0, gradient, depth.track(theme.surface_alt));
     };
     if y < side.bottom() {
-        let top = busiest(s);
+        let top = busiest(s, |p| f64::from(p.cpu));
         let programs: Vec<String> = top.iter().take(3).map(|(name, cpu)| format!("{name} {cpu:.0}%")).collect();
         put(buf, side.x, y, "top ", 4, style(theme.text_dim));
         fit(buf, side.x + 5, y, side.right(), &programs, " · ", theme.text);
@@ -402,7 +386,7 @@ fn draw_list(buf: &mut Buffer, area: Rect, lane: Rect, sky: &Constellation, them
                 let at = put_bold(buf, at, y, &cpu, end - at, theme.cpu.at(f64::from(s.cpu.total) / 100.0));
                 let at =
                     put(buf, at, y, &format!("  mem {:>3.0}%  ", s.memory.used_pct()), end - at, style(theme.text_dim));
-                let top = busiest(s);
+                let top = busiest(s, |p| f64::from(p.cpu));
                 let parts: Vec<String> = top.iter().take(3).map(|(name, cpu)| format!("{name} {cpu:.0}%")).collect();
                 fit(buf, at, y, end, &parts, " · ", theme.text);
             }

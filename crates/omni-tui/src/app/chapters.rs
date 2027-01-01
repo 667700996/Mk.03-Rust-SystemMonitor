@@ -11,6 +11,7 @@ use super::pace::Pace;
 use omni_collect::Snapshot;
 use omni_core::chapters::{Chapters, Stretch};
 use omni_core::fmt::Uptime;
+use omni_maths::real::{exp_m1, ln_1p};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -235,7 +236,7 @@ impl Book {
         }
         point.push((1, others));
         point.retain(|(_, c)| *c > 0.0);
-        point.iter_mut().for_each(|(_, c)| *c = c.ln_1p());
+        point.iter_mut().for_each(|(_, c)| *c = ln_1p(f64::from(*c)) as f32);
         point
     }
 
@@ -406,7 +407,7 @@ impl Book {
             move |o| o.0 > most * 0.4
         });
         if order.is_empty() {
-            let cores: f64 = sums.iter().skip(1).map(|s| (s / secs).exp_m1()).sum();
+            let cores: f64 = sums.iter().skip(1).map(|s| exp_m1(s / secs)).sum();
             return if cores < 0.75 { "quiet".into() } else { "nothing special".into() };
         }
         let names: Vec<&str> = order.iter().map(|&(_, i)| &*self.names[i]).collect();

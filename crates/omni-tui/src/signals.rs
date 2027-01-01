@@ -46,6 +46,7 @@ impl ExitSignals {
 
     /// There are no such signals here: the channel stays silent.
     #[cfg(not(unix))]
+    #[allow(clippy::unnecessary_wraps)] // elsewhere it can fail
     fn install_but(_: bool) -> io::Result<Self> {
         Ok(Self { received: crossbeam_channel::never() })
     }

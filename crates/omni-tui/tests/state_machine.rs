@@ -31,6 +31,9 @@ enum Action {
     Key(KeyCode, KeyModifiers),
     Click(u16, u16),
     Scroll(u16, u16, bool),
+    Drag(u16, u16),
+    Release(u16, u16),
+    Frame,
     Sample,
     Tick,
     Finish,
@@ -41,7 +44,7 @@ fn key_code() -> impl Strategy<Value = KeyCode> {
     prop_oneof![
         4 => prop::sample::select(vec![
             'j', 'k', 'g', 'G', '/', 's', 'c', 'm', 'p', 'n', 't', 'x', 'y', 'Y', 'h', 'l', 'H', 'L', ' ', '?',
-            '+', '-', 'T', 'a', 'r', 'y', 'u', 'U', 'q', 'f', 'd', 'v', ':', '1', '2', '3', '<', '>', 'z', 'z', 'Z', '0', 'e', 'e', 'E', 'w', 'w', 'C', 'C', '[', '[', ']',
+            '+', '-', 'T', 'a', 'r', 'y', 'u', 'U', 'q', 'f', 'd', 'v', ':', '1', '2', '3', '<', '>', 'z', 'z', 'Z', '0', 'e', 'e', 'E', 'w', 'w', 'C', 'C', '[', '[', ']', 'o', 'o', 'b', 'b', ',', '.',
         ])
         .prop_map(KeyCode::Char),
         2 => prop::sample::select(vec![
@@ -57,6 +60,9 @@ fn action() -> impl Strategy<Value = Action> {
         10 => (key_code(), modifiers).prop_map(|(c, m)| Action::Key(c, m)),
         3 => (0u16..220, 0u16..70).prop_map(|(x, y)| Action::Click(x, y)),
         2 => (0u16..220, 0u16..70, any::<bool>()).prop_map(|(x, y, d)| Action::Scroll(x, y, d)),
+        2 => (0u16..220, 0u16..70).prop_map(|(x, y)| Action::Drag(x, y)),
+        1 => (0u16..220, 0u16..70).prop_map(|(x, y)| Action::Release(x, y)),
+        1 => Just(Action::Frame),
         6 => Just(Action::Sample),
         1 => Just(Action::Tick),
         1 => Just(Action::Finish),
@@ -124,6 +130,15 @@ fn check_invariants(m: &Model, effect: Option<&Effect>, quitting: bool) -> Resul
         prop_assert!(atlas.summits.iter().all(|s| (0.0..=2.6).contains(&s.at.0) && (0.0..=1.0).contains(&s.at.1)));
         prop_assert!(atlas.ties.iter().all(|t| t.ends.0 != t.ends.1));
     }
+    // The land is as large as it says, the present lies on it, and the eye stays where it can see it.
+    if let Some(overlook) = m.overlook() {
+        let eye = &overlook.eye;
+        prop_assert!((0.0..1.6).contains(&eye.lift.to) && (0.3..2.5).contains(&eye.away.to));
+        if let Some(field) = overlook.field() {
+            prop_assert_eq!(field.heights.len(), field.size.0 * field.size.1);
+            prop_assert!(field.place(m.history.latest_seq().unwrap()).is_none_or(|(row, _)| row < field.size.1));
+        }
+    }
     prop_assert!(m.theme < 4);
     prop_assert!(m.history.len() <= m.history.capacity());
     // Synthetic machines must never be signalled, and nothing but `q` quits.
@@ -178,6 +193,9 @@ fn session(seed: u64, history: usize, primed: usize, against: bool, actions: Vec
                 let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
                 state.hit_test(mouse(kind, x, y))
             }
+            Action::Drag(x, y) => state.hit_test(mouse(MouseEventKind::Drag(MouseButton::Left), x, y)),
+            Action::Release(x, y) => state.hit_test(mouse(MouseEventKind::Up(MouseButton::Left), x, y)),
+            Action::Frame => Some(Msg::Frame(0.05)),
             Action::Sample => source.sample().map(|s| Msg::Sample { snapshot: Box::new(s), recording: None }),
             Action::Tick => Some(Msg::Tick),
             Action::Finish => Some(Msg::SourceFinished),
@@ -242,6 +260,25 @@ proptest! {
     ) {
         let unfold = Action::Key(KeyCode::Char('a'), KeyModifiers::NONE);
         session(seed, 200, primed, false, std::iter::once(unfold).chain(actions).collect())?;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        // Every step of these is a picture that rays are sent for.
+        cases: std::env::var("OMNI_MONKEY_CASES").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(24).div_ceil(4),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn random_sessions_on_the_land_preserve_them_too(
+        seed in any::<u64>(),
+        history in 4usize..400,
+        primed in 0usize..400,
+        actions in prop::collection::vec(action(), 1..30),
+    ) {
+        let open = Action::Key(KeyCode::Char('o'), KeyModifiers::NONE);
+        session(seed, history, primed, false, std::iter::once(open).chain(actions).collect())?;
     }
 }
 

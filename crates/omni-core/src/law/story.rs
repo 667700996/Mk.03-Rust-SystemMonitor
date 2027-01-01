@@ -10,8 +10,8 @@
 //! tried in turn. What comes out is judged like any past, and only what is broken in the eyes of that judge is a story.
 
 use super::{
-    Builder, Fold, Formula, Judgement, Law, Monitor, Names, Operator, Relation, Span, Tense, Term, Verdict, constant,
-    memory, reach,
+    Builder, Fold, Formula, Judgement, Law, Monitor, Names, Operator, Pace, Relation, Span, Tense, Term, Verdict,
+    constant, memory, reach,
 };
 use alloc::format;
 use alloc::string::String;
@@ -123,7 +123,7 @@ impl Law {
     ///
     /// A stretch shows a break if a [strict judge](Self::strict_monitor) who sees nothing else finds the law broken at
     /// a moment, whatever may have come later, and finds the same after seeing everything. There is no shorter one:
-    /// all that begin before a break are tried.
+    /// all that begin before a break are tried. None reaches across a silence, after which every judge begins anew.
     ///
     /// ```
     /// use omni_core::Law;
@@ -175,6 +175,14 @@ impl Law {
         breaks.retain(|j| about.contains(&(j.index as usize)));
         breaks.sort_unstable_by_key(|j| j.index);
         let broken: Vec<usize> = breaks.iter().map(|j| j.index as usize).collect();
+        // Where the samples after a silence begin, and those without one around a sample end.
+        let mut pace = Pace::default();
+        let silences: Vec<usize> = (0..times.len()).filter(|i| pace.step(times[*i])).collect();
+        let whole = |at: usize| {
+            let next = silences.partition_point(|first| *first <= at);
+            let start = if next == 0 { 0 } else { silences[next - 1] };
+            start..silences.get(next).copied().unwrap_or(times.len())
+        };
         // The worst break that is shown in a stretch and was one in the whole.
         let shown = |samples: Range<usize>, all: bool| {
             let found = past.breaks(&judge, samples.clone(), all);
@@ -194,8 +202,9 @@ impl Law {
             let &b = broken.first()?;
             // Any stretch around the first break will do to begin with: as short as it gets from its end, then from its
             // beginning.
-            let end = first(b + 1, times.len(), &|end| shown(0..end, false).is_some());
-            let start = first(0, b, &|back| shown(b - back..end, false).is_some());
+            let around = whole(b);
+            let end = first(b + 1, around.end, &|end| shown(around.start..end, false).is_some());
+            let start = first(0, b - around.start, &|back| shown(b - back..end, false).is_some());
             let start = b - start;
             let (about, verdict) = shown(start..end, true)?;
             Some(Excerpt { samples: start..end, about, verdict })
@@ -206,10 +215,10 @@ impl Law {
         };
         // To show a break takes so much time before and after it, whatever the readings are.
         let [before, after] = least(&self.formula, true);
-        let ends = |b: usize| if after == 0 { b + 1 } else { times.partition_point(|t| *t <= times[b] + after) + 1 };
+        let ends = |b: usize| ends(times, b, after);
         for start in starts {
             let length = best.samples.len();
-            let end = (start + length).min(times.len());
+            let end = (start + length).min(whole(start).end);
             // If it could be no more than as short as the best one, it has to be worse, and the more is seen of a break
             // the worse it gets.
             let from = broken.partition_point(|b| times[*b] < times[start] + before || *b < start);
@@ -349,8 +358,8 @@ impl Law {
     /// let percent = Nature { low: 0.0, high: 100.0, whole: false, unit: 1.0 };
     /// let law = Law::parse("cpu > 80 for 2s -> cpu < 50 within 3s").unwrap();
     /// let Imagined::Broken(story) = law.imagine(&[percent], 1_000) else { panic!() };
-    /// // Two seconds above 80, and three more not below 50.
-    /// assert_eq!((story.pieces(0), story.about), (vec![(0, 6, 90.0)], 2));
+    /// // Two seconds above 80, three more not below 50, and a sample that shows they are over.
+    /// assert_eq!((story.pieces(0), story.about), (vec![(0, 7, 90.0)], 2));
     /// // And nothing breaks this one.
     /// let law = Law::parse("cpu > 100 -> mem < 20").unwrap();
     /// assert_eq!(law.imagine(&[percent; 2], 1_000), Imagined::Never(1_000));
@@ -363,29 +372,31 @@ impl Law {
     pub fn imagine(&self, nature: &[Nature], pace: u64) -> Imagined {
         assert_eq!(nature.len(), self.signals.len());
         let span = lookback(&self.formula) + reach(&self.formula);
-        // Hours are told in steps of a minute or so.
-        let pace = pace.max(1).max(span.div_ceil(MOST_STEPS)).next_multiple_of(if span > MOST_STEPS * pace {
-            1_000
+        let (asked, pace) = (pace.max(1), pace.max(1));
+        // Hours are told in steps of a minute or so, but none so long that it would be a silence.
+        let pace = if span > MOST_STEPS * pace {
+            pace.max(span.div_ceil(MOST_STEPS).next_multiple_of(1_000).min(LONGEST_STEP))
         } else {
-            1
-        });
+            pace
+        };
         let (back, ahead) = (steps_back(&self.formula, pace), steps_ahead(&self.formula, pace));
         let mut search = Search::new(nature, back + ahead + 1, pace);
         let demand = search.demand(Goal::Holds(&self.formula, false, back), NONE);
         let mut story = None;
-        let found = search.run(demand, |samples| {
-            story = self.tidy(samples, nature, pace);
+        let found = search.run(demand, |samples, order| {
+            story = self.tidy(samples, order, nature, pace);
             story.is_some()
         });
         match (found, story) {
             (_, Some(story)) => Imagined::Broken(story),
-            (Some(false), None) if search.exact => Imagined::Never(pace),
+            // Between longer steps than those that were asked about there might be something.
+            (Some(false), None) if search.exact && pace == asked => Imagined::Never(pace),
             _ => Imagined::Unknown,
         }
     }
 
     /// Takes everything out of a made up story that is not needed to break the law.
-    fn tidy(&self, samples: &[Vec<f64>], nature: &[Nature], pace: u64) -> Option<Story> {
+    fn tidy(&self, samples: &[Vec<f64>], order: &[usize], nature: &[Nature], pace: u64) -> Option<Story> {
         let mut samples = samples.to_vec();
         let judge = self.strict_monitor();
         let times: Vec<u64> = (0..samples.len() as u64).map(|i| i * pace).collect();
@@ -397,7 +408,7 @@ impl Law {
             return None;
         }
         // What does not matter is not told. What does is told with as few changes as will do.
-        for signal in 0..nature.len() {
+        for &signal in order {
             let mut attempt = samples.clone();
             attempt.iter_mut().for_each(|s| s[signal] = f64::NAN);
             if broken(&attempt) {
@@ -456,6 +467,11 @@ impl Law {
     }
 }
 
+/// Where a stretch ends at the earliest that shows `after` milliseconds after sample `b` to be over.
+fn ends(times: &[u64], b: usize, after: u64) -> usize {
+    if after == 0 { b + 1 } else { times.partition_point(|t| *t <= times[b] + after) + 1 }
+}
+
 /// How much time before and after a moment has to be seen, at the very least, to know that a formula does not hold
 /// there, or that it does if it is not `wanted`.
 fn least(formula: &Formula, wanted: bool) -> [u64; 2] {
@@ -475,17 +491,20 @@ fn least(formula: &Formula, wanted: bool) -> [u64; 2] {
                 // The one may lie as far away as the span allows, where less of what surrounds it is needed.
                 (true, true) => [before, after.saturating_sub(*span)],
                 (true, false) => [before.saturating_sub(*span), after],
-                (false, true) => [before + span, after],
-                (false, false) => [before, after + span],
+                // All of the span has to be seen, but the only sample in it may be the moment itself.
+                (false, true) => [before.max(*span), after],
+                (false, false) => [before, after.max(*span)],
             }
         }
     }
 }
 
-/// Most samples in a made up story, but for a few that make up for rounding.
+/// Most samples in a made up story, but for a few that make up for rounding, and unless [`LONGEST_STEP`] asks for more.
 const MOST_STEPS: u64 = 240;
+/// Longest step between two of them, in milliseconds.
+const LONGEST_STEP: u64 = 300_000;
 /// Most demands that are looked at for one story.
-const PATIENCE: usize = 40_000;
+const PATIENCE: usize = 300_000;
 
 /// How far back a formula looks, in milliseconds.
 fn lookback(formula: &Formula) -> u64 {
@@ -652,14 +671,17 @@ impl<'a> Search<'a> {
 
     /// Whether all that is demanded can be, and `good` has nothing to say against it. `None` if that takes too long to
     /// find out.
-    fn run(&mut self, demand: usize, mut good: impl FnMut(&[Vec<f64>]) -> bool) -> Option<bool> {
+    fn run(&mut self, demand: usize, mut good: impl FnMut(&[Vec<f64>], &[usize]) -> bool) -> Option<bool> {
         let (mut now, mut forks) = (demand, Vec::<Fork>::new());
-        for _ in 0..PATIENCE {
+        let mut patience = PATIENCE;
+        while patience > 0 {
+            patience -= 1;
             let mut ways = if now == NONE {
-                if good(&self.tell()) {
+                if good(&self.tell(), &self.by_need()) {
                     return Some(true);
                 }
-                // A demand was taken too lightly.
+                // A demand was taken too lightly. To find that out is a lot of work.
+                patience = patience.saturating_sub(PATIENCE / 30);
                 self.exact = false;
                 Vec::new()
             } else {
@@ -724,7 +746,12 @@ impl<'a> Search<'a> {
                     let rest = self.demand(Goal::Holds(b, wanted, at), then);
                     vec![self.demand(Goal::Holds(a, left, at), rest)]
                 } else {
-                    vec![self.demand(Goal::Holds(a, left, at), then), self.demand(Goal::Holds(b, wanted, at), then)]
+                    // The one that takes less time is tried first.
+                    let time = |formula, wanted: bool| least(formula, !wanted).iter().sum::<u64>();
+                    let a_first = time(a, left) <= time(b, wanted);
+                    let ways =
+                        [self.demand(Goal::Holds(a, left, at), then), self.demand(Goal::Holds(b, wanted, at), then)];
+                    if a_first { ways.into() } else { ways.into_iter().rev().collect() }
                 }
             }
             Formula::Timed(a, tense, span) => {
@@ -881,6 +908,13 @@ impl<'a> Search<'a> {
         values.into_iter().filter(|v| v.is_finite()).collect()
     }
 
+    /// The readings, those of which nothing was demanded first.
+    fn by_need(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.nature.len()).collect();
+        order.sort_by_key(|i| self.changes.iter().filter(|(cell, _)| cell / self.steps == *i).count());
+        order
+    }
+
     /// Values for all readings, with as few changes as their ranges allow.
     fn tell(&self) -> Vec<Vec<f64>> {
         let mut samples = vec![vec![0.0; self.nature.len()]; self.steps];
@@ -948,9 +982,17 @@ mod tests {
         })
     }
 
-    /// The same law about both readings, so that both are always there.
-    fn both(text: &str) -> Law {
-        Law::parse(&format!("a < 1000 and b < 1000 and ({text})")).unwrap()
+    /// A law about some of the readings `a` and `b`, and those of them it needs.
+    fn law_and(text: &str, both: &[f64]) -> (Law, Vec<f64>) {
+        let law = Law::parse(text).unwrap();
+        let place = |signal: &String| usize::from(signal == "b");
+        let values = both.chunks(2).flat_map(|pair| law.signals.iter().map(|s| pair[place(s)])).collect();
+        (law, values)
+    }
+
+    fn made_up(text: &str) -> Imagined {
+        let law = Law::parse(text).unwrap();
+        law.imagine(&vec![PERCENT; law.signals.len()], 1_000)
     }
 
     proptest! {
@@ -959,14 +1001,23 @@ mod tests {
         /// Every stretch there is was tried by hand: none is shorter, and of the same length none is worse.
         #[test]
         fn no_stretch_is_shorter(text in a_law(), (times, values) in a_past()) {
-            let law = both(&text);
-            let past = Past { times: &times, values: &values, width: 2 };
+            let (law, values) = law_and(&text, &values);
+            let past = Past { times: &times, values: &values, width: law.signals.len() };
             let judge = law.strict_monitor();
             let whole: Vec<u64> = past.breaks(&judge, 0..times.len(), true).iter().map(|j| j.index).collect();
+            let [before, after] = least(&law.formula, true);
             let mut best: Option<(usize, f64)> = None;
+            let mut pace = Pace::default();
+            let silent: Vec<bool> = times.iter().map(|time| pace.step(*time)).collect();
             for from in 0..times.len() {
                 for to in from + 1..=times.len() {
+                    if silent[from + 1..to].contains(&true) {
+                        break;
+                    }
                     for j in past.breaks(&judge, from..to, true) {
+                        // What is skipped because it cannot show a break never shows one.
+                        let at = from + j.index as usize;
+                        prop_assert!(times[at] >= times[from] + before && to >= ends(&times, at, after), "{text}");
                         let new = (to - from, j.verdict.margin);
                         if whole.contains(&(from as u64 + j.index)) && best.is_none_or(|b| new.0 < b.0 || new.0 == b.0 && new.1 < b.1) {
                             best = Some(new);
@@ -987,8 +1038,8 @@ mod tests {
         /// What a stretch shows without a silence in it was so in the whole.
         #[test]
         fn a_part_shows_nothing_that_the_whole_denies(text in a_law(), (times, values) in a_past(), cut in any::<(prop::sample::Index, prop::sample::Index)>()) {
-            let law = both(&text);
-            let past = Past { times: &times, values: &values, width: 2 };
+            let (law, values) = law_and(&text, &values);
+            let past = Past { times: &times, values: &values, width: law.signals.len() };
             let (a, b) = (cut.0.index(times.len()), cut.1.index(times.len()));
             let part = Range { start: a.min(b), end: a.max(b) + 1 };
             if times.windows(2).any(|t| t[1] - t[0] >= 5_000) {
@@ -1004,11 +1055,11 @@ mod tests {
         /// If it is said that nothing can break a law, then nothing that anybody comes up with does.
         #[test]
         fn what_cannot_be_broken_is_not(text in a_law(), values in prop::collection::vec(prop::sample::select(vec![0.0, 20.0, 20.5, 50.0, 50.5, 79.0, 80.0, 81.0, 100.0]), 60)) {
-            let law = both(&text);
-            match law.imagine(&[PERCENT; 2], 1_000) {
+            let (law, values) = law_and(&text, &values);
+            match made_up(&text) {
                 Imagined::Never(pace) => {
                     let times: Vec<u64> = (0..30).map(|i| i * pace).collect();
-                    let past = Past { times: &times, values: &values, width: 2 };
+                    let past = Past { times: &times, values: &values, width: law.signals.len() };
                     prop_assert!(past.breaks(&law.strict_monitor(), 0..30, true).is_empty(), "{text}");
                 }
                 Imagined::Broken(story) => {
@@ -1026,6 +1077,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_shortest_stretch_is_that_of_the_break_that_was_asked_about() {
+        let law = Law::parse("a > 80 -> a < 50 within 2s").unwrap();
+        let times: Vec<u64> = (0..20).map(|i| i * 1_000).collect();
+        let values: Vec<f64> = (0..20)
+            .map(|i| {
+                if i < 8 {
+                    99.0
+                } else if i > 10 {
+                    90.0
+                } else {
+                    5.0
+                }
+            })
+            .collect();
+        assert_eq!(law.excerpt(&times, &values).unwrap().samples, 0..4);
+        let later = law.excerpt_about(&times, &values, 10..20).unwrap();
+        assert_eq!((later.samples, later.about), (11..15, 11));
+        assert_eq!(law.excerpt_about(&times, &values, 8..11), None);
+        // Of samples a little more than a second apart, a span of a second holds one.
+        let law = Law::parse("(a < 50 within 1s) within 1s").unwrap();
+        assert_eq!(least(&law.formula, true), [0, 1_000]);
+        assert_eq!(law.excerpt(&[0, 500, 1_000, 1_500, 2_000, 2_500, 3_501, 4_502], &[90.0; 8]).unwrap().samples, 5..7);
+    }
+
+    #[test]
+    fn it_admits_what_it_does_not_know() {
+        // This can be broken, by calm that ends with a leap, but that is not found.
+        assert_eq!(made_up("avg(a, 2500ms) > 20 or a <= 50"), Imagined::Unknown);
+        // Numbers may stand on either side.
+        for text in ["100 - a > 30", "30 < 100 - a", "2 * a < 60", "a / 2 < 30", "0 - a > 0 - 60", "10 + a < 70"] {
+            let Imagined::Broken(story) = made_up(text) else { panic!("{text}") };
+            assert!(story.samples[0][0] >= 60.0, "{text}: {story:?}");
+        }
+        assert_eq!(made_up("100 - a >= 0 and a * 2 <= 200"), Imagined::Never(1_000));
+        // Looked at every 15 seconds nothing breaks this one. Every second something does.
+        assert!(!matches!(made_up("a > 80 -> a > 80 for 10s and b < 101 for 1h"), Imagined::Never(_)));
+    }
+
+    #[test]
+    fn a_story_takes_the_shorter_way_and_no_step_is_a_silence() {
+        let samples = |text: &str| {
+            let Imagined::Broken(story) = made_up(text) else { panic!("{text}") };
+            story.samples.len()
+        };
+        for text in ["b < 50 and avg(a, 1m) < 50", "avg(a, 1m) < 50 and b < 50", "(a < 50 within 10m) and b < 90"] {
+            assert_eq!(samples(text), 1, "{text}");
+        }
+        assert_eq!(samples("(a < 50 within 1h) or b < 90"), 242);
+        // A day in steps of five minutes.
+        assert_eq!(samples("a < 50 within 24h"), 290);
+    }
+
     /// How many laws made at random find their story. With `--nocapture` it says so.
     #[test]
     fn most_laws_that_can_be_broken_get_a_story() {
@@ -1037,7 +1141,7 @@ mod tests {
         let (mut told, mut never, mut unknown) = (0, 0, Vec::new());
         for _ in 0..2_000 {
             let text = a_law().new_tree(&mut runner).unwrap().current();
-            match both(&text).imagine(&[PERCENT; 2], 1_000) {
+            match made_up(&text) {
                 Imagined::Broken(_) => told += 1,
                 Imagined::Never(_) => never += 1,
                 Imagined::Unknown => unknown.push(text),
@@ -1046,7 +1150,7 @@ mod tests {
         // Where nothing was found, could there have been something?
         let mut rng = crate::Pcg32::new(1, 1);
         let missed = unknown.iter().filter(|text| {
-            let (law, times) = (both(text), (0..30).map(|i| i * 1_000).collect::<Vec<u64>>());
+            let (law, times) = (Law::parse(text).unwrap(), (0..30).map(|i| i * 1_000).collect::<Vec<u64>>());
             let judge = law.strict_monitor();
             (0..400).any(|_| {
                 let mut last = [0.0; 2];
@@ -1055,7 +1159,9 @@ mod tests {
                     last = last.map(|v| if rng.next_f64() < 0.4 { (rng.next_f64() * 101.0) as u64 as f64 } else { v });
                     values.extend(last);
                 }
-                !Past { times: &times, values: &values, width: 2 }.breaks(&judge, 0..30, false).is_empty()
+                !Past { times: &times, values: &values, width: law.signals.len() }
+                    .breaks(&judge, 0..30, false)
+                    .is_empty()
             })
         });
         let missed: Vec<&String> = missed.collect();

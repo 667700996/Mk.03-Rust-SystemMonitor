@@ -177,7 +177,7 @@ pub enum Breaking {
     Unknown,
 }
 
-/// Makes up the smallest story that breaks `law` on a machine with so many `cores` that is looked at every `pace`
+/// Makes up a small story that breaks `law` on a machine with so many `cores` that is looked at every `pace`
 /// milliseconds.
 #[must_use]
 pub fn imagine(law: &Law, cores: usize, pace: u64) -> Breaking {
@@ -344,19 +344,19 @@ pub fn strip(law: &Law, s: &Snapshot) -> Snapshot {
             s.max_temperature().map(|celsius| SensorSample { label: "hottest".into(), celsius }).into_iter().collect();
     }
     let masks = Masks { readings: &readings };
-    let asked = |facet: Facet| readings.iter().any(|r| matches!(r, Reading::Program { facet: f, .. } if *f == facet));
-    let (cpu, memory) = (asked(Facet::Cpu), asked(Facet::Memory));
+    let asked = |who: &str, facet: Facet| {
+        readings.iter().any(|r| r.names(who) && matches!(r, Reading::Program { facet: f, .. } if *f == facet))
+    };
     for p in &s.processes {
         // How many there are is told by as many without a name.
         let name = masks.of(&p.name).or_else(|| speaks(&Reading::Processes).then(|| "·".into()));
         let Some(name) = name else { continue };
-        let named = &*name != "·";
         out.processes.push(ProcessSample {
             pid: out.processes.len() as u32 + 1,
             parent: None,
             name,
-            cpu: if cpu && named { p.cpu } else { 0.0 },
-            memory: if memory && named { p.memory } else { 0 },
+            cpu: if asked(&p.name, Facet::Cpu) { p.cpu } else { 0.0 },
+            memory: if asked(&p.name, Facet::Memory) { p.memory } else { 0 },
             start_time: 0,
             state: ProcState::Unknown,
         });
@@ -494,6 +494,19 @@ mod tests {
                 assert!(!text_of.contains(name), "{text} gives {name} away");
             }
             assert!(cut.iter().flat_map(|s| &s.processes).all(|p| p.start_time == 0 && p.parent.is_none()));
+        }
+    }
+
+    /// Of a program that the law names no more is told than what the law asks about it.
+    #[test]
+    fn what_is_asked_about_one_is_not_told_of_another() {
+        let law = laws::read("firefox < 0.001 or gnome-shell.mem < 1KB or \"post*.count\" < 1").unwrap();
+        for s in past(5) {
+            for p in strip(&law, &s).processes {
+                let told = (p.cpu > 0.0, p.memory > 0);
+                assert!(if &*p.name == "firefox" { !told.1 } else { !told.0 }, "{p:?}");
+                assert!(&*p.name == "gnome-shell" || !told.1, "{p:?}");
+            }
         }
     }
 

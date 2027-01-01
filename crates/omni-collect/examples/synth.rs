@@ -1,7 +1,7 @@
 //! Writes a synthetic session to a `.omni` file, without a terminal.
 //!
 //! ```text
-//! cargo run -p omni-collect --example synth -- session.omni 600 [seed [version]]
+//! cargo run -p omni-collect --example synth -- session.omni 600 [seed [version [chores]]]
 //! omni --replay session.omni --speed 10
 //! ```
 
@@ -16,9 +16,13 @@ fn main() -> std::io::Result<()> {
     let frames: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(600);
     let seed: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(42);
 
+    let version = args.next();
     let mut source = SyntheticSource::new(seed);
+    if args.next().as_deref() == Some("chores") {
+        source = source.with_chores();
+    }
     let file = BufWriter::new(File::create(&path)?);
-    let mut writer = match args.next().as_deref() {
+    let mut writer = match version.as_deref() {
         Some("1") => RecordingWriter::first_version(file, source.host())?,
         _ => RecordingWriter::new(file, source.host())?,
     };

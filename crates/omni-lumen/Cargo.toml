@@ -1,0 +1,33 @@
+[package]
+name = "omni-lumen"
+description = "Light for terminals: scenes traced in memory and fitted into character cells as exactly as cells allow."
+keywords = ["no-std", "terminal", "raytracing", "graphics"]
+categories = ["no-std", "algorithms"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[package.metadata.omni]
+layer = 2
+
+[dependencies]
+omni-core.workspace = true
+omni-maths.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "cells"
+harness = false
+
+[[bench]]
+name = "land"
+harness = false
+
+[lints]
+workspace = true

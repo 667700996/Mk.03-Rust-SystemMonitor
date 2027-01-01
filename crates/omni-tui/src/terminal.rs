@@ -8,9 +8,10 @@
 //! chained panic hook, since ratatui's own hook does not know about mouse
 //! capture).
 
-use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
-use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+use ratatui::crossterm::{execute, queue};
+use ratatui::{DefaultTerminal, Frame};
 use std::io;
 use std::mem::ManuallyDrop;
 use std::panic;
@@ -39,6 +40,15 @@ impl TerminalGuard {
     pub fn terminal(&mut self) -> &mut DefaultTerminal {
         &mut self.terminal
     }
+}
+
+/// Draws a frame that is shown as a whole: a terminal that knows how holds the picture until all of it is there, and no
+/// other minds being asked.
+pub fn draw(terminal: &mut DefaultTerminal, view: impl FnOnce(&mut Frame<'_>)) -> io::Result<()> {
+    queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    let drawn = terminal.draw(view).map(|_| ());
+    let shown = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
+    drawn.and(shown)
 }
 
 impl Drop for TerminalGuard {

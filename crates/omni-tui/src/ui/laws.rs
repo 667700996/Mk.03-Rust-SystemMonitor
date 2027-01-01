@@ -161,9 +161,21 @@ pub(super) const NOTES: [&str; 4] = [
     "laws    drop 1  repeals law 1 · keep 1  lays down an unwritten one (u)",
 ];
 
-/// The line a law is written on, with what it would have meant for the past.
-pub(super) fn draw_law_prompt(buf: &mut Buffer, area: Rect, theme: &Theme, prompt: &LawPrompt, notes: &[&str]) {
-    let r = centered(area, 78, 19);
+/// The line a law is written on, with what it would have meant for the past. Over the land it is only as high as it has
+/// to be, at the lower edge: the water there says the rest.
+pub(super) fn draw_law_prompt(
+    buf: &mut Buffer,
+    area: Rect,
+    theme: &Theme,
+    prompt: &LawPrompt,
+    notes: &[&str],
+    on_land: bool,
+) {
+    let mut r = centered(area, 78, if on_land { 6 } else { 19 });
+    if on_land {
+        // Above the line that says how high the water stands, and the keys.
+        r.y = area.bottom().saturating_sub(r.height + 2).max(area.y);
+    }
     Clear.render(r, buf);
     let rest = vec![Span::styled("— what must always be true?", style(theme.text_dim))];
     let inner = panel(buf, r, theme, title("LAW", theme.accent, rest), None);
@@ -180,6 +192,9 @@ pub(super) fn draw_law_prompt(buf: &mut Buffer, area: Rect, theme: &Theme, promp
     if let Some(reading) = &prompt.reading {
         let end = put(buf, x + 2, inner.y + 3, "read as ", width.saturating_sub(2), style(theme.muted));
         put(buf, end, inner.y + 3, reading, (inner.right() - 1).saturating_sub(end), style(theme.text_dim));
+    }
+    if on_land {
+        return;
     }
     let mut below = Rect { x, y: inner.y + 5, width, height: inner.height.saturating_sub(5) };
     if let Some(breaking) = &prompt.breaking {

@@ -156,8 +156,8 @@ impl<T> Ring<T> {
     }
 
     /// The two contiguous halves, oldest first.
-    #[must_use]
-    pub fn as_slices(&self) -> (&[T], &[T]) {
+    #[cfg(test)]
+    fn as_slices(&self) -> (&[T], &[T]) {
         let (newer, older) = self.buf.split_at(self.head);
         (older, newer)
     }

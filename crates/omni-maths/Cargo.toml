@@ -1,0 +1,28 @@
+[package]
+name = "omni-maths"
+description = "The numerical ground under omni: `no_std`, no dependencies, every result checked against a second way."
+keywords = ["no-std", "numerics", "linear-algebra"]
+categories = ["no-std", "algorithms"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[package.metadata.omni]
+layer = 1
+
+[dependencies]
+omni-core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "real"
+harness = false
+
+[lints]
+workspace = true

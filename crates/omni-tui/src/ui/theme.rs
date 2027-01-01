@@ -207,6 +207,16 @@ impl Theme {
         Oklab { l, a: chroma * angle.cos(), b: chroma * angle.sin() }.into()
     }
 
+    /// A colour for lines and shapes that are told apart by number only: all as light as each other, beginning with that of
+    /// the accent, and each hue as far from the ones before as the golden angle can take it.
+    #[must_use]
+    pub fn hue(&self, n: usize) -> Rgb {
+        let first = Oklab::from(self.accent);
+        let (l, chroma) = if self.is_light() { (0.55, 0.13) } else { (0.78, 0.125) };
+        let angle = first.b.atan2(first.a) + (n as f64 * 137.507_764).to_radians();
+        Oklab { l, a: chroma * angle.cos(), b: chroma * angle.sin() }.into()
+    }
+
     /// Looks a built-in theme up by (case-insensitive) name.
     #[must_use]
     pub fn by_name(name: &str) -> Option<Self> {
@@ -424,10 +434,26 @@ fn disarm(buf: &mut Buffer) {
     }
 }
 
+/// The levels of the 6×6×6 cube of xterm.
+const LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
+
+/// What xterm shows for a number of its cube or its greys. The first 16 are up to the terminal.
+#[must_use]
+pub fn from_ansi256(index: u8) -> Option<Rgb> {
+    let level = |part: u8| LEVELS[usize::from(part % 6)] as u8;
+    match index {
+        0..=15 => None,
+        16..=231 => Some(Rgb(level((index - 16) / 36), level((index - 16) / 6), level(index - 16))),
+        _ => {
+            let grey = 8 + 10 * (index - 232);
+            Some(Rgb(grey, grey, grey))
+        }
+    }
+}
+
 /// Nearest xterm-256 colour: the better of the 6×6×6 cube and the 24-step grey ramp.
 #[must_use]
 pub fn to_ansi256(Rgb(r, g, b): Rgb) -> u8 {
-    const LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
     let nearest_level = |v: u8| -> usize {
         let v = i32::from(v);
         (0..6).min_by_key(|&i| (LEVELS[i] - v).abs()).unwrap_or(0)
@@ -461,6 +487,18 @@ mod tests {
         for v in [0x000000, 0xFFFFFF, 0x5EE7FF, 0xFF4D6D, 0x123456, 0x808080] {
             let c = Rgb::hex(v);
             assert_eq!(Rgb::from(Oklab::from(c)), c, "{v:06x}");
+        }
+    }
+
+    #[test]
+    fn every_colour_of_xterm_is_the_nearest_to_itself() {
+        assert_eq!(
+            (from_ansi256(15), from_ansi256(16), from_ansi256(231)),
+            (None, Some(Rgb(0, 0, 0)), Some(Rgb(255, 255, 255)))
+        );
+        for i in 16..=255 {
+            let colour = from_ansi256(i).unwrap();
+            assert_eq!(from_ansi256(to_ansi256(colour)), Some(colour), "{i}");
         }
     }
 

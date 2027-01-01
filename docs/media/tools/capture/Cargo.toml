@@ -12,5 +12,6 @@ publish = false
 [dependencies]
 omni-core = { path = "../../../../crates/omni-core" }
 omni-collect = { path = "../../../../crates/omni-collect" }
+omni-lumen = { path = "../../../../crates/omni-lumen" }
 omni-tui = { path = "../../../../crates/omni-tui" }
 ratatui = "=0.29.0"

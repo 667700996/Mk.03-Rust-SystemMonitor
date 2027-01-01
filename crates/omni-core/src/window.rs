@@ -97,9 +97,8 @@ impl<const MAX: bool> SlidingExtremum<MAX> {
     }
 
     /// Number of candidate values currently retained (≤ window size).
-    #[inline]
-    #[must_use]
-    pub fn candidates(&self) -> usize {
+    #[cfg(test)]
+    fn candidates(&self) -> usize {
         self.deque.len()
     }
 

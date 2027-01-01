@@ -1,9 +1,12 @@
 //! Command-line interface.
 
 use crate::app::laws;
+use crate::verbs::{self, Line};
 use clap::{Parser, ValueEnum};
 use omni_collect::Machine;
 use omni_collect::replay::Moment;
+use omni_lumen::cells::Family;
+use std::io::Write;
 use std::path::PathBuf;
 
 /// A real-time system observatory for the terminal.
@@ -14,7 +17,7 @@ use std::path::PathBuf;
 /// session recording.
 #[derive(Debug, Parser)]
 #[allow(clippy::struct_excessive_bools)] // every flag is its own
-#[command(name = "omni", version, about, long_about = None, after_help = AFTER_HELP)]
+#[command(name = "omni", version, about, long_about = None, after_help = format!("{}\n{EXAMPLES}", verbs::list()))]
 pub struct Cli {
     /// Sampling interval in milliseconds.
     #[arg(short, long, default_value_t = 1000, value_parser = clap::value_parser!(u64).range(100..=60_000))]
@@ -106,6 +109,26 @@ pub struct Cli {
     #[arg(short, long, default_value = "nebula", value_parser = ["nebula", "aurora", "ember", "paper"])]
     pub theme: String,
 
+    /// Begin with the past as land: each row as long as a turn of the machine's rhythm (the o key).
+    #[arg(long)]
+    pub overlook: bool,
+
+    /// Begin with the hidden clocks: whatever comes back at regular times, and when it does next (the b key).
+    #[arg(long, conflicts_with = "overlook")]
+    pub beats: bool,
+
+    /// For --overlook: let the sea around the land stand at the number of this law, the first one being 1 (the s key).
+    #[arg(long, value_name = "LAW", requires = "overlook", value_parser = clap::value_parser!(u16).range(1..))]
+    pub sea: Option<u16>,
+
+    /// The characters that pictures are made of; `auto` takes the finest that the terminal is known to draw.
+    #[arg(long, value_enum, default_value_t = CellMode::Auto)]
+    pub cells: CellMode,
+
+    /// Move nothing on the screen but what has happened: the eye goes at once where it is sent.
+    #[arg(long)]
+    pub still: bool,
+
     /// Start in process-tree view.
     #[arg(long)]
     pub tree: bool,
@@ -146,6 +169,11 @@ pub struct Cli {
     #[arg(long, value_name = "FILE",
           conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "mine", "machine", "pipe", "without"])]
     pub atlas: Option<PathBuf>,
+
+    /// Print what comes back at regular times in a .omni recording, by what kind of clock and when next, and exit.
+    #[arg(long, value_name = "FILE",
+          conflicts_with_all = ["replay", "record", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "machine", "pipe", "without"])]
+    pub hear: Option<PathBuf>,
 
     /// Do a job in the lulls of the machine: run COMMAND, which takes so long (20m, 1h30m), while others need little, and
     /// pause it while they need much. Together with --demo or --replay the job is only imagined.
@@ -190,7 +218,7 @@ pub struct Cli {
           conflicts_with_all = ["demo", "replay", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "laws", "machine", "pipe", "without", "attempt", "against", "lull"])]
     pub excerpt: Option<PathBuf>,
 
-    /// Print the smallest story that would break this law, or that nothing can, and exit. With --record the story goes
+    /// Print a small story that would break this law, or that nothing can, and exit. With --record the story goes
     /// into a recording.
     #[arg(long, value_name = "LAW", value_parser = laws::law_text,
           conflicts_with_all = ["demo", "replay", "export_svg", "inspect", "backtest", "check", "contents", "atlas", "mine", "repack", "law", "laws", "machine", "pipe", "without", "attempt", "against", "lull", "excerpt"])]
@@ -199,6 +227,43 @@ pub struct Cli {
     /// Score the forecasts against a .omni recording, next to simpler ones, and exit.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["replay", "record", "export_svg", "inspect"])]
     pub backtest: Option<PathBuf>,
+}
+
+/// The characters that pictures are made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CellMode {
+    /// Detect from the environment.
+    Auto,
+    /// Two parts to a character: every terminal has them.
+    Half,
+    /// Four parts.
+    Quadrant,
+    /// Six parts: Unicode 13.
+    Sextant,
+    /// Eight parts: Unicode 16.
+    Octant,
+    /// Eight dots.
+    Braille,
+    /// Letters and signs of ASCII.
+    Letters,
+}
+
+impl CellMode {
+    /// The family that is meant, on a terminal that says this of itself. Whoever draws these characters itself has them
+    /// whatever the font is; elsewhere quarters are the finest that can be relied on.
+    #[must_use]
+    pub fn family(self, term: &str, program: &str) -> Family {
+        let draws = |name: &str| term.contains(name) || program.to_ascii_lowercase().contains(name);
+        match self {
+            Self::Auto if ["kitty", "ghostty", "wezterm", "foot"].into_iter().any(draws) => Family::Sextant,
+            Self::Auto | Self::Quadrant => Family::Quadrant,
+            Self::Half => Family::Half,
+            Self::Sextant => Family::Sextant,
+            Self::Octant => Family::Octant,
+            Self::Braille => Family::Braille,
+            Self::Letters => Family::Letters,
+        }
+    }
 }
 
 /// Colour depth selection.
@@ -211,41 +276,37 @@ pub enum ColorMode {
     /// The xterm 256-colour palette.
     #[value(name = "256")]
     Ansi256,
+    /// No colour at all, as with `NO_COLOR`.
+    None,
 }
 
-const AFTER_HELP: &str = "\
+impl Cli {
+    /// Reads the command line, in verbs or in flags, or ends the program with what there is to say about it.
+    #[must_use]
+    pub fn from_line() -> Self {
+        match verbs::read(std::env::args_os().collect()) {
+            Ok(Line::Flags(flags)) => Self::parse_from(flags),
+            Ok(Line::Page(page)) => {
+                // Whoever has closed the other end has read enough.
+                _ = std::io::stdout().write_all(page.as_bytes());
+                std::process::exit(0)
+            }
+            Err(why) => {
+                eprintln!("error: {why}");
+                std::process::exit(2)
+            }
+        }
+    }
+}
+
+const EXAMPLES: &str = "\
 Examples:
   omni                                  observe this machine
-  omni --demo                           a deterministic synthetic workstation
   omni -r today.omni                    observe and record
-  omni --replay today.omni --speed 4    play it back at 4x
-  omni --replay today.omni --at 14:30   begin there, with the past before it
-  omni --replay new.omni --against old.omni
-                                        what is different this time?
-  omni --inspect today.omni             summarise a recording
-  omni --contents today.omni            what was the machine doing, and when?
-  omni --atlas today.omni               which programs move together?
-  omni --repack old.omni -r new.omni    the same recording, many times smaller
-  omni --backtest today.omni            how good would the forecasts have been?
   omni -l 'cpu > 90 -> cpu < 60 within 30s'
                                         hold this machine to a law
-  omni --check today.omni -l 'mem < 85' was it kept? (exit status 0 or 1)
-  omni --check today.omni -l 'mem < 85' --without chrome
-                                        and would it have been without that?
-  omni --excerpt bad.omni -l 'cpu < 90' -r proof.omni
-                                        the few samples that show it, and nothing else
-  omni --imagine 'cpu > 80 -> cpu < 50 within 1m'
-                                        what would it take to break this?
-  omni --mine good.omni > laws.txt      which laws did it keep, though nobody wrote them?
-  omni --check new.omni --laws laws.txt and does the next one?
-  omni --mine good.omni -l 'cpu > 80 -> cpu < 50 within ?'
-                                        how long did that take at most?
-  omni --try postgres                   what does it cause? pause it at random and see
-  omni -m web1 -m db=me@10.0.0.7 -m .   several machines on one time axis, over ssh
   omni -m web1 -m db1 -l 'cpu@web1 > 80 -> cpu@db1 > 50 within 5s'
                                         a law between two of them
-  omni -m a=demo:1 -m b=demo:2+4        the same with fictional machines
-  omni --demo --export-svg shot.svg     render a frame to SVG
 
 Press ? inside omni for every key binding.";
 

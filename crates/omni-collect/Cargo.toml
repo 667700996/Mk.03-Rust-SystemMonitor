@@ -10,6 +10,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[package.metadata.omni]
+layer = 3
+
 [dependencies]
 omni-core.workspace = true
 crossbeam-channel.workspace = true

@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 3dd28636886965ab2a3da82c697b68eba581031df8f94a6206e9b0152ce65fcb # shrinks to text = "((((b < 20) within 1s)) and (((a > 50) in last 1s)))", (times, values) = ([900, 1901], [10.0, 20.0, 10.0, 10.0])
+cc 13643c297e9e58f15db0126413250546b690c09ef66bb9a920424d2445d218ea # shrinks to text = "((avg(a, 1s) > 20) in last 1s)", (times, values) = ([1001, 2002], [10.0, 10.0, 10.0, 10.0])
+cc 887446a0967581ffb2a1fa89f92e6d2e27679168caa9112135ebdb4256495bb2 # shrinks to text = "((((a > 20) in last 2500ms)) for next 2500ms)", (times, values) = ([900, 1800, 2700, 12700, 13600, 14500, 15400, 16300], [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0])

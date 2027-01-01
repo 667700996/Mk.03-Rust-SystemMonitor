@@ -5,18 +5,23 @@ use crate::app::LawPrompt;
 use crate::app::chapters::Book;
 use crate::app::laws::Standing;
 use crate::app::lull::{Errand, Habits, Lull, News};
+use crate::app::overlook::{Overlook, Reading};
 use crate::app::reference::Reference;
 use crate::app::reference::tests::two_runs;
 use crate::app::without::{Program, Without};
 use crate::app::{Config, KillTarget};
 use omni_collect::{HostInfo, ProcessKey, Snapshot, Source, SyntheticSource};
+use omni_lumen::light::{Light, from_srgb, oklab};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::style::Color;
 
 fn demo_model(frames: usize) -> Model {
-    let mut source = SyntheticSource::new(42);
+    model_of(SyntheticSource::new(42), frames)
+}
+
+fn model_of(mut source: SyntheticSource, frames: usize) -> Model {
     let mut model = Model::new(source.host().clone(), source.kind(), &Config { theme_count: 4, ..Config::default() });
     for _ in 0..frames {
         model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
@@ -713,7 +718,7 @@ fn laws_have_a_lane_under_the_chart_and_say_why_they_are_broken() {
         answer: "why not".into(),
         reading: Some("another".into()),
         ready: true,
-        breaking: None,
+        ..LawPrompt::default()
     });
     for (w, h) in [(60, 16), (100, 30), (164, 50)] {
         let screen = render(&model, w, h, &mut ViewState::default());
@@ -917,6 +922,7 @@ fn help_is_always_offered_and_small_screens_show_every_key() {
         assert!(screen.contains("law / last break") && screen.contains("put away / quit"), "{screen}");
         let narrow = render(&model, 60, h, &mut ViewState::default());
         assert!(narrow.contains(" similar moment ") && narrow.contains(" law / last break│"), "{narrow}");
+        assert!(screen.contains(":  1…9  y    law / last break / why"), "{screen}");
         assert!(!narrow.contains("(TERM"), "no half words\n{narrow}");
         assert_eq!(screen.contains("Under the hood"), notes, "{h}\n{screen}");
     }
@@ -1233,11 +1239,11 @@ fn a_click_leads_to_a_machine_and_a_click_on_a_chart_to_a_moment() {
     let Some(Signal::Seek(round)) = state.hit_test_all(click(chart.right() - 11, chart.y)) else { panic!() };
     assert_eq!(round, 119 - 20);
     let (card, i) = state.hit.machines[1];
-    let chosen = |state: &ViewState| state.hit_test_all(click(card.right() - 5, card.y + 1)).unwrap();
-    assert!(matches!(chosen(&state), Signal::Choose(1)) && i == 1);
-    sky.update(chosen(&state));
+    let chosen = |state: &mut ViewState| state.hit_test_all(click(card.right() - 5, card.y + 1)).unwrap();
+    assert!(matches!(chosen(&mut state), Signal::Choose(1)) && i == 1);
+    sky.update(chosen(&mut state));
     assert_eq!((sky.selected, sky.focus), (1, None));
-    sky.update(chosen(&state));
+    sky.update(chosen(&mut state));
     assert_eq!(sky.focus, Some(1));
     // Seen from close by it still says who it is, and how to get back.
     let screen = render_all(&sky, 120, 36, &mut state);
@@ -1765,6 +1771,9 @@ fn a_break_is_explained_by_the_fewest_samples() {
         assert!(screen.contains("WHY law 1 was broken") && screen.contains("5 samples show it"), "{screen}");
         assert!(screen.contains("cpu  99% for 4s") && screen.contains("broken here"), "{screen}");
     }
+    // Without room for a picture it is said in words.
+    let screen = render(&model, 60, 16, &mut ViewState::default());
+    assert!(screen.contains("cpu > 80 ->") && screen.contains("5 samples show it"), "{screen}");
     // Asked about the time before, it is the break before.
     key(&mut model, KeyCode::Char('y'));
     assert_eq!(model.side(), Side::Inspector);
@@ -1777,4 +1786,1095 @@ fn a_break_is_explained_by_the_fewest_samples() {
     key(&mut model, KeyCode::Char('y'));
     key(&mut model, KeyCode::Char('y'));
     assert_eq!(model.flash.as_ref().unwrap().text, "no law was broken up to here");
+}
+
+#[test]
+fn a_story_in_plain_text_keeps_its_arrow_and_its_letters() {
+    use crate::app::story::{Breaking, imagine};
+    let told = |text: &str| {
+        let law = crate::app::laws::read(text).unwrap();
+        let Breaking::So(scene) = imagine(&law, 8, 1_000) else { panic!("{text}") };
+        story::plain(&scene, 74)
+    };
+    let text = told("avg(cpu, 1m) < 50");
+    assert!(text.contains("broken here ▲\n") || text.contains("broken here ▲  1m 00s"), "{text}");
+    assert!(told("한글 < 5").contains("한글  "));
+}
+
+/// The demo, far enough on for its rhythm to show, with its past as land.
+fn landscape() -> Model {
+    let mut model = demo_model(1_500);
+    model.update(Msg::Key(KeyCode::Char('o').into()));
+    model
+}
+
+/// The light of a colour on the screen, if it is one that no terminal changes.
+fn light(colour: Color) -> Option<Light> {
+    match colour {
+        Color::Rgb(r, g, b) => Some(from_srgb([r, g, b])),
+        Color::Indexed(i) => super::theme::from_ansi256(i).map(|c| from_srgb([c.0, c.1, c.2])),
+        _ => None,
+    }
+}
+
+/// How a part of the screen looks from a distance, where only its mean light is left, in OKLab.
+fn from_afar(buf: &Buffer, family: Family, r: Rect) -> Light {
+    let (wide, high) = family.grid();
+    let mean = |cell: &ratatui::buffer::Cell| {
+        let dots = family.pattern(cell.symbol().chars().next().unwrap_or(' ')).unwrap_or(0).count_ones();
+        let part = f64::from(dots) / (wide * high) as f64;
+        light(cell.bg).unwrap_or(Light::ZERO).towards(light(cell.fg).unwrap_or(Light::ZERO), part)
+    };
+    let cells = r.positions().map(|at| mean(&buf[at]));
+    oklab(cells.fold(Light::ZERO, |sum, light| sum + light) / f64::from(r.area()))
+}
+
+/// Asserts that every letter and digit stands out against what is behind it.
+fn assert_legible(buf: &Buffer, theme: &Theme) {
+    let bright = |c: Color| Some(light(c)?.dot(omni_maths::space::vec3(0.2126, 0.7152, 0.0722)) + 0.05);
+    let faint = [theme.muted.color(), Color::Indexed(super::theme::to_ansi256(theme.muted))];
+    let written = |c: &&ratatui::buffer::Cell| c.symbol().chars().all(|c| c.is_ascii_alphanumeric());
+    for cell in buf.content.iter().filter(written).filter(|cell| !faint.contains(&cell.fg)) {
+        let Some((ink, paper)) = bright(cell.fg).zip(bright(cell.bg)) else { continue };
+        assert!(ink.max(paper) / ink.min(paper) > 3.0, "{} {cell:?}", theme.name);
+    }
+}
+
+#[test]
+fn the_past_is_land_in_every_theme_size_and_depth_and_what_is_written_on_it_can_be_read() {
+    let mut model = landscape();
+    let themes = Theme::all();
+    for (i, (w, h)) in [(200, 60), (120, 36), (80, 24), (60, 16)].into_iter().enumerate() {
+        for theme in &themes {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut state = ViewState::default();
+            terminal.draw(|f| view(f, &model, theme, ColorDepth::TrueColor, &mut state)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("CPU · each row 1m 15s, its own rhythm"), "{w}×{h}\n{screen}");
+            assert!(screen.contains("now "), "{w}×{h}\n{screen}");
+            let shades: std::collections::HashSet<Color> =
+                terminal.backend().buffer().content.iter().map(|c| c.bg).collect();
+            assert!(shades.len() > 100, "{} {w}×{h}: a picture has more than {} shades", theme.name, shades.len());
+            assert_legible(terminal.backend().buffer(), theme);
+        }
+        // With 256 colours, without any, and with letters alone it is still a picture, and only where there is land.
+        for (family, depth) in [
+            (Family::Letters, ColorDepth::Monochrome),
+            (Family::Quadrant, ColorDepth::Monochrome),
+            (Family::Braille, ColorDepth::Ansi256),
+            (Family::Quadrant, ColorDepth::Ansi256),
+        ] {
+            let theme = &themes[i];
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut state = ViewState::with(family);
+            terminal.draw(|f| view(f, &model, theme, depth, &mut state)).unwrap();
+            let buf = terminal.backend().buffer();
+            assert_legible(buf, theme);
+            let on_land = |x: u16, y: u16| state.easel.pick(x, y).is_some();
+            let outside =
+                |x: u16, y: u16| (x.saturating_sub(2)..=x + 2).all(|x| (y - 2..=y + 2).all(|y| !on_land(x, y)));
+            let body: Vec<(u16, u16)> = (3..h - 2).flat_map(|y| (1..w - 1).map(move |x| (x, y))).collect();
+            let drawn = |(x, y): (u16, u16)| !buf[(x, y)].symbol().trim().is_empty();
+            if depth == ColorDepth::Monochrome {
+                let lines = body.iter().filter(|(x, y)| on_land(*x, *y) && drawn((*x, *y))).count();
+                assert!(lines > usize::from(w), "{family:?} {w}×{h}: {lines} cells of lines\n{}", terminal.backend());
+                let written = |y: u16| (0..w).any(|x| buf[(x, y)].symbol().chars().all(|c| c.is_ascii_alphanumeric()));
+                for (x, y) in body.iter().filter(|(x, y)| outside(*x, *y) && !written(*y)) {
+                    assert!(!drawn((*x, *y)), "ink in the sky at {x}, {y}\n{}", terminal.backend());
+                }
+            } else {
+                // From a distance it is the picture that a better terminal shows, only brighter: what is light there is light
+                // here, and what is dark is dark.
+                let mut best = Terminal::new(TestBackend::new(w, h)).unwrap();
+                best.draw(|f| view(f, &model, theme, ColorDepth::TrueColor, &mut ViewState::with(family))).unwrap();
+                let blocks = (3..h - 6).step_by(4).flat_map(|y| (1..w - 9).step_by(8).map(move |x| (x, y)));
+                let pairs: Vec<(f64, f64)> = blocks
+                    .map(|(x, y)| Rect::new(x, y, 8, 4))
+                    .map(|r| (from_afar(buf, family, r).x, from_afar(best.backend().buffer(), family, r).x))
+                    .collect();
+                let mean = |of: fn(&(f64, f64)) -> f64| pairs.iter().map(of).sum::<f64>() / pairs.len() as f64;
+                let (here, there) = (mean(|p| p.0), mean(|p| p.1));
+                let sum = |of: &dyn Fn(f64, f64) -> f64| pairs.iter().map(|p| of(p.0 - here, p.1 - there)).sum::<f64>();
+                let alike = sum(&|a, b| a * b) / (sum(&|a, _| a * a) * sum(&|_, b| b * b)).sqrt();
+                assert!(alike > 0.95, "{} {family:?} {w}×{h}: {alike}", theme.name);
+            }
+        }
+    }
+    // Before there is a past there is no land, and that is said.
+    for (samples, land) in [(1, false), (5, false), (6, true), (9, true), (40, true)] {
+        model = demo_model(samples);
+        model.update(Msg::Key(KeyCode::Char('o').into()));
+        let mut state = ViewState::default();
+        let screen = render(&model, 80, 24, &mut state);
+        assert_eq!(screen.contains(&format!("the land rises with sample 6 · {samples} so far")), !land, "{screen}");
+        let picked =
+            (0..80).flat_map(|x| (2..23).map(move |y| (x, y))).filter(|(x, y)| state.easel.pick(*x, *y).is_some());
+        assert_eq!(picked.count() > 0, land, "{samples} samples");
+        let rows = model.overlook().unwrap().field().map_or(0, |field| field.size.1);
+        // As many rows as there is something in, and no fewer than make land.
+        assert_eq!(rows, if land { samples.div_ceil(model.overlook().unwrap().field().unwrap().fold) } else { 0 });
+        assert_eq!(rows >= 2, land, "{rows} rows are no land");
+        assert_eq!(screen.contains(&format!("{rows} rows, {samples}s ")), land, "{screen}");
+    }
+}
+
+#[test]
+fn a_summit_bears_the_name_of_the_program_that_did_the_most_there() {
+    // Regression: a compiler of twelve processes lost against one busy editor.
+    let used = |p: &omni_collect::ProcessSample, memory: bool| if memory { p.memory as f64 } else { f64::from(p.cpu) };
+    let mut told = std::collections::HashSet::new();
+    for (samples, memory) in [(100, false), (1_500, false), (1_200, true)] {
+        let mut model = demo_model(samples);
+        model.update(Msg::Key(KeyCode::Char('o').into()));
+        if memory {
+            model.update(Msg::Key(KeyCode::Char('m').into()));
+        }
+        let screen = render(&model, 120, 36, &mut ViewState::default());
+        let words: Vec<&str> = screen.lines().skip(1).flat_map(str::split_whitespace).collect();
+        for pair in words.windows(2).filter(|pair| pair[1].len() == 8 && pair[1].matches(':').count() == 2) {
+            let history = (0..samples as u64).filter_map(|seq| model.history.snapshot(seq));
+            let shot = history.into_iter().find(|s| Clock(s.timestamp_ms / 1_000).to_string() == pair[1]).unwrap();
+            let sum = |name: &str| -> f64 {
+                shot.processes.iter().filter(|p| &*p.name == name).map(|p| used(p, memory)).sum()
+            };
+            let most = shot.processes.iter().map(|p| sum(&p.name)).fold(0.0, f64::max);
+            assert!(sum(pair[0]) >= most, "{} at {}, with {} of {most}\n{screen}", pair[0], pair[1], sum(pair[0]));
+            told.insert(pair[0].to_owned());
+        }
+    }
+    assert!(told.contains("rustc"), "{told:?}");
+}
+
+#[test]
+fn a_spike_between_two_heights_is_not_missed_by_its_name() {
+    // Regression: of three samples that are one height, only two were looked at for who did it.
+    const SPIKE: u64 = 1_100;
+    let mut model = demo_model(0);
+    for seq in 0..1_400_u64 {
+        let (name, load) = if seq == SPIKE { ("culprit", 100.0) } else { ("bystander", 20.0) };
+        let process = omni_collect::ProcessSample {
+            pid: 7,
+            parent: None,
+            name: name.into(),
+            cpu: load,
+            memory: 0,
+            start_time: 0,
+            state: omni_collect::ProcState::Running,
+        };
+        let mut snapshot = Snapshot { timestamp_ms: seq * 1_000, processes: vec![process], ..Snapshot::default() };
+        snapshot.cpu.total = load;
+        model.update(Msg::Sample { snapshot: Box::new(snapshot), recording: None });
+    }
+    model.update(Msg::Key(KeyCode::Char('o').into()));
+    let mut steps = std::collections::HashSet::new();
+    for _ in 0..30 {
+        let screen = render(&model, 120, 36, &mut ViewState::default());
+        let land = model.overlook().unwrap().field().unwrap();
+        // Now and then there is no room for its name, but it never bears another one.
+        let near = |seq: u64| screen.contains(&format!("bystander {}", Clock(seq)));
+        assert!(!(SPIKE - 5..=SPIKE + 5).any(near), "{}\n{screen}", land.fold);
+        if screen.contains(&format!("culprit {}", Clock(SPIKE))) {
+            steps.insert(land.step);
+        }
+        "......".chars().for_each(|key| {
+            model.update(Msg::Key(KeyCode::Char(key).into()));
+        });
+    }
+    assert!(steps.contains(&3) && steps.contains(&5), "{steps:?}");
+}
+
+#[test]
+fn the_present_keeps_its_name_while_time_goes_on_and_the_eye_turns() {
+    // Regression: samples that are younger than the land had no place on it, and their label was gone until the next one.
+    let mut source = SyntheticSource::new(42);
+    let mut model = demo_model(0);
+    let mut next = |model: &mut Model| {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+    };
+    (0..1_500).for_each(|_| next(&mut model));
+    model.update(Msg::Key(KeyCode::Char('o').into()));
+    for turning in [false, true] {
+        let keys = if turning { "0>" } else { "zzz" };
+        keys.chars().for_each(|key| {
+            model.update(Msg::Key(KeyCode::Char(key).into()));
+        });
+        let overlook = model.overlook().unwrap();
+        assert!(overlook.moves() == turning && (turning || overlook.field().unwrap().step > 3));
+        for i in 0..8 {
+            next(&mut model);
+            let screen = render(&model, 120, 36, &mut ViewState::default());
+            assert!(screen.contains("now ") && !screen.contains("out of sight"), "{i}\n{screen}");
+        }
+    }
+}
+
+#[test]
+fn it_is_said_where_the_newest_row_lies() {
+    let mut model = landscape();
+    for (keys, told) in
+        [("", "in front"), (">>>>>", "at the left"), (">>>>", "at the back"), (">>>>>>", "at the right")]
+    {
+        for key in keys.chars() {
+            model.update(Msg::Key(KeyCode::Char(key).into()));
+        }
+        model.update(Msg::Frame(9.0));
+        let mut state = ViewState::default();
+        let screen = render(&model, 120, 36, &mut state);
+        assert!(screen.contains(&format!("newest {told}")), "{told}\n{screen}");
+        // Regression: the end of that row lay behind a hill, and all of it was said to be out of sight.
+        let hidden = screen.contains("out of sight");
+        assert!(screen.contains("now ") && (!hidden || told == "at the back"), "{told}\n{screen}");
+    }
+}
+
+#[test]
+fn the_land_has_shades_with_few_colours_and_with_letters_alone() {
+    for theme in Theme::all() {
+        for turns in ["", ">>>", ">>>>>>", "<<<<"] {
+            let mut model = landscape();
+            turns.chars().for_each(|key| {
+                model.update(Msg::Key(KeyCode::Char(key).into()));
+            });
+            model.update(Msg::Frame(9.0));
+            let draw = |depth, family| {
+                let mut state = ViewState::with(family);
+                let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+                terminal.draw(|f| view(f, &model, &theme, depth, &mut state)).unwrap();
+                terminal.backend().buffer().clone()
+            };
+            // Regression: in the light theme nine of ten letters were the same.
+            let letters = draw(ColorDepth::Monochrome, Family::Letters);
+            let mut counts = std::collections::HashMap::new();
+            let inked = letters.content.iter().skip(3 * 120).filter(|cell| cell.symbol() != " ");
+            inked.for_each(|cell| *counts.entry(cell.symbol()).or_insert(0) += 1);
+            let (all, most) = (counts.values().sum::<usize>(), counts.values().copied().max().unwrap());
+            assert!(most * 2 < all && counts.len() > 20, "{} {turns}: {most} of {all}", theme.name);
+        }
+    }
+}
+
+#[test]
+fn the_keys_of_the_land_are_shown_where_they_work() {
+    let mut model = landscape();
+    model.update(Msg::Key(KeyCode::Char('?').into()));
+    for (w, h) in [(120, 36), (60, 16)] {
+        let screen = render(&model, w, h, &mut ViewState::default());
+        for text in ["THE EYE", "TIME IN A ROW", "one turn", "pgup/dn", "the panels"] {
+            assert!(screen.to_lowercase().contains(&text.to_lowercase()), "{text} is not on {w}×{h}\n{screen}");
+        }
+    }
+    model.update(Msg::Key(KeyCode::Esc.into()));
+    model.update(Msg::Key(KeyCode::Char('o').into()));
+    model.update(Msg::Key(KeyCode::Char('?').into()));
+    assert!(render(&model, 60, 16, &mut ViewState::default()).contains("land"));
+}
+
+/// Presses these keys; a line ends with the enter key.
+fn press(model: &mut Model, keys: &str) {
+    for c in keys.chars() {
+        model.update(Msg::Key(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }.into()));
+    }
+    model.update(Msg::Frame(9.0));
+}
+
+#[test]
+fn the_sea_is_a_law_and_says_what_rises_out_of_it() {
+    let mut model = landscape();
+    let dry = render(&model, 120, 36, &mut ViewState::default());
+    press(&mut model, ":cpu < 60");
+    let screen = render(&model, 120, 36, &mut ViewState::default());
+    assert!(!dry.contains("sea at 60"));
+    assert!(screen.contains("sea at 60 % · the law you write, over the last 10m 00s · one island "), "{screen}");
+    assert!(screen.contains(": cpu < 60▏") && screen.contains("held at"), "and the law is still read:\n{screen}");
+    press(&mut model, "\n");
+    for theme in &Theme::all() {
+        for (w, h) in [(60, 16), (80, 24), (120, 36), (164, 50)] {
+            for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256] {
+                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+                terminal.draw(|f| view(f, &model, theme, depth, &mut ViewState::default())).unwrap();
+                assert_legible(terminal.backend().buffer(), theme);
+            }
+            let screen = render(&model, w, h, &mut ViewState::default());
+            let (broken, times) = (model.laws.list()[0].score().1, model.laws.list()[0].times_broken());
+            // However narrow it is, no number goes without the time that it is about.
+            let told = if w < 80 {
+                format!("sea at 60 % · law 1, broken {times}× in the last 10m 00s ")
+            } else {
+                let part = 100.0 * broken as f64 / 600.0;
+                format!("sea at 60 % · law 1, broken {times}×, {part:.1} % of the last 10m 00s · one island ")
+            };
+            assert!(screen.contains(&told), "{told}\n{screen}");
+        }
+    }
+    // Without colours only what is above the water is drawn.
+    let ink = |model: &Model| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        let mut state = ViewState::with(Family::Braille);
+        terminal.draw(|f| view(f, model, &Theme::nebula(), ColorDepth::Monochrome, &mut state)).unwrap();
+        let dots = |cell: &ratatui::buffer::Cell| cell.symbol().chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c));
+        terminal.backend().buffer().content.iter().filter(|cell| dots(cell)).count()
+    };
+    let wet = ink(&model);
+    press(&mut model, "s");
+    assert!(model.overlook().unwrap().tide.is_none() && wet > 50 && wet * 2 < ink(&model), "{wet} characters");
+}
+
+#[test]
+fn each_law_has_its_own_breaks_under_its_own_name() {
+    let mut model = demo_model(0);
+    for law in ["cpu < 60", "mem < 47 or cpu < 1000", "cpu < 0/0", "cpu < 1/0", "cpu < 1", "cpu < 33.333333"] {
+        model.laws.add(omni_core::Law::parse(law).unwrap(), &model.history);
+    }
+    let mut source = SyntheticSource::new(42);
+    for _ in 0..1_500 {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+    }
+    press(&mut model, "o");
+    let told = |model: &Model| {
+        let screen = render(model, 120, 36, &mut ViewState::default());
+        screen
+            .lines()
+            .find_map(|line| Some(line[line.find("sea at ")?..].to_owned()))
+            .filter(|line| line.contains(" % · "))
+    };
+    for (number, level) in [(1, "60"), (2, "1000"), (5, "1"), (6, "33.33")] {
+        press(&mut model, "s");
+        let law = &model.laws.list()[number - 1];
+        let ((tested, broken), times) = (law.score(), law.times_broken());
+        let part = 100.0 * broken as f64 / tested as f64;
+        let score =
+            if broken == 0 { "not broken".to_owned() } else { format!("broken {times}×, {part:.1} % of the time") };
+        let name = format!("sea at {level} % · law {number}, {score} · ");
+        assert!(told(&model).unwrap().starts_with(&name), "{name}: {:?}", told(&model));
+        // Whoever begins to write another one still sees whose breaks these are.
+        let glowing = model.broken();
+        press(&mut model, ":");
+        assert_eq!((model.broken(), told(&model).unwrap().starts_with(&name)), (glowing, true));
+        model.update(Msg::Key(KeyCode::Esc.into()));
+    }
+    press(&mut model, "s");
+    assert_eq!(told(&model), None, "after the last law the sea is gone");
+}
+
+/// How red the pictures of two models are in every cell of the screen, in truecolour.
+fn warmth(models: [&Model; 2]) -> [Vec<f64>; 2] {
+    models.map(|model| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        terminal
+            .draw(|f| view(f, model, &Theme::nebula(), ColorDepth::TrueColor, &mut ViewState::with(Family::Half)))
+            .unwrap();
+        let warm = |colour: Color| light(colour).map_or(0.0, |light| light.x - light.z);
+        terminal.backend().buffer().content.iter().map(|cell| warm(cell.fg) + warm(cell.bg)).collect()
+    })
+}
+
+#[test]
+fn a_law_that_says_nothing_most_of_the_time_is_not_broken_all_of_it() {
+    let told = |law: &str| {
+        let mut model = demo_model(0);
+        model.laws.add(omni_core::Law::parse(law).unwrap(), &model.history);
+        let mut source = SyntheticSource::new(42);
+        for _ in 0..1_500 {
+            model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+        }
+        press(&mut model, "os");
+        let screen = render(&model, 120, 36, &mut ViewState::default());
+        let line = screen.lines().find_map(|line| Some(line[line.find("sea at ")?..].to_owned())).unwrap();
+        (line, model.laws.list()[0].score())
+    };
+    let (line, (tested, broken)) = told("cpu > 80 -> cpu < 50");
+    assert!(tested == broken && tested < 700, "whenever it says something it is broken");
+    assert!(line.contains(&format!("×, {:.1} % of the time · ", 100.0 * broken as f64 / 1_500.0)), "{line}");
+    let (line, _) = told("cpu > 200 -> cpu < 50");
+    assert!(line.starts_with("sea at 200 % · law 1, never tested · no island"), "{line}");
+}
+
+/// What is written at the bottom of the land about the sea.
+fn sea_label(model: &Model, w: u16, h: u16) -> Option<String> {
+    let screen = render(model, w, h, &mut ViewState::default());
+    let label = |line: &str| Some(line[line.find("sea at ")?..].trim_end_matches(['"', ' ']).to_owned());
+    screen.lines().filter_map(label).find(|line| line.contains(" % · "))
+}
+
+/// The land of the demo with laws that were there from the first sample.
+fn land_under(laws: &[&str]) -> Model {
+    let mut model = demo_model(0);
+    for law in laws {
+        model.laws.add(omni_core::Law::parse(law).unwrap(), &model.history);
+    }
+    let mut source = SyntheticSource::new(42);
+    for _ in 0..1_500 {
+        model.update(Msg::Sample { snapshot: Box::new(source.sample().unwrap()), recording: None });
+    }
+    press(&mut model, "o");
+    model
+}
+
+#[test]
+fn however_narrow_it_is_the_label_says_what_its_number_is_about() {
+    let mut old = land_under(&["cpu < 60"]);
+    let mut new = landscape();
+    press(&mut old, "s");
+    press(&mut new, ":cpu < 60\n");
+    for w in 60..=130 {
+        let (old, new) = (sea_label(&old, w, 20).unwrap(), sea_label(&new, w, 20).unwrap());
+        if old.contains('×') {
+            assert!(old.contains("× in all") || old.contains(" % of the time"), "{w}: {old}");
+        }
+        if new.contains('×') {
+            assert!(new.contains("× in the last 10m 00s") || new.contains(" % of the last 10m 00s"), "{w}: {new}");
+        }
+    }
+    assert!(sea_label(&old, 60, 16).unwrap().contains("× in all"));
+}
+
+#[test]
+fn a_law_with_two_numbers_has_two_levels_and_then_none() {
+    let mut model = land_under(&["cpu > 80 -> cpu < 50"]);
+    let levels: Vec<Option<String>> = (0..3)
+        .map(|_| {
+            press(&mut model, "s");
+            sea_label(&model, 120, 36).map(|label| label.split(" % ").next().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(levels, [Some("sea at 80".to_owned()), Some("sea at 50".to_owned()), None]);
+}
+
+#[test]
+fn a_law_with_a_gap_is_about_the_samples_kept_and_nothing_glows_for_it() {
+    let mut model = landscape();
+    press(&mut model, ":cpu < 60\n");
+    let in_force = model.broken();
+    assert!(!in_force.is_empty());
+    press(&mut model, ":cpu < ?");
+    let label = sea_label(&model, 120, 36).unwrap();
+    assert!(label.contains(" · the law you write, over the last 10m 00s · "), "{label}");
+    assert!(model.broken().is_empty(), "the tightest law that was kept was never broken");
+    // Without a text what glows is again what is in force, also where no law holds the water.
+    model.update(Msg::Key(KeyCode::Esc.into()));
+    press(&mut model, "s:cpu < 1000");
+    assert!(model.broken().is_empty());
+    (0.."cpu < 1000".len()).for_each(|_| drop(model.update(Msg::Key(KeyCode::Backspace.into()))));
+    assert_eq!(model.broken(), in_force);
+}
+
+#[test]
+fn the_label_names_the_time_without_breaks_and_writes_every_number_so_that_it_can_be_read() {
+    let told = |law: &str| {
+        let mut model = landscape();
+        press(&mut model, &format!(":{law}\n"));
+        sea_label(&model, 120, 36).unwrap()
+    };
+    let label = told("cpu < 1000");
+    assert!(label.starts_with("sea at 1000 % · law 1, not broken in the last 10m 00s · no island"), "{label}");
+    assert!(told("cpu < 1234567").starts_with("sea at 1.2e6 % · "), "{}", told("cpu < 1234567"));
+    assert!(told("cpu > 0-0.001").starts_with("sea at 0 % · "), "{}", told("cpu > 0-0.001"));
+}
+
+#[test]
+fn what_the_help_says_at_the_end_is_whole_or_not_there() {
+    for keys in ["?", "o?", "b?"] {
+        let mut model = demo_model(600);
+        press(&mut model, keys);
+        let mut seen = 0;
+        for (w, h) in (60..=100).flat_map(|w| [16, 22, 24, 30].map(|h| (w, h))) {
+            let screen = render(&model, w, h, &mut ViewState::default());
+            if !screen.contains("Under the hood") {
+                continue;
+            }
+            seen += 1;
+            let words = match keys {
+                "?" => ["quantiles", "proven", "context-mixing", "gradients."],
+                "o?" => ["character", "Fresnel's", "itself", "file."],
+                _ => ["Kalman's", "inequality", "counted", "100."],
+            };
+            for word in words {
+                assert!(screen.contains(word), "{w}×{h}: {word}\n{screen}");
+            }
+        }
+        assert!(seen > 20, "{keys}: {seen}");
+    }
+}
+
+#[test]
+fn glass_has_a_colour_that_nothing_else_there_has() {
+    use omni_lumen::land::trace::Spot;
+    use omni_maths::space::Vec3;
+    let hue = |light: Light| {
+        let lab = oklab(light);
+        lab.z.atan2(lab.y).to_degrees()
+    };
+    let mut model = landscape();
+    model.update(Msg::Key(KeyCode::Right.into()));
+    let field = model.overlook().unwrap().field().unwrap();
+    let (row, column) = field.place(model.history.latest_seq().unwrap() + 5).unwrap();
+    let spot = Spot { grid: [column, row as f64], height: 1.0, normal: Vec3::UP, wall: false, pixel: [0.3; 3] };
+    for theme in &Theme::all() {
+        let glass = hue(overlook::matter(field, &[], theme)(&spot).glow);
+        for other in [theme.crit, theme.warn] {
+            let apart = (glass - hue(from_srgb([other.0, other.1, other.2]))).rem_euclid(360.0);
+            assert!(apart.min(360.0 - apart) > 60.0, "{}: {apart} degrees from {other:?}", theme.name);
+        }
+    }
+}
+
+#[test]
+fn the_keys_of_the_clocks_can_be_found_there() {
+    let mut model = clockwork(1_500);
+    press(&mut model, "?");
+    for (w, h) in [(60, 16), (80, 24), (120, 36)] {
+        let screen = render(&model, w, h, &mut ViewState::default());
+        for (key, deed) in super::overlay::ON_CLOCKS.keys.into_iter().flatten() {
+            let least = deed.split('|').next().unwrap();
+            let line = screen.lines().find(|line| line.contains(&format!(" {key} ")) && line.contains(least));
+            assert!(deed.is_empty() || line.is_some(), "{key}: {least} is not whole at {w}×{h}\n{screen}");
+        }
+    }
+}
+
+#[test]
+fn the_keys_of_the_land_can_be_found_there() {
+    let mut model = landscape();
+    for (w, h) in [(60, 16), (80, 24), (120, 36), (200, 60)] {
+        press(&mut model, "?");
+        let screen = render(&model, w, h, &mut ViewState::default());
+        for (key, deed) in super::overlay::ON_LAND.keys.into_iter().flatten() {
+            let least = deed.split('|').next().unwrap();
+            let line = screen.lines().find(|line| line.contains(&format!(" {key} ")) && line.contains(least));
+            assert!(deed.is_empty() || line.is_some(), "{key}: {least} is not whole at {w}×{h}\n{screen}");
+        }
+        assert!(["the forecast", "sea at a law", "write a law"].iter().all(|deed| screen.contains(deed)), "{screen}");
+        press(&mut model, "?");
+    }
+    let last = |model: &Model, w: u16| {
+        let screen = render(model, w, 36, &mut ViewState::default());
+        screen.lines().last().unwrap().to_owned()
+    };
+    for ahead in [false, true] {
+        if ahead {
+            model.update(Msg::Key(KeyCode::Right.into()));
+            let screen = render(&model, 120, 36, &mut ViewState::default());
+            assert!(screen.contains(" · expected in front") && !screen.contains("newest"), "{screen}");
+        } else {
+            assert!(render(&model, 120, 36, &mut ViewState::default()).contains(" · newest in front"));
+        }
+        for w in [80, 100, 120] {
+            let line = last(&model, w);
+            assert!(["o panels", "s sea level", "? help"].iter().all(|hint| line.contains(hint)), "{line}");
+            assert!(line.contains(": law") || (ahead && w < 100), "{line}");
+            assert!(line.contains(if ahead { "←→ step" } else { "←→ past/future" }), "{line}");
+        }
+    }
+}
+
+#[test]
+fn what_broke_a_law_is_seen_to_glow_and_nothing_else_is() {
+    let plain = landscape();
+    let mut hot = landscape();
+    hot.laws.add(omni_core::Law::parse("cpu < 60").unwrap(), &hot.history);
+    let mut state = ViewState::default();
+    render(&plain, 120, 36, &mut state);
+    let [cold, warm] = warmth([&plain, &hot]);
+    let broken = hot.broken();
+    let (mut glowing, mut others) = (0, 0);
+    for (x, y) in (2..118u16).flat_map(|x| (4..34u16).map(move |y| (x, y))) {
+        // Where all of a cell and of those around it is of one kind.
+        let around = (0..9u16).map(|i| state.easel.pick(x + i % 3 - 1, y + i / 3 - 1));
+        let Some(around) = around.collect::<Option<Vec<u64>>>() else { continue };
+        let hits = around.iter().filter(|seq| broken.iter().any(|some| some.contains(seq))).count();
+        let i = usize::from(y) * 120 + usize::from(x);
+        if hits == 9 {
+            assert!(warm[i] > cold[i], "{x}, {y} is not warm");
+            glowing += 1;
+        } else if hits == 0
+            && around.iter().all(|seq| broken.iter().all(|some| seq + 3 < some.start || *seq > some.end + 2))
+        {
+            assert!((warm[i] - cold[i]).abs() < 1e-3, "{x}, {y} is warm: {} and {}", warm[i], cold[i]);
+            others += 1;
+        }
+    }
+    assert!(glowing > 50 && others > 200, "{glowing} glow, {others} do not");
+}
+
+#[test]
+fn glass_is_as_bright_as_the_forecast_is_sure_and_no_earth() {
+    use omni_lumen::land::trace::Spot;
+    use omni_maths::space::Vec3;
+    let mut model = landscape();
+    model.update(Msg::Key(KeyCode::Right.into()));
+    let field = model.overlook().unwrap().field().unwrap();
+    let theme = Theme::nebula();
+    let made = overlook::matter(field, &[], &theme);
+    // Seen from the side no line runs from front to back, and all places are alike.
+    let side = Vec3 { x: 1.0, y: 0.0, z: 0.0 };
+    let at = |seq: u64| {
+        let (row, column) = field.place(seq).unwrap();
+        let spot = |high| Spot { grid: [column, row as f64], height: high, normal: side, wall: false, pixel: [0.3; 3] };
+        made(&spot(1.0))
+    };
+    let latest = model.history.latest_seq().unwrap();
+    assert!(at(latest).glow == Light::ZERO && at(latest).part.length() > 0.05, "what has been is earth");
+    let mut brightness: Vec<(u16, f64)> = (1..=60)
+        .map(|ahead| {
+            let band = model.foretold(Reading::Cpu, ahead).unwrap().outer;
+            let glass = at(latest + ahead as u64);
+            assert!(glass.part.length() < 0.05 && glass.glow.length() > 0.0, "{glass:?}");
+            (band.1 - band.0, glass.glow.length())
+        })
+        .collect();
+    brightness.sort_by_key(|(wide, _)| *wide);
+    assert!(brightness[0].0 < brightness[59].0, "they are not all as sure");
+    assert!(brightness.windows(2).all(|two| two[0].1 >= two[1].1 - 1e-12), "{brightness:?}");
+    assert!(brightness[0].1 > 1.05 * brightness[59].1, "{brightness:?}");
+}
+
+#[test]
+fn without_colour_glass_is_dotted_and_the_moment_has_a_mark() {
+    let mut model = landscape();
+    let draw = |model: &Model, family: Family| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+        let mut state = ViewState::with(family);
+        terminal.draw(|f| view(f, model, &Theme::nebula(), ColorDepth::Monochrome, &mut state)).unwrap();
+        (terminal.backend().buffer().clone(), state)
+    };
+    let latest = model.history.latest_seq().unwrap();
+    for family in [Family::Braille, Family::Letters, Family::Half] {
+        model.update(Msg::Seek(latest + 40));
+        let (buf, state) = draw(&model, family);
+        // The mark is where its moment is, on glass as on earth, and dry or under water.
+        let marks = |buf: &Buffer| -> Vec<(u16, u16)> {
+            let all = buf.area.positions().filter(|at| at.y > 0 && buf[*at].symbol() == "◆");
+            all.map(|at| (at.x, at.y)).collect()
+        };
+        assert_eq!(marks(&buf).len(), 1, "{family:?}");
+        // Glass has ink in it, and less than earth.
+        let (mut glass, mut earth) = ((0, 0), (0, 0));
+        for at in buf.area.positions().filter(|at| at.y > 2) {
+            let Some(seq) = state.easel.pick(at.x, at.y) else { continue };
+            let ink = buf[at].symbol() != " ";
+            let kind = if seq > latest { &mut glass } else { &mut earth };
+            *kind = (kind.0 + usize::from(ink), kind.1 + 1);
+        }
+        let part = |(ink, all): (usize, usize)| ink as f64 / all as f64;
+        assert!(glass.0 > 3 && glass.1 > 30, "{family:?}: {glass:?}");
+        if family == Family::Braille {
+            // The dots of what is expected are on every third slanting line, but for cells that show earth as well.
+            let on_line = |future: bool| {
+                let (mut on, mut all) = (0, 0);
+                for at in buf.area.positions().filter(|at| at.y > 2) {
+                    let dots =
+                        (buf[at].symbol().chars().next().unwrap() as u32).checked_sub(0x2800).filter(|d| *d < 256);
+                    let (Some(dots), Some(seq)) = (dots, state.easel.pick(at.x, at.y)) else { continue };
+                    if (seq > latest) == future {
+                        let places = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)];
+                        let set = (0..8).filter(|bit| dots >> bit & 1 == 1).map(|bit| places[bit]);
+                        for (x, y) in set {
+                            on += usize::from((at.x * 2 + x + (at.y - 1) * 4 + y) % 3 == 0);
+                            all += 1;
+                        }
+                    }
+                }
+                on as f64 / f64::from(all)
+            };
+            assert!(on_line(true) > 0.6 && on_line(false) < 0.45, "{} and {}", on_line(true), on_line(false));
+        }
+        if family == Family::Letters {
+            assert!(part(glass) < 0.6 * part(earth), "{family:?}: {glass:?} and {earth:?}");
+        }
+    }
+    // Under water a click finds its way as the light does: the mark then stands where the click was.
+    model.update(Msg::Key(KeyCode::Char(' ').into()));
+    press(&mut model, ":cpu < 40\n");
+    let (mut looked, mut exact, field) = (0, 0, model.overlook().unwrap().field().unwrap().clone());
+    for (x, y) in (8..112u16).step_by(9).flat_map(|x| (8..32u16).step_by(4).map(move |y| (x, y))) {
+        model.update(Msg::Seek(latest));
+        let (_, state) = draw(&model, Family::Braille);
+        let Some(seq) = state.easel.pick(x, y) else { continue };
+        let (row, column) = field.place(seq).unwrap();
+        // Level ground: on a steep side a cell of the screen is much of the land.
+        let near = |c: usize| field.heights.get(row * field.size.0 + c).copied().unwrap_or(0.0);
+        let level = (0..5).map(|i| near((column as usize + i).saturating_sub(2))).all(|h| h < 0.2);
+        model.update(Msg::Seek(seq));
+        if !level || model.shown_seq() != Some(seq) {
+            continue;
+        }
+        let (buf, _) = draw(&model, Family::Braille);
+        let found = buf.area.positions().filter(|at| at.y > 0 && buf[*at].symbol() == "◆").map(|at| (at.x, at.y));
+        for (mark, line) in found {
+            assert!(mark.abs_diff(x) <= 2 && line.abs_diff(y) <= 1, "{x}, {y} leads to {mark}, {line}");
+            looked += 1;
+            exact += usize::from(line == y);
+        }
+    }
+    assert!(looked > 8 && exact * 4 > looked * 3, "{exact} of {looked} moments are where they were clicked");
+}
+
+#[test]
+fn a_height_glows_exactly_if_one_of_its_samples_broke_the_law() {
+    let mut model = demo_model(1_500);
+    for law in ["cpu < 60 for 5s", "mem < 47"] {
+        model.laws.add(omni_core::Law::parse(law).unwrap(), &model.history);
+    }
+    press(&mut model, "o");
+    let field = model.overlook().unwrap().field().unwrap().clone();
+    // By the way every other part of the screen asks: sample by sample.
+    let asked = |laws: &[usize]| -> Vec<bool> {
+        let broken = |seq| {
+            let mut standings = laws.iter().filter_map(|i| model.laws.list()[*i].standing(seq));
+            standings.any(|standing| matches!(standing, Standing::Broken(_)))
+        };
+        let cells = (0..field.size.1).flat_map(|row| (0..field.size.0).map(move |column| (row, column)));
+        cells
+            .map(|(row, column)| field.seq(row, column).is_some_and(|seq| (seq..seq + field.step as u64).any(broken)))
+            .collect()
+    };
+    let (both, first) = (asked(&[0, 1]), asked(&[0]));
+    assert!(both != first && first.contains(&true) && first.contains(&false));
+    assert_eq!(overlook::embers(&field, &model.broken()), both, "all laws, as long as the sea stands for none");
+    press(&mut model, "s");
+    assert_eq!(overlook::embers(&field, &model.broken()), first);
+}
+
+#[test]
+fn the_land_beyond_the_present_is_where_the_forecast_says_and_leads_there() {
+    let mut model = landscape();
+    let mut state = ViewState::default();
+    let event = |kind, column, row| MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE };
+    model.update(Msg::Key(KeyCode::Right.into()));
+    model.update(Msg::Frame(9.0));
+    let screen = render(&model, 120, 36, &mut state);
+    let band = *model.foretold(Reading::Cpu, 1).unwrap();
+    let percent = |hundredths: u16| f64::from(hundredths) / 100.0;
+    let (low, high) = (percent(band.outer.0), percent(band.outer.1));
+    let told = format!("in 1s {:.0} % expected, {low:.0} to {high:.0}", percent(band.median));
+    assert!(screen.contains(&told), "{told}\n{screen}");
+    let latest = model.history.latest_seq().unwrap();
+    let mut beyond = std::collections::BTreeSet::new();
+    for (x, y) in (0..120).flat_map(|x| (2..35).map(move |y| (x, y))) {
+        assert!(state.hit_test(event(MouseEventKind::Down(MouseButton::Left), x, y)).is_none());
+        let clicked = state.hit_test(event(MouseEventKind::Up(MouseButton::Left), x, y));
+        beyond.extend(match clicked {
+            Some(Msg::Seek(seq)) if seq > latest => Some(seq - latest),
+            _ => None,
+        });
+    }
+    assert!(beyond.len() > 30 && *beyond.last().unwrap() <= 60, "{beyond:?}");
+    for ahead in beyond {
+        model.update(Msg::Seek(latest + ahead));
+        assert_eq!(model.ahead() as u64, ahead);
+        let screen = render(&model, 120, 36, &mut state);
+        assert!(screen.contains(&format!("in {} ", Uptime(ahead))), "{ahead}\n{screen}");
+        assert!(!screen.contains("out of sight"), "{ahead}\n{screen}");
+    }
+    // Nothing is said about what nobody foretells.
+    press(&mut model, "n");
+    let screen = render(&model, 120, 36, &mut state);
+    assert!(screen.contains("nobody knows"), "{screen}");
+}
+
+#[test]
+fn a_click_on_the_land_leads_to_the_moment_that_lies_there_and_a_drag_turns_it() {
+    let mut model = landscape();
+    let mut state = ViewState::default();
+    render(&model, 120, 36, &mut state);
+    let event = |kind, column, row| MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE };
+    let (down, up) = (MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left));
+    let field = model.overlook().unwrap().field().unwrap().clone();
+    let label = |there: &Model| {
+        let screen = render(there, 120, 36, &mut ViewState::default());
+        let time = Clock(there.shown().unwrap().timestamp_ms / 1_000).to_string();
+        // The summits have times as well, but only here the value comes after it.
+        let found = screen.lines().skip(1).enumerate().find_map(|(row, line)| {
+            let (before, after) = line.split_once(&format!("{time} "))?;
+            let valued = after.chars().take(5).any(|c| c == '%');
+            valued.then(|| (before.chars().count(), row + 1, after.contains("out of sight")))
+        });
+        found.unwrap_or_else(|| panic!("{time} is not on\n{screen}"))
+    };
+    let (mut hits, mut looked, mut there) = (0, 0, landscape());
+    for (x, y) in (2..118).step_by(9).flat_map(|x| (3..34).step_by(3).map(move |y| (x, y))) {
+        assert!(state.hit_test(event(down, x, y)).is_none(), "nothing happens until the button is let go");
+        let Some(Msg::Seek(seq)) = state.hit_test(event(up, x, y)) else { continue };
+        hits += 1;
+        assert!(field.place(seq).is_some());
+        // Where the moment is drawn is where it was clicked, give or take the size of a sample.
+        there.update(Msg::Seek(seq));
+        // Far back only one moment of a few is kept whole, and that is the one that is shown.
+        let shown = there.shown_seq().unwrap();
+        assert!(shown.abs_diff(seq) < 32, "{shown} for {seq}");
+        // Regression: it could lie behind a hill, and whoever had clicked was told that there was nothing to see.
+        let (column, row, hidden) = label(&there);
+        assert!(!hidden, "{x}, {y}: {shown} for {seq}");
+        if shown == seq {
+            // Of a steep side the sample is at the upper edge, and the label is a little above the sample.
+            let (beside, above) = (column.abs_diff(usize::from(x)), i32::from(y) - row as i32);
+            assert!(beside < 14 && (-3..12).contains(&above), "{x}, {y}: {beside}, {above}");
+            looked += 1;
+        }
+    }
+    assert!(looked > 10, "only {looked} moments were looked at");
+    assert!(hits > 25, "only {hits} of the places are land");
+    for corner in [(2, 33), (60, 33), (60, 4)] {
+        assert!(state.hit_test(event(down, corner.0, corner.1)).is_none());
+        assert!(state.hit_test(event(up, corner.0, corner.1)).is_none(), "neither water nor sky are a moment");
+    }
+
+    // From the side more of the land lies behind something.
+    for key in "<<".chars() {
+        there.update(Msg::Key(KeyCode::Char(key).into()));
+    }
+    there.update(Msg::Frame(9.0));
+    render(&there, 120, 36, &mut state);
+    for (x, y) in (3..118).step_by(7).flat_map(|x| (4..34).step_by(3).map(move |y| (x, y))) {
+        assert!(state.hit_test(event(down, x, y)).is_none());
+        let Some(Msg::Seek(seq)) = state.hit_test(event(up, x, y)) else { continue };
+        there.update(Msg::Seek(seq));
+        assert!(!label(&there).2, "{x}, {y}: {seq}");
+    }
+
+    let before = model.overlook().unwrap().eye;
+    render(&model, 120, 36, &mut state);
+    assert!(state.hit_test(event(down, 60, 20)).is_none());
+    let Some(turn @ Msg::Orbit(..)) = state.hit_test(event(MouseEventKind::Drag(MouseButton::Left), 80, 18)) else {
+        panic!()
+    };
+    model.update(turn);
+    assert!(state.hit_test(event(up, 80, 18)).is_none(), "whoever turns the land does not mean a moment");
+    let overlook = model.overlook().unwrap();
+    assert!(overlook.moves() && overlook.eye.turn.at.to_bits() == before.turn.at.to_bits());
+    model.update(Msg::Frame(0.1));
+    let on_the_way = model.overlook().unwrap().eye;
+    assert!(on_the_way.turn.at < before.turn.at && on_the_way.turn.at > on_the_way.turn.to);
+    model.update(Msg::Frame(9.0));
+    assert!(!model.overlook().unwrap().moves());
+}
+
+#[test]
+fn keys_fold_the_past_anew_and_whoever_wants_no_motion_gets_none() {
+    let config = Config { theme_count: 4, overlook: true, still: true, ..Config::default() };
+    let mut source = SyntheticSource::new(42);
+    let mut model = Model::new(source.host().clone(), source.kind(), &config);
+    (0..1_500).for_each(|_| assert!(crate::headless::advance(&mut model, &mut source)));
+    let mut press = |key: KeyCode| {
+        model.update(Msg::Key(key.into()));
+        (model.overlook().cloned(), model.shown_seq().unwrap())
+    };
+    let fold = |overlook: &Option<Overlook>| overlook.as_ref().unwrap().field().unwrap().fold;
+    let (own, _) = press(KeyCode::Char('0'));
+    assert_eq!(fold(&own), 75);
+    assert_eq!(fold(&press(KeyCode::Char('z')).0), 150);
+    assert_eq!(fold(&press(KeyCode::Char('Z')).0), 75);
+    let (longer, _) = press(KeyCode::Char('.'));
+    let likeness = |overlook: &Option<Overlook>| overlook.as_ref().unwrap().field().unwrap().likeness().unwrap();
+    assert!(fold(&longer) == 76 && likeness(&longer) < likeness(&own), "the range leans, and it shows");
+    assert_eq!(fold(&press(KeyCode::Char('0')).0), 75);
+    let (memory, _) = press(KeyCode::Char('m'));
+    assert_eq!(memory.as_ref().unwrap().reading, Reading::Memory);
+    assert_eq!(press(KeyCode::Up).1, 1_499 - fold(&memory) as u64, "a row ago");
+    assert_eq!(press(KeyCode::Down).1, 1_499);
+    let (turned, _) = press(KeyCode::Char('>'));
+    assert!(!turned.unwrap().moves(), "it is there at once");
+    // What belongs to the panels leads back to them.
+    assert!(press(KeyCode::Char('/')).0.is_none());
+}
+
+/// The demo with its hidden clocks on display.
+fn clockwork(frames: usize) -> Model {
+    let mut model = model_of(SyntheticSource::new(42).with_chores(), frames);
+    press(&mut model, "b");
+    model
+}
+
+#[test]
+fn the_clocks_are_shown_in_every_theme_size_and_depth_and_no_word_is_cut() {
+    let mut model = clockwork(1_500);
+    let names: Vec<String> = model.clockwork().unwrap().beats.clocks.iter().map(|c| c.who.to_string()).collect();
+    assert!(names.len() >= 5, "{names:?}");
+    for theme in &Theme::all() {
+        for (w, h) in [(60, 16), (80, 24), (100, 34), (120, 36), (164, 50), (240, 70)] {
+            for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256, ColorDepth::Monochrome] {
+                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+                terminal.draw(|f| view(f, &model, theme, depth, &mut ViewState::default())).unwrap();
+                let screen = terminal.backend().to_string();
+                if depth != ColorDepth::Monochrome {
+                    assert_legible(terminal.backend().buffer(), theme);
+                }
+                assert!(screen.contains("HIDDEN CLOCKS"), "{screen}");
+                // Whoever is asked about is named in full, and what is said of it is whole.
+                assert!(screen.contains(&names[0]), "{w}×{h}\n{screen}");
+                let lines: Vec<&str> = screen.lines().collect();
+                // The list has everybody, and the smallest screen alone may leave out the middle of a name.
+                for (i, name) in names.iter().enumerate() {
+                    let row = lines.iter().find(|line| match name.char_indices().nth(8) {
+                        Some((cut, _)) if h < 24 => line.contains(&format!("│ {} {}", beats::letter(i), &name[..cut])),
+                        _ => line.contains(name) && (line.contains(" in ") || line.contains("any moment")),
+                    });
+                    assert!(row.is_some(), "{name} is not listed on {w}×{h}\n{screen}");
+                }
+                let odds =
+                    lines.iter().find(|l| l.contains("chance 1 in ")).unwrap_or_else(|| panic!("{w}×{h}\n{screen}"));
+                assert!(odds.trim_end_matches(['"', ' ', '│']).ends_with(|c: char| c.is_ascii_digit()), "{odds}");
+                let whole = beats::odds(model.clockwork().unwrap().asked().unwrap().pulse.evidence);
+                assert!(odds.contains(&whole), "{whole} is not in {odds}");
+            }
+        }
+    }
+    // Every one of them can be asked about on every size, and none of the sentences is cut.
+    for _ in 0..names.len() {
+        press(&mut model, "j");
+        let clock = model.clockwork().unwrap().asked().unwrap();
+        let sentence = beats::sentence(clock);
+        for (w, h) in [(60, 16), (80, 24), (120, 36)] {
+            let screen = render(&model, w, h, &mut ViewState::default());
+            assert!(screen.contains(&sentence), "{sentence} is not on {w}×{h}\n{screen}");
+        }
+    }
+}
+
+/// Where the light of a planet is brightest is not asked, only where its name and its row lead.
+#[test]
+fn a_click_asks_about_a_clock_and_leads_to_a_moment() {
+    let mut model = clockwork(1_500);
+    let mut state = ViewState::default();
+    render(&model, 160, 48, &mut state);
+    let click = |state: &mut ViewState, x: u16, y: u16| {
+        let event = |kind| MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+        assert!(state.hit_test(event(MouseEventKind::Down(MouseButton::Left))).is_none());
+        state.hit_test(event(MouseEventKind::Up(MouseButton::Left)))
+    };
+    let count = model.clockwork().unwrap().beats.clocks.len();
+    let places = state.hit.clocks.clone();
+    assert!(places.len() > 2 * count, "planets, names and rows: {places:?}");
+    for (at, i) in places {
+        let Some(Msg::SelectClock(which)) = click(&mut state, at.x, at.y) else { panic!("{at:?} leads nowhere") };
+        model.update(Msg::SelectClock(which));
+        assert_eq!(model.clockwork().unwrap().picked, which);
+        assert!(
+            which == i || state.hit.clocks.iter().filter(|(other, _)| other.contains((at.x, at.y).into())).count() > 1
+        );
+    }
+    let (score, from, cell) = state.hit.score.unwrap();
+    let now = model.clockwork().unwrap().now();
+    // As far to the left of the middle as to the right of it.
+    for x in [score.width / 2 - 2, score.width / 2 + 1] {
+        let clicked = click(&mut state, score.x + x, score.y).unwrap();
+        model.update(clicked);
+        let there = from + cell * (f64::from(x) + 0.5);
+        let works = model.clockwork().unwrap();
+        assert!((works.now() - there).abs() <= 0.5 * works.beats.step + 1e-9, "{} is not {there}", works.now());
+        assert_eq!(works.now() < now, x < score.width / 2);
+        model.update(Msg::Key(KeyCode::End.into()));
+    }
+    // No land is behind it any more.
+    press(&mut model, "bo");
+    render(&model, 160, 48, &mut state);
+    let ground = (1..47).find(|y| matches!(click(&mut state, 40, *y), Some(Msg::Seek(_)))).unwrap();
+    press(&mut model, "ob");
+    render(&model, 160, 48, &mut state);
+    assert!(!matches!(click(&mut state, 40, ground), Some(Msg::Seek(_))));
+}
+
+#[test]
+fn a_planet_is_in_front_when_its_clock_is_due() {
+    let mut model = clockwork(1_500);
+    let mut state = ViewState::default();
+    let height = |model: &Model, state: &mut ViewState| {
+        render(model, 160, 60, state);
+        let works = model.clockwork().unwrap();
+        let (at, _) = state.hit.clocks.iter().find(|(at, i)| *i == works.picked && at.height > 1).unwrap();
+        (works.asked().unwrap().turn(works.now()), at.y + at.height / 2)
+    };
+    // The slowest one, a step of ten samples at a time through more than one turn.
+    press(&mut model, "k");
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        seen.push(height(&model, &mut state));
+        model.update(Msg::Step(-5));
+        model.update(Msg::Frame(1.0));
+    }
+    let of = |from: f64, to: f64| {
+        let some: Vec<u16> = seen.iter().filter(|(turn, _)| (from..to).contains(turn)).map(|(_, y)| *y).collect();
+        assert!(!some.is_empty(), "{from}..{to}: {seen:?}");
+        some
+    };
+    let (due, half) = (of(0.95, 1.05), of(0.45, 0.55));
+    assert!(due.iter().min() > half.iter().max(), "{due:?} in front, {half:?} behind the sun");
+}
+
+#[test]
+fn a_clock_leads_to_its_law_and_to_its_land() {
+    let mut model = clockwork(1_500);
+    press(&mut model, "j\n");
+    let clock = model.clockwork().unwrap().asked().unwrap();
+    let (law, samples) = (clock.law().unwrap(), clock.pulse.period.round() as usize);
+    let screen = render(&model, 120, 36, &mut ViewState::default());
+    assert!(screen.contains(&format!(": {law}")) && screen.contains("held at all"), "{law}\n{screen}");
+    press(&mut model, "\n");
+    assert_eq!(model.laws.list().len(), 1);
+    press(&mut model, "o");
+    assert!(model.clockwork().is_none());
+    assert_eq!(model.overlook().unwrap().field().unwrap().fold, samples);
+    press(&mut model, "b");
+    assert!(model.clockwork().is_some(), "and back again");
+    // After a rest comes work of any length, so its beats lie further apart than the rest is long.
+    while *model.clockwork().unwrap().asked().unwrap().who != *"restic" {
+        press(&mut model, "j");
+    }
+    let clock = model.clockwork().unwrap().asked().unwrap();
+    let (rest, pace) = (clock.pulse.period, clock.pace());
+    assert!(pace > rest + 5.0, "{rest} {pace}");
+    press(&mut model, "o");
+    assert_eq!(model.overlook().unwrap().field().unwrap().fold, pace.round() as usize);
+    press(&mut model, "b");
+    model.update(Msg::Key(KeyCode::Esc.into()));
+    assert!(model.clockwork().is_none());
+}
+
+#[test]
+fn a_beat_that_failed_to_come_is_told_and_one_to_come_is_not_missed() {
+    let mut source = SyntheticSource::new(42).with_chores();
+    let mut model = Model::new(source.host().clone(), source.kind(), &Config { beats: true, ..Config::default() });
+    for i in 0..1_700 {
+        let mut s = source.sample().unwrap();
+        // It struck at the full minute, 1320, for the last time.
+        if i > 1_325 {
+            s.processes.retain(|p| &*p.name != "systemd");
+        }
+        model.update(Msg::Sample { snapshot: Box::new(s), recording: None });
+        if i == 1_330 {
+            // Far ahead of the present nothing is late yet.
+            (0..12).for_each(|_| drop(model.update(Msg::Step(10))));
+            assert_eq!(model.ahead(), 60);
+            let screen = render(&model, 120, 36, &mut ViewState::default());
+            assert!(!screen.contains("missed") && !screen.contains("silent"), "{screen}");
+            press(&mut model, " ");
+        }
+    }
+    let screen = render(&model, 120, 36, &mut ViewState::default());
+    assert!(screen.contains("silent since "), "{screen}");
+}
+
+/// Whoever is at work now may be done in ten seconds, or not.
+#[test]
+fn of_what_is_to_come_it_is_not_said_who_is_at_work() {
+    // At this moment one of them is.
+    let mut model = clockwork(1_800);
+    let list = |model: &Model| {
+        let screen = render(model, 120, 36, &mut ViewState::default());
+        screen.lines().find(|l| l.contains("restic  ")).unwrap_or_else(|| panic!("{screen}")).to_owned()
+    };
+    assert!(list(&model).contains('◉') && list(&model).contains("at work"), "{}", list(&model));
+    press(&mut model, "l");
+    assert!(!list(&model).contains('◉') && !list(&model).contains("at work"), "{}", list(&model));
+    assert!(list(&model).contains("unknown"), "{}", list(&model));
+}
+
+#[test]
+fn before_there_is_a_clock_it_is_said_what_is_waited_for() {
+    for (w, h) in [(60, 16), (120, 36)] {
+        let screen = render(&clockwork(20), w, h, &mut ViewState::default());
+        let told = "Nothing that comes back at regular times yet.";
+        assert!(told.split(' ').all(|word| screen.contains(word)) && screen.contains("hour."), "{screen}");
+        assert!(screen.contains("0 in "), "{screen}");
+    }
 }

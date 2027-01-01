@@ -13,12 +13,18 @@ pub(super) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
-pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
-    let r = centered(area, 76, 24);
-    Clear.render(r, buf);
-    let inner =
-        panel(buf, r, theme, title("omni", theme.accent, vec![Span::styled("— keys", style(theme.text_dim))]), None);
-    let columns: [&[(&str, &str)]; 2] = [
+/// Keys and what they do. A line without a deed is a title; what follows a bar may be left out.
+pub(super) type Keys = [&'static [(&'static str, &'static str)]; 2];
+
+/// A page of the help: the keys in two columns, and what is under the hood.
+pub(super) struct Page {
+    pub keys: Keys,
+    hood: [&'static str; 4],
+}
+
+/// The keys while the panels are shown.
+pub(super) const ON_PANELS: Page = Page {
+    keys: [
         &[
             ("PROCESSES", ""),
             ("↑ ↓  j k", "select"),
@@ -32,7 +38,7 @@ pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("+  -  T", "interval / theme"),
             ("[  ]  C", "turn a chapter| / all"),
             ("u  r", "unwritten laws| / job"),
-            ("a  v", "atlas| of programs / versus"),
+            ("a  v  o", "atlas, vs, land"),
             ("Esc  q", "put away / quit"),
         ],
         &[
@@ -43,22 +49,106 @@ pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             ("z  Z  0", "zoom out / in| / reset"),
             ("Home  End", "oldest / live"),
             ("click", "seek| on any chart"),
-            ("→  at live", "onwards| into the forecast"),
+            ("→  at live", "the forecast"),
             ("d", "similar moment"),
             ("f", "forecast| on / off"),
             ("QUESTIONS", ""),
             ("w", "past without it"),
             ("e  E", "what it causes| / end"),
-            (":  1 … 9", "law / last break"),
-            ("y", "why| it was broken"),
+            (":  1…9  y", "law / last break| / why"),
         ],
-    ];
-    let notes = [
+    ],
+    hood: [
         "Under the hood: P² quantiles · Welford moments · monotonic-deque peaks ·",
         "nearest-neighbour forecasts with a proven miss rate · temporal-logic",
         "laws · exact permutation tests · optimal change points · context-mixing",
         "arithmetic coding · fzy-optimal fuzzy matching · OKLab gradients.",
-    ];
+    ],
+};
+
+/// The keys while the past is seen as land.
+pub(super) const ON_LAND: Page = Page {
+    keys: [
+        &[
+            ("THE EYE", ""),
+            ("<  >", "turn| round the land"),
+            ("PgUp/Dn", "rise / sink"),
+            ("+  -", "nearer / further"),
+            ("drag", "turn and rise"),
+            ("TIME", ""),
+            ("← →  h l", "step one dot"),
+            ("→  at live", "the forecast"),
+            ("↑ ↓", "a row back / on"),
+            ("Home  End", "oldest / live"),
+            ("click", "that moment"),
+            ("space", "pause / resume"),
+        ],
+        &[
+            ("TIME IN A ROW", ""),
+            (",  .", "shorter / longer| by a little"),
+            ("z  Z", "twice / half| as long"),
+            ("0", "one turn| of rhythm"),
+            ("HEIGHT", ""),
+            ("c m n", "cpu / mem / net"),
+            ("s", "sea at a law"),
+            (":", "write a law"),
+            ("VIEW", ""),
+            ("T", "theme|, and with it the hour"),
+            ("o  Esc", "the panels"),
+            ("q", "quit"),
+        ],
+    ],
+    hood: [
+        "Under the hood: rows as long as one turn of a rhythm, so what returns",
+        "stands behind itself · rays through a pyramid of maxima · light that air",
+        "and ozone scatter · Fresnel's mirror · for every character the shape and",
+        "the two colours that come closest. No library, no picture file.",
+    ],
+};
+
+/// The keys while the hidden clocks are on display.
+pub(super) const ON_CLOCKS: Page = Page {
+    keys: [
+        &[
+            ("THE CLOCKS", ""),
+            ("↑ ↓  j k", "which one"),
+            ("enter", "a law for it|: to go on"),
+            ("o", "its land|, a beat a row"),
+            ("1 … 9", "last break| of a law"),
+            ("THE EYE", ""),
+            ("<  >", "turn| round the sun"),
+            ("PgUp/Dn", "rise / sink"),
+            ("+  -", "nearer / further"),
+            ("drag", "turn and rise"),
+        ],
+        &[
+            ("TIME", ""),
+            ("← →  h l", "step one dot"),
+            ("→  at live", "beats to come"),
+            ("Home  End", "oldest / live"),
+            ("click", "clock| or moment"),
+            ("space", "pause / resume"),
+            ("VIEW", ""),
+            ("T", "theme"),
+            ("b  Esc", "the panels"),
+            ("q", "quit"),
+        ],
+    ],
+    hood: [
+        "Under the hood: Kalman's filter over every way that the beats could be",
+        "counted · Student's distribution for the next one · each beat a bet",
+        "against chance, and Ville's inequality for what it proves · many are",
+        "listened to at once, and what is told of them is chance once in 100.",
+    ],
+};
+
+pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme, page: &Page) {
+    let r = centered(area, 76, 24);
+    Clear.render(r, buf);
+    let inner =
+        panel(buf, r, theme, title("omni", theme.accent, vec![Span::styled("— keys", style(theme.text_dim))]), None);
+    let columns = page.keys;
+    let notes = wrapped(&page.hood.join(" "), usize::from(inner.width.saturating_sub(2)));
     // The keys come first; the air around them and the rest are for larger terminals.
     let longest = columns.iter().map(|c| c.len()).max().unwrap_or(0) as u16;
     let top = inner.y + u16::from(inner.height > longest);
@@ -89,6 +179,21 @@ pub(super) fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
         let y = inner.bottom().saturating_sub(notes.len() as u16 + 1) + i as u16;
         put(buf, inner.x + 1, y, n, inner.width.saturating_sub(2), style(theme.muted));
     }
+}
+
+/// Text in lines of at most `wide` letters, broken between words.
+pub(super) fn wrapped(text: &str, wide: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= wide => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
 }
 
 pub(super) fn draw_confirm(buf: &mut Buffer, area: Rect, theme: &Theme, name: &str, pid: u32) {

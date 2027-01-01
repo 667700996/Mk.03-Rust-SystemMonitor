@@ -1,0 +1,4 @@
+# Property tests try the same examples on every machine and in every run. Another seed tries others:
+#   PROPTEST_RNG_SEED=7 PROPTEST_CASES=5000 cargo test
+[env]
+PROPTEST_RNG_SEED = "14"

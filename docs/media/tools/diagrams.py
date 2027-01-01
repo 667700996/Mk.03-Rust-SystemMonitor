@@ -1,12 +1,12 @@
-"""Renders the static fallback images of the README's Mermaid diagrams.
+"""Renders the static fallback images of the Mermaid diagrams in the README and in docs/*.md.
 
     python3 docs/media/tools/diagrams.py
 
 It runs mermaid-cli 12.2.0 through `npx` (Node.js 22.13 or newer, which mermaid-cli 12.2.0 requires; npx caches it outside the repository),
 or the `mmdc` named by $MMDC.
 
-A Mermaid block has a fallback when a `<picture>` of `docs/media/diagrams/<name>-dark.svg` follows it
-within a few lines. Each one is rendered twice with mermaid-cli, on white and on GitHub's dark
+A Mermaid block has a fallback when a `<picture>` of `docs/media/diagrams/<name>-dark.svg` (in a document,
+`media/diagrams/<name>-dark.svg`) follows it within a few lines. Each one is rendered twice with mermaid-cli, on white and on GitHub's dark
 background (#0d1117), into `docs/media/diagrams/<name>-{light,dark}.svg`. Chrome or Chromium must be
 installed; set PUPPETEER_EXECUTABLE_PATH if mermaid-cli cannot find it.
 """
@@ -49,7 +49,7 @@ def fix_scheme(svg: pathlib.Path, tag: str) -> None:
 
 
 def main() -> int:
-    readme = (REPO / "README.md").read_text()
+    pages = [p.read_text() for p in (REPO / "README.md", *sorted((REPO / "docs").glob("*.md")))]
     cfg = {"args": ["--no-sandbox"]}
     if os.environ.get("PUPPETEER_EXECUTABLE_PATH"):
         cfg["executablePath"] = os.environ["PUPPETEER_EXECUTABLE_PATH"]
@@ -57,9 +57,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         pcfg = pathlib.Path(tmp) / "puppeteer.json"
         pcfg.write_text(json.dumps(cfg))
-        for m in re.finditer(r"```mermaid\n(.*?)```", readme, re.S):
-            after = readme[m.end():m.end() + 400]
-            f = re.search(r"docs/media/diagrams/([a-z0-9-]+)-dark\.svg", after)
+        for page, m in ((p, m) for p in pages for m in re.finditer(r"```mermaid\n(.*?)```", p, re.S)):
+            after = page[m.end():m.end() + 400]
+            f = re.search(r"\bmedia/diagrams/([a-z0-9-]+)-dark\.svg", after)
             if not f:
                 continue
             src = pathlib.Path(tmp) / f"{f.group(1)}.mmd"

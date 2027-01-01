@@ -19,7 +19,7 @@ use crate::math;
 ///     w.push(x);
 /// }
 /// assert_eq!(w.mean(), Some(5.0));
-/// assert_eq!(w.population_std_dev(), Some(2.0));
+/// assert_eq!(w.population_variance(), Some(4.0));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Welford {
@@ -100,12 +100,6 @@ impl Welford {
     #[must_use]
     pub fn sample_std_dev(&self) -> Option<f64> {
         self.sample_variance().map(math::sqrt)
-    }
-
-    /// Square root of [`population_variance`](Self::population_variance).
-    #[must_use]
-    pub fn population_std_dev(&self) -> Option<f64> {
-        self.population_variance().map(math::sqrt)
     }
 
     /// Smallest observation.

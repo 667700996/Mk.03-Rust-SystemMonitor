@@ -71,8 +71,10 @@ pub(super) fn draw_scene(buf: &mut Buffer, area: Rect, scene: &Scene, theme: &Th
         put(buf, at, y, "▲", 1, style(theme.crit));
         put(buf, at.saturating_sub(wide + 1).max(area.x), y, words, wide, style(theme.text_dim));
     }
-    if scene.times.len() > 1 {
-        put_right(buf, area.right(), y, &brief(scene.span()), style(theme.muted));
+    let span = brief(scene.span());
+    // Not over the arrow: the words above say how long it is, too.
+    if scene.times.len() > 1 && at + 1 + span.len() as u16 <= area.right() - 1 {
+        put_right(buf, area.right(), y, &span, style(theme.muted));
     }
 }
 
@@ -165,7 +167,7 @@ pub(super) fn draw_proof(buf: &mut Buffer, area: Rect, model: &Model, proof: &Pr
     let mut rest = vec![Span::styled(format!("law {} was broken", proof.number), style(theme.text_dim))];
     rest.extend(still_now(model, theme));
     let inner = panel(buf, area, theme, title("WHY", theme.crit, rest), None);
-    if inner.height < 3 {
+    if inner.height == 0 {
         return;
     }
     let end = put(buf, inner.x, inner.y, &proof.law, inner.width, style(theme.text));
@@ -177,7 +179,12 @@ pub(super) fn draw_proof(buf: &mut Buffer, area: Rect, model: &Model, proof: &Pr
     let from = Clock(first / 1_000);
     let noun = if count == 1 { "sample shows" } else { "samples show" };
     let text = format!("{count} {noun} it, from {from}Z; fewer do not");
-    put(buf, inner.x, inner.y + 1, &text, inner.width, style(theme.muted));
+    if inner.height > 1 {
+        put(buf, inner.x, inner.y + 1, &text, inner.width, style(theme.muted));
+    }
+    if inner.height < 3 {
+        return;
+    }
     let below = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
     // A row of air, if there is one.
     let air = u16::from(below.height > scene_height(&proof.scene));
@@ -197,13 +204,19 @@ pub fn heading(breaking: &Breaking) -> String {
 /// The same drawing as lines of text.
 #[must_use]
 pub fn plain(scene: &Scene, width: u16) -> String {
-    let area = Rect::new(0, 0, width, scene.lanes.len() as u16 * LANE + 1);
+    let area = Rect::new(0, 0, width, (scene.lanes.len() * usize::from(LANE) + scene.spans.len().min(3) + 1) as u16);
     let mut buf = Buffer::empty(area);
     draw_scene(&mut buf, area, scene, &Theme::nebula());
     let mut out = String::new();
     for y in 0..area.height {
-        let line: String = (0..width).map(|x| buf[(x, y)].symbol()).collect();
-        out.push_str(format!("  {line}").trim_end());
+        let (mut line, mut x) = (String::from("  "), 0);
+        while x < width {
+            let symbol = buf[(x, y)].symbol();
+            line.push_str(symbol);
+            // A wide one lies over the next cell as well.
+            x += (Span::raw(symbol).width() as u16).max(1);
+        }
+        out.push_str(line.trim_end());
         out.push('\n');
     }
     out

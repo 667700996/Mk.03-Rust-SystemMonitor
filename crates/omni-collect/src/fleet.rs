@@ -269,7 +269,10 @@ impl Time {
 
 impl Watch {
     fn start() -> Self {
-        Self(Arc::new(Mutex::new(Time { base: unix_ms(), since: Instant::now(), wall: 0, owed: 0, shift: 0 })))
+        // It began with a whole millisecond, or it would tick later than the wall by the part that was cut off.
+        let (now, wall) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default());
+        let since = now.checked_sub(Duration::from_nanos(u64::from(wall.subsec_nanos() % 1_000_000))).unwrap_or(now);
+        Self(Arc::new(Mutex::new(Time { base: wall.as_millis() as u64, since, wall: 0, owed: 0, shift: 0 })))
     }
 
     fn time(&self) -> std::sync::MutexGuard<'_, Time> {

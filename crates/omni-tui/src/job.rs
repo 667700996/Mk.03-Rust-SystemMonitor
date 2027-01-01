@@ -456,12 +456,12 @@ mod tests {
         assert!(tail.told == 3_000_000 + 27 && tail.long == tail.told, "{}", tail.told);
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_a_job_writes_is_for_nobody_else() {
-        let (to, _) = nameless().unwrap();
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::MetadataExt::mode(&to.metadata().unwrap()) & 0o777, 0o600);
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::MetadataExt::nlink(&to.metadata().unwrap()), 0, "it has no name");
+        use std::os::unix::fs::MetadataExt;
+        let written = nameless().unwrap().0.metadata().unwrap();
+        assert_eq!(written.mode() & 0o777, 0o600);
+        assert_eq!(written.nlink(), 0, "it has no name");
     }
 }

@@ -9,6 +9,37 @@ fn omni() -> Command {
     Command::new(env!("CARGO_BIN_EXE_omni"))
 }
 
+#[test]
+fn verbs_are_flags_in_fewer_letters_and_have_pages_of_their_own() {
+    let run = |args: &[&str]| {
+        let out = omni().args(args).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let dir = scratch("verbs");
+    let day = dir.join("day.omni");
+    let day = day.to_str().unwrap();
+    assert_eq!(run(&["imagine", "cpu < 50 or mem < 30", "-r", day]).0, Some(0));
+    for (verb, flags) in [
+        (vec!["inspect", day], vec!["--inspect", day]),
+        (vec!["contents", day], vec!["--contents", day]),
+        (vec!["hear", day], vec!["--hear", day]),
+        (vec!["check", "-l", "cpu < 1", day], vec!["--check", day, "-l", "cpu < 1"]),
+        (vec!["imagine", "cpu < 50"], vec!["--imagine", "cpu < 50"]),
+    ] {
+        let (said, meant) = (run(&verb), run(&flags));
+        assert!(said == meant && !said.1.is_empty(), "{verb:?}: {said:?}, and not {meant:?}");
+    }
+    let (code, page, _) = run(&["help", "check"]);
+    assert!(code == Some(0) && page.contains("Usage: omni check [OPTIONS] FILE\n") && page.contains("--laws <FILE>"));
+    assert!(run(&["help", "lull"]).1.contains("Usage: omni lull [OPTIONS] TAKES WITHIN -- COMMAND\n"));
+    let (code, all, _) = run(&["help"]);
+    assert!(code == Some(0) && all.contains("  check FILE ") && all.contains("--check <FILE>"), "{all}");
+    let (code, _, why) = run(&["chek", day]);
+    assert!(code == Some(2) && why.contains("there is no 'chek', but there is 'check'"), "{why}");
+    assert!(!why.contains("Usage"), "that of the flags would not help: {why}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("omni-cli-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -42,6 +73,27 @@ fn exports_a_deterministic_svg() {
     assert!(a.starts_with("<svg"));
     assert_eq!(a, b, "same seed, same pixels");
     assert!(a.contains("├─") || a.contains("└─"), "--tree should draw guides");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_past_as_land_is_drawn_the_same_every_time_with_any_characters() {
+    let dir = scratch("land");
+    let render = |cells: &str, frames: &str| {
+        let path = dir.join(format!("{cells}.svg"));
+        let mut command = omni();
+        command.args(["--demo", "--overlook", "--size", "80x24", "--frames", frames, "--cells", cells]);
+        assert!(command.arg("--export-svg").arg(&path).status().unwrap().success());
+        std::fs::read_to_string(path).unwrap()
+    };
+    let octants = render("octant", "300");
+    assert_eq!(octants, render("octant", "300"), "same past, same land");
+    assert!(octants.contains("each row ") && octants.contains("rhythm"));
+    let halves = render("half", "300");
+    assert!(halves != octants && halves.contains("each row "));
+    assert!(render("auto", "300") == octants, "a file can show the finest of all");
+    let out = omni().args(["--demo", "--cells", "hexagon"]).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("octant"), "{out:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -148,6 +200,61 @@ fn a_recording_tells_who_moves_together() {
     assert!(few.status.success() && String::from_utf8_lossy(&few.stdout).contains("60 samples are too few to tell"));
     std::fs::write(&path, encode_all(source.host(), &[])).unwrap();
     assert!(!omni().arg("--atlas").arg(&path).output().unwrap().status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_recording_tells_who_has_a_clock() {
+    let dir = scratch("hear");
+    let mut source = SyntheticSource::new(42).with_chores();
+    let mut frames: Vec<_> = (0..1_800).map(|_| source.sample().unwrap()).collect();
+    let path = dir.join("hear.omni");
+    let hear = |frames: &[omni_collect::Snapshot]| {
+        std::fs::write(&path, encode_all(source.host(), frames)).unwrap();
+        let out = omni().arg("hear").arg(&path).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let report = hear(&frames);
+    assert!(report.contains("  1800 samples over 29m 59s: ") && report.contains(" hidden clocks in "), "{report}");
+    let lines: Vec<&str> = report.lines().collect();
+    let about = |who: &str| {
+        let from =
+            lines.iter().position(|l| l.starts_with(&format!("  {who}  "))).unwrap_or_else(|| panic!("{report}"));
+        lines[from..].iter().take_while(|l| !l.is_empty()).copied().collect::<Vec<_>>().join("\n")
+    };
+    let signs = report.split(" hidden clocks in ").nth(1).unwrap();
+    assert!(signs.split_whitespace().skip(1).take(3).eq(["signs", "of", "life"]), "{signs}");
+    let systemd = about("systemd");
+    assert!(systemd.contains("begins to work every 1m 00.") && systemd.contains("29 beats, "), "{systemd}");
+    assert!(systemd.contains("by chance less than 1 in 10^") && systemd.contains(", give or take "), "{systemd}");
+    let restic = about("restic");
+    assert!(restic.contains("after it is done") && restic.contains("    started by systemd"), "{restic}");
+    assert!(report.ends_with("can look more regular than it is.\n"), "{report}");
+    // One is one.
+    let mut alone = frames.clone();
+    for (t, s) in alone.iter_mut().enumerate() {
+        s.processes.retain(|p| &*p.name == "systemd");
+        s.processes.iter_mut().for_each(|p| p.cpu = if t % 60 == 0 { 30.0 } else { 0.0 });
+        (s.cpu.total, s.network.rx_rate, s.network.tx_rate) = (1.0, 0, 0);
+    }
+    assert!(hear(&alone).contains(": 1 hidden clock in 1 sign of life\n"), "{}", hear(&alone));
+    // A name that would tell lies gets no line of its own, and does not turn the others around.
+    for s in &mut frames {
+        s.processes
+            .iter_mut()
+            .filter(|p| &*p.name == "systemd")
+            .for_each(|p| p.name = "sys\n  99 hidden clocks\u{202e}".into());
+    }
+    let told = hear(&frames);
+    assert!(
+        !told.contains("\n  99 hidden") && !told.contains('\u{202e}') && told.contains("99 hidden clocks"),
+        "{told}"
+    );
+    // Too little to hear anything, and what is no recording.
+    assert!(hear(&frames[..60]).contains(": 0 hidden clocks in "));
+    std::fs::write(&path, encode_all(source.host(), &[])).unwrap();
+    assert!(!omni().arg("--hear").arg(&path).output().unwrap().status.success());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -411,7 +518,7 @@ fn the_shortest_proof_is_cut_out_and_a_story_is_made_up() {
     let out = omni().arg("--excerpt").arg(&all).args(["-l", law, "-r"]).arg(&proof).output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success() && text.contains("17 samples show it, and no fewer do"), "{text}");
-    assert!(text.contains(" for 10s ") && text.contains("▲ broken here"), "{text}");
+    assert!(text.contains("╰─") && text.contains(" within 5s ─") && text.contains("▲ broken here"), "{text}");
     let small = std::fs::read(&proof).unwrap();
     assert!(small.len() < 400 && !String::from_utf8_lossy(&small).contains("omni-demo"));
     let check = |path: &PathBuf, law: &str| omni().arg("--check").arg(path).args(["-l", law]).status().unwrap().code();
@@ -429,7 +536,7 @@ fn the_shortest_proof_is_cut_out_and_a_story_is_made_up() {
     let law = "avg(rustc, 10s) < 300 or mem < 60";
     let out = omni().args(["--imagine", law, "-r"]).arg(&story).output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(out.status.success() && text.contains("avg of 10s") && text.contains("11 samples"), "{text}");
+    assert!(out.status.success() && text.contains(" avg of 10s ─") && text.contains("11 samples"), "{text}");
     assert_eq!(check(&story, law), Some(1));
     let out = omni().args(["--imagine", "cpu <= 100"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("nothing can break it"));
@@ -571,7 +678,9 @@ fn machines_are_called_through_any_command_and_called_again_when_they_hang_up() 
         match fleet.news().recv_timeout(Duration::from_secs(30)).unwrap() {
             News::Answer { machine, between, bytes, snapshot, .. } => {
                 answers[machine] += 1;
-                assert!(bytes > 0 && (between.0..=between.1).contains(&snapshot.timestamp_ms), "it has our clock");
+                // The clock on the wall may be slowed down or sped up by whoever sets it, so it can be a millisecond off.
+                let (told, here) = (snapshot.timestamp_ms, between.0.saturating_sub(1)..=between.1 + 1);
+                assert!(bytes > 0 && here.contains(&told), "it has our clock: {told} between {between:?}");
             }
             News::Here { machine, .. } => met[machine] += 1,
             News::Gone { machine, why, .. } => {
